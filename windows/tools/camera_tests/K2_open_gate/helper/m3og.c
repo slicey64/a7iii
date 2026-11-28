@@ -97,18 +97,18 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && LEVEL != 41 && LEVEL != 42 && LEVEL != 43 && !(LEVEL >= 51 && LEVEL <= 56)
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && LEVEL != 41 && LEVEL != 42 && LEVEL != 43 && !(LEVEL >= 51 && LEVEL <= 57)
 #error "LEVEL must be 1, 11, 21 to 30, 31, 41, 42, 43 or 51 to 56"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* v10: tests 9 to 17 also set the no-restart bit and the status-print bits themselves (one session instead of three) */
-#define TEST_SETS_FLAGS (LEVEL == 28 || LEVEL == 29 || LEVEL == 30 || (LEVEL >= 51 && LEVEL <= 56))
+#define TEST_SETS_FLAGS (LEVEL == 28 || LEVEL == 29 || LEVEL == 30 || (LEVEL >= 51 && LEVEL <= 57))
 /* the test a level writes: test1 = 0, test2..test11 = 1..10 (levels 21..30), test12..test17 = 11..16 (levels 51..56) */
 #if LEVEL == 11
 #define TEST_IDX 0
 #elif LEVEL >= 21 && LEVEL <= 30
 #define TEST_IDX (LEVEL - 20)
-#elif LEVEL >= 51 && LEVEL <= 56
+#elif LEVEL >= 51 && LEVEL <= 57
 #define TEST_IDX (LEVEL - 40)
 #endif
 #define WRITES (LEVEL != 1)
@@ -116,7 +116,7 @@ typedef unsigned long long u64;
 struct ident { const char *name; u32 va; u32 len; u8 sha[32]; };
 /* poff[n]: where in PATCHES the bytes of test n+1 that differ from stock start; npatch[n] triplets {offset low,
  * offset high, value} (v11: offsets into one table instead of a pointer each, to keep the library in one packet) */
-struct block { const char *name; u32 va; u32 len; const u8 *stock; u16 poff[17]; u8 npatch[17]; };
+struct block { const char *name; u32 va; u32 len; const u8 *stock; u16 poff[18]; u8 npatch[18]; };
 struct range { const char *name; u32 va; u32 len; };
 #include "m3og_design.h"
 
@@ -461,11 +461,11 @@ static u8 tgt_pool[N_STEPS][POOL_STEP];
 #define CUR(i) (cur_pool + boff[i])
 #define TGT(n, i) (tgt_pool[n] + boff[i])
 static u32 eq[N_BLOCKS];                /* bit 0: every byte is the stock byte; bit n: every byte is test n's byte */
-#if N_STEPS != 17
+#if N_STEPS != 18
 #error "the state names below are for seventeen tests (eq[] has one bit for stock and one per test: thirty-two)"
 #endif
 enum { ST_STOCK, ST_T1, ST_MIXED = ST_T1 + N_STEPS, ST_OTHER, ST_UNREAD };
-static const char *const STATE_NAME[] = {"STOCK", "TEST1", "TEST2", "TEST3", "TEST4", "TEST5", "TEST6", "TEST7", "TEST8", "TEST9", "TEST10", "TEST11", "TEST12", "TEST13", "TEST14", "TEST15", "TEST16", "TEST17",
+static const char *const STATE_NAME[] = {"STOCK", "TEST1", "TEST2", "TEST3", "TEST4", "TEST5", "TEST6", "TEST7", "TEST8", "TEST9", "TEST10", "TEST11", "TEST12", "TEST13", "TEST14", "TEST15", "TEST16", "TEST17", "TEST18",
                                          "MIXED", "OTHER", "NOT READ"};
 
 static void take_block(int i, const struct block *b)
@@ -843,6 +843,8 @@ static const char *const LEVEL_NAME =
     "test16";
 #elif LEVEL == 56
     "test17";
+#elif LEVEL == 57
+    "test18";
 #elif LEVEL == 41
     "norestart";
 #elif LEVEL == 42

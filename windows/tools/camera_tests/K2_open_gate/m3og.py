@@ -227,6 +227,8 @@ STEPS = {
                "TEST 16: test 12 with the sensor window from row 329 and the sensor's block registers left stock; also sets no-restart and the front-end log"),
     "test17": ("libJit_m3og_test17.so", "8a7992574d25637934951faefc2420e5d3ebe171acacc6649135f8b9add793ca", True,
                "TEST 17: test 12 with the sensor window from row 281 and matching block registers; also sets no-restart and the front-end log"),
+    "test18": ("libJit_m3og_test18.so", "8e532a2727dc2fc1ab40cc8620ec0f86e33ba35b8f68e4335adcd633ce8a93a0", True,
+               "TEST 18 (VTOTAL bias): adds +320 lines to the receiver V-total baseline (code at 0x63b65f48/0x63b66126); confirmation step, no capture patch; sets no-restart+front-end log so the patch survives movie re-init"),
     "putback": ("libJit_m3og_putback.so", "d7f37750777613d6d11500c5e696cce2095c3041462c33b09220ce82d6553820", True,
                 "PUT BACK: the 4.04 bytes again wherever a test changed them; the switches and the front-end log cleared"),
     "norestart": ("libJit_m3og_norestart.so", "a5c6e88009e8f2ce4eb16781fbc9c74d7213da1893ccd000de49262cb2848477", True,
@@ -612,7 +614,7 @@ def canned_result(step, state):
     """What the helper would report on a model camera when it cannot be emulated here (the kit ships no firmware).
     state: the design's state before the step ('stock', 'test1' .. 'test17'), with '|<hex>' appended while a switch bit is
     set (0x40 / 0x02 = the refresh loop's bits, 0x100 = the front-end log). Returns (text, new state)."""
-    name = {"stock": "READY (stock)", **{"test%d" % n: "READY (test %d applied)" % n for n in range(1, 18)}}
+    name = {"stock": "READY (stock)", **{"test%d" % n: "READY (test %d applied)" % n for n in range(1, 19)}}
     state, _bar, gtxt = state.partition("|")
     guard = int(gtxt or "0", 16)
     gline = lambda g: ("GUARD flag byte 0x%02x  refresh loop %s\nDFELOG flag byte 0x%02x  front-end status print %s"   # noqa: E731
@@ -637,7 +639,7 @@ def canned_result(step, state):
         if cleared:
             lines.append("guard: switch bits cleared, 1 byte written and read back")
             guard = 0
-        sets = 0x140 if step in ("test9", "test10", "test11", "test12", "test13", "test14", "test15", "test16", "test17") else 0
+        sets = 0x140 if step in ("test9", "test10", "test11", "test12", "test13", "test14", "test15", "test16", "test17", "test18") else 0
         if step != "putback" and state not in ("stock", step) and (step, state) not in (("test2", "test1"), ("test5", "test3"), ("test9", "test3"),
                                                                                     ("test10", "test9"), ("test10", "test3"), ("test11", "test9"), ("test11", "test3"), ("test12", "test11"), ("test12", "test9"),
                                                                                     ("test12", "test3"), ("test12", "test13"), ("test13", "test9"), ("test13", "test3"),
