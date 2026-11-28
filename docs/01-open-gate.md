@@ -60,3 +60,31 @@ complementary to what the author is doing with sensor-row trimming (kit test16/1
 ## What already works (fallback result)
 A 4-byte sensor-window patch (reglist `0x646f0320 +0x10aa/+0x10c2/+0x10da/+0x10f2`) repositions the 4K frame
 ~9% vertically — clean, normal color, reversible. Not open gate, but a real, shippable tweak.
+
+---
+
+## UPDATE 2026-11-28 — Path A hit a hard wall (code is not RAM-patchable here)
+
+Built `test18`: a kit step that biases the receiver V-total baseline by +320 (patches the four
+`add rX,rX,#0x1000` → `#0x1140` at `0x63b65f48/0x63b65f60/0x63b66126/0x63b6613e`). On-camera result,
+read from the dumps:
+
+- **Apply worked:** `block vtotal_bias va 0x63b65f48 … DONE: 4 bytes written, each read back` → state
+  `TEST18`. The patch mechanism is sound.
+- **But the code patch does not persist.** With the no-forced-restart flag held (confirmed: the dump still
+  shows `GUARD 0x40`), the dump taken after recording shows the `vtotal_bias` block back to **STOCK** and
+  `rt_t18` byte-identical to stock (VTOTAL still 3734). The recorded video was identical to stock.
+- **Decisive comparison:** in the *same* apply, the **data** byte (guard flag `0x40`) persisted while the
+  **code** bytes reverted. So executable code in `0x63b6xxxx` is restored by the camera (cached/protected
+  execution copy; the service DMA path writes a shadow that is refreshed), independent of the restart flag.
+
+**Conclusion:** VTOTAL is genuinely software-computed (`0x1000` baseline + geometry deltas, assembled in
+`FUN_63b652d0`, deltas from `FUN_63b74f28`/`FUN_63b74e18`) — *not* a hardware-fixed value. But its only
+levers are (a) that code (which this kit cannot persistently patch) and (b) runtime descriptors that are
+themselves computed at mode-init (also not persistent). There is no persistent **data** seed for VTOTAL to
+patch. Since the K2 kit can only make RAM **data** patches stick, **open gate is not achievable with this
+toolkit.**
+
+The one theoretical remaining path is a *permanent firmware patch* (reflash) of the `0x63b65f48` immediates
+— a different, much riskier class of mod (brick risk, needs a flash write/verify path the kit doesn't have),
+not a RAM patch. Out of scope here.

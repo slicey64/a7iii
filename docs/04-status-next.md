@@ -3,9 +3,11 @@
 _As of 2026-11-27._
 
 ## Where things stand
-- **Open gate:** not a proven hardware wall. VTOTAL (3734) is software-generated at mode-init by
-  `FUN_63b74f28` from a patchable ROM base constant (`0x1296`=4758). This is the most promising lead in the
-  whole project right now.
+- **Open gate:** WALL CONFIRMED (2026-11-28, via test18). VTOTAL is software-computed (not hardware-fixed),
+  but the only lever is executable code at `0x63b65f48`, and the K2 kit cannot persistently patch code —
+  only data patches stick (proven: guard flag persisted, code bytes reverted in the same apply). No
+  persistent data seed for VTOTAL exists. Open gate is not achievable with the RAM-patch kit. See
+  01-open-gate.md UPDATE. Only a permanent firmware reflash could target it (brick risk, out of scope).
 - **10-bit:** likely a processor-generation wall. Config path is parameterized and carries 10-bit values, but
   no 4K 10-bit row exists and the body emits no 10-bit anywhere. One cheap test would make it definitive.
 
