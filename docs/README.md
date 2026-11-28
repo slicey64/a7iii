@@ -1,0 +1,22 @@
+# A7 III (ILCE-7M3, fw 4.04) — RE working docs
+
+My own tracking of the reverse-engineering effort on top of ArcaneLantern's open-gate kit.
+These are notes for *me*; the kit's own docs (`../README.md`, `../K2_TEST.md`) are upstream.
+
+Everything here is tagged:
+- **[verified]** — read directly out of the public 4.04 `av-cam.bin` (flat load, VA = file-offset + `0x635C6000`).
+- **[decomp]** — from the Ghidra / Antigravity decompile; interpretation on top of the bytes.
+- **[hypothesis]** — not yet confirmed either way.
+
+Nothing here reproduces Sony firmware — only addresses, offsets, and field values.
+
+## Contents
+| File | What |
+|---|---|
+| [00-overview.md](00-overview.md) | Goals, hardware, firmware image layout, toolchain |
+| [01-open-gate.md](01-open-gate.md) | Open gate: the wall, the mechanism, and the live Path A lead (the VTOTAL generator) |
+| [02-ten-bit.md](02-ten-bit.md) | 10-bit 4:2:2: profile tables, verdict, the mislabeled tooling |
+| [03-address-map.md](03-address-map.md) | Consolidated 4.04 address reference |
+| [04-status-next.md](04-status-next.md) | Where things stand and the next concrete steps |
+
+_Last updated: 2026-11-27._
