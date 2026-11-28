@@ -1,0 +1,211 @@
+{
+ "kit": "m3kit2_v14",
+ "camera": "ILCE-7M3, firmware 4.04",
+ "written": "2026-11-26, before any kit-2 contact with an A7 III (kit 1 v2 had confirmed 4.04 and the MOUNT -> file route, M3-F032); v2 revisions of Q2/Q4 after the v1 run, before any v2 run; v3 claims Q9-Q12 written 2026-11-26 after the v2 run and before any v3 run; v4 claims Q13-Q15 written 2026-11-27 after the v3 run and before any v4 run; v5 claims Q16-Q17 written 2026-11-27 after the v4 run and before any v5 run; v6 claim Q18 written 2026-11-27 after the v5 run and before any v6 run; Q19 written 2026-11-27 after a contributed analysis and before any v6 run; v7 claim Q20 written 2026-11-27 before any v7 run; v8 claim Q21 written 2026-11-27 before any v8 run; v9 claim Q22 written 2026-11-27 before any v9 run; v10 claims Q23 to Q26 written 2026-11-27 before any v10 run; v11 claims Q27 to Q29 written 2026-11-27 before any v11 run; v12 claims Q30 to Q32 written 2026-11-27 before any v12 run; v13 claims Q33 to Q35 written 2026-11-27 before any v13 run; v14 claims Q36 to Q38 written 2026-11-28 before any v14 run",
+ "basis": "a7m3_map FINDINGS.md M3-F030..F066, PIPELINE.md, modding/OG_M3_V2.md (static analysis and emulation of the 4.04 update; sixteen camera runs, twelve clips measured, the camera's own log read four times)",
+ "predictions": [
+  {
+   "id": "Q1",
+   "claim": "SET_FILE2 of /tmp/jiritsu/libJit.so answers status 0 and the camera loads the library (the result file exists afterwards). Medium-high: the route is verified statically (M3-F011) and the file route with MOUNT works (M3-F032), but no code has been loaded on an A7 III yet.",
+   "source": "M3-F011, M3-F032"
+  },
+  {
+   "id": "Q2",
+   "claim": "v2: the result is created on /tmp_network (a 1 MB RAM tmpfs seen in /proc/mounts in service mode); if that fails, in /tmp/jiritsu. Either is read back and deleted.",
+   "source": "first kit-2 dump: /proc/mounts"
+  },
+  {
+   "id": "Q3",
+   "claim": "euid is 0 (root) and /dev/mem opens.",
+   "source": "libJiritsu.so opens /dev/mem itself; A7 IV F409"
+  },
+  {
+   "id": "Q4",
+   "claim": "v2: the LIRO header at phys 0x035C6000 and the two code ranges (imager_code, fe_selector_code) are SAME as the 4.04 file; some of the first 16 image pages differ (live data, reported only). High: seen in all three v1 sessions.",
+   "source": "first kit-2 run (M3-F038)"
+  },
+  {
+   "id": "Q5",
+   "claim": "On a stock camera after a battery pull the dump says VERDICT READY (stock), and /proc/cmdline equals kemco.txt of the 4.04 update.",
+   "source": "4.04 update"
+  },
+  {
+   "id": "Q6",
+   "claim": "test1 answers DONE (7 bytes in 4 runs) and READY (test 1 applied). In 4K 24p full frame the live view then shows a picture moved by about 312 sensor rows (about 9 percent of the frame height) towards one edge of the sensor: the front end keeps cropping the first 3376 rows of a now 4036-row read. Low-medium for the camera's behaviour: the front end receives 624 more lines per frame than its record expects; a frozen or garbled picture, or a restart, is possible and is itself the answer.",
+   "source": "M3-F033, M3-F035"
+  },
+  {
+   "id": "Q7",
+   "claim": "test2 answers DONE and READY (test 2 applied). In 4K 24p full frame the live view and the clip show the whole 3:2 sensor height squeezed into 16:9 (round things look 1.185 times wider), the file stays 3840x2160. Low: the front end's 65 vertical fields per record were moved by formula, not seen on a camera; focus areas and statistics may sit off.",
+   "source": "M3-F034, M3-F036"
+  },
+  {
+   "id": "Q8",
+   "claim": "putback answers DONE and READY (stock); a battery pull also restores 4.04 (the warm-boot image reloads av-cam). The power switch alone may NOT reset RAM (A7S family: it is a suspend).",
+   "source": "A7s Claude A7S-F15/F16, JOURNAL OG2 run"
+  },
+  {
+   "id": "Q9",
+   "claim": "The dump reports the TV system of the 4K full-frame drive from the runtime drive table (59.94: slot 28 on the first tester's camera) and six blocks STOCK; the runtime cycle pair reads 836 / 1718 and the derived byte 38. High: these bytes were in the v2 dumps.",
+   "source": "M3-F041; v2 dumps (rt_t14, rt_t10)"
+  },
+  {
+   "id": "Q10",
+   "claim": "test2 (v3: sensor + records + timing pair 726 / 2030) answers DONE and READY (test 2 applied). In 4K 24p full frame the picture is the whole 3:2 height squeezed 1.185. Low-medium: the pair is the one stock quantity that v2 left inconsistent, but the line rate is 15 % above any stock mode and other camera-core fields (size row, record words of variant 0x19) are untouched. A restart like v2's is possible and restores stock.",
+   "source": "M3-F040, M3-F041"
+  },
+  {
+   "id": "Q11",
+   "claim": "If test2 restarts the camera, test3 (+312 rows, pair 787 / 1874, line rate +6 %) or test4 (+156 rows, pair 821 / 1796, +2 %) gives a picture. If all three restart, the cycle pair is not the missing piece (or not the only one).",
+   "source": "M3-F041"
+  },
+  {
+   "id": "Q12",
+   "claim": "After a forced restart the application log ring (phys 0x03524FC0, 0x60040 bytes) read by the next dump still holds av-cam's lines from before the restart, among them \"S-Ele Refresh!\" and one of \"Lost CAMOUT_V ...\", \"RCV overflow VD Seq Refresh!\" or \"SDVGA_SRC overflow VD Seq Refresh!\". Medium-low: the ring lies inside a warm-boot memory range (wbimem 0x500000@0x03085000), so the restart may overwrite it; the kernel log ring outside that range did survive.",
+   "source": "M3-F040; kernel command line"
+  },
+  {
+   "id": "Q13",
+   "claim": "norestart sets bit 0x40 of byte 0x6433cd5e (stock value expected 0x00) and reads it back. With test 4 + norestart the camera stays on in movie mode; the picture may hiccup at each refresh (the loop re-sends the sensor state). Medium: the bit is tested right before the forced stop (ands r7,#0x40 at 0x6393578a), but nothing has shown yet that the byte keeps its value while the camera runs.",
+   "source": "M3-F042"
+  },
+  {
+   "id": "Q14",
+   "claim": "The dump after that movie try reads a refresh counter (0x643548dc) far above 10 and the sticky byte 0x64688aa9 = 1 (the lost-CAMOUT_V path ran). Low-medium: the alternatives are the status byte 0x6433aa4f bits 0x81 or the overflow flags 0x64688ab7/ab8.",
+   "source": "M3-F040, M3-F042"
+  },
+  {
+   "id": "Q15",
+   "claim": "With nocheck (bit 0x02) the picture is steady in movie mode at test 4 and at test 2, and the clip records. Low-medium: the picture was seen for a second with the loop running, so frames do arrive; whether every frame arrives is not known.",
+   "source": "M3-F042"
+  },
+  {
+   "id": "Q16",
+   "claim": "A dump taken with the dial left on movie holds the last movie frame: SGC1 cycle 525 x 2860 (59.94 system) or 525 x 2740, window registers 373 / 1706 in stock, and a CamOutV stamp a few seconds old at most. Medium: seen so far only with the dial on stills, where the phase (CamV - CamOutV modulo the frame) repeated to three decimals in three dumps.",
+   "source": "M3-F043"
+  },
+  {
+   "id": "Q17",
+   "claim": "The output sync comes later in the frame with test 4 than in stock, and later again with test 2, by about the extra read-out time (156 and 624 rows at 7.29 us: 1.1 ms and 4.6 ms), and with a test + norestart the frozen refresh counter is far above 10. Low-medium: this is the reading that the sync follows the end of the sensor read-out; if the phase does not move, the cause is elsewhere.",
+   "source": "M3-F043"
+  },
+  {
+   "id": "Q18",
+   "claim": "test3 (v6: +92 rows, pair 836 / 1764, line period stock) with norestart on a 59.94 camera: the picture is smooth, the refresh counter in the movie-dial dump is 0 and the two frame counters are equal. Low-medium. If it holds, the shortened line period is what breaks tests 2 and 4. If it stutters with a non-zero counter, the line count or the record heights are.",
+   "source": "M3-F044"
+  },
+  {
+   "id": "Q19",
+   "claim": "In the movie-dial dump after test3 (+92 rows) the output sync reads about 22.497 to 22.498 ms after the frame start, 6 to 7 microseconds later than stock (22.491). Medium: the v5 figures give 0.070 and 0.075 microseconds per extra row (+11 at 156 rows, +47 at 624), and the stamps repeated to 1 microsecond in three stills dumps. Reading the outcome: stutter with a refresh count above 0 clears the shortened line period and leaves the line count / the slip; smooth with a count of 0 leaves two readings (the line period is the fault, or a slip of 7 microseconds is still tolerated and 11 is not), which a +92-row step with a shortened period would split.",
+   "source": "M3-F044, M3-F045; contributed note reference/contrib/A7III_opengate_sync_findings_2026-11-27.md"
+  },
+  {
+   "id": "Q20",
+   "claim": "test5 (test 3 + size row inner height 3468, read-out words 6474) answers DONE and READY (test 5 applied) on a camera: every stock byte of the four new blocks was checked against both testers' dumps (3376, 3376, 6302 or 6308). In the recorded clip the picture then reaches the last row (2159) with no black band, the refresh counter in the movie-dial dump is 0 and the two frame counters are equal. Low-medium: the size row is the one stock quantity left that states the picture height, but no code path from it to the last sensor row has been traced. If the picture still ends at row 2136 with the band, the size row is not what sets the last row. Any other row is new information (for example 2159 minus a few: a second, smaller limit).",
+   "source": "M3-F046, M3-F047"
+  },
+  {
+   "id": "Q21",
+   "claim": "test6 (test 3 with the first row at 281) with norestart at 24p: the recorded frame is whole (picture to row 2159, no black band, no strip), the refresh counter in the movie-dial dump is 0 and the two frame counters are equal. Medium-low. It follows from the one rule that fits tests 3, 4 and 5 to the row (valid lines = stock crop + half the added rows = the stock last sensor row 3785), but that rule also fits the other reading, that only half of the row-count change takes effect; in that case the frame ends at row 2136 again. A picture that ends between the two would mean a limit of its own.",
+   "source": "M3-F046, M3-F048"
+  },
+  {
+   "id": "Q22",
+   "claim": "Exactly one of test7 and test8 records a whole frame (picture to row 2159, no black band) with norestart at 24p; the other shows test 3's frame (last picture row 2136) or a shorter one. Low-medium. Basis: four clips give delivered head lines = 3426 + dv/2 = (new V2 + 1718) - 10, and V2 and the sensor row register were always raised together. If test7 is whole, a stale stock copy of the line-pair count exists; if test8 is whole, a second sensor row count does. If both end early, the last rows still tell which quantity the count follows: the V2 reading gives row 2159 for test7 and 2136 for test8; the sensor reading gives 2136 for test7 and 2159 for test8; no change in either (2136 / 2136) means the count follows something else that was also raised by dv/2 (the record words 242 / 246).",
+   "source": "M3-F046, M3-F049"
+  },
+  {
+   "id": "Q23",
+   "claim": "The dump finds both areas of the camera core's log by their headers (\"as expected\" three times) and copies text out of them. Medium (0.6). After the dfelog step and one entry into movie mode the log holds the front end's status lines (\"[DrvSgc0Start]mode..\", \"HVcyc: D0 .. T0 ..\"). Medium-low (0.45). Basis: the layout is computed from the update's ulogio.bin and matches the firmware's own 0x9ff0 byte budget for area 3. Not known: whether the camera's setting file equals the update's, whether the log module's filter keeps the lines, and whether the print runs on entering movie mode.",
+   "source": "M3-F054"
+  },
+  {
+   "id": "Q24",
+   "claim": "In the stock log the transfer generator's cycle register reads 835 / 3436 (HVcyc T0 = 3430d6c; 3360d6c on the 50 system). With test 9 it reads 835 / 3528 (3430dc8; 3200dc8). Medium (0.6) given Q23. If it still reads 3436 with test 9 applied, something rewrites the register after the list.",
+   "source": "M3-F051"
+  },
+  {
+   "id": "Q25",
+   "claim": "Test 9 changes the recorded frame: the picture no longer ends at row 2137. Medium (0.55). Split: whole frame, no bar (0.3); the bar moves or the picture is otherwise different (0.25); no picture, a frozen view or a restart, because the front end does not accept the taller frame (0.25); the same frame as test 3 (0.2). A whole, smooth frame would mean the front end's stock frame was the cause.",
+   "source": "M3-F051, M3-F053"
+  },
+  {
+   "id": "Q26",
+   "claim": "Test 10 records a frame that differs from test 9's only if a later stage takes the picture height from the front end's drive table. Low (0.3).",
+   "source": "M3-F053"
+  },
+  {
+   "id": "Q27",
+   "claim": "Test 11 records a whole frame on a 59.94 camera: no noise band at the bottom, picture to row 2159. Medium (0.6). Basis: the v10 clip shows 3453 head lines arriving where the time budget allows 3451 at line period 836; at 814 the 3518 lines end 0.30 ms before the next frame, as stock's 3426 do. Not known: whether the front end keeps up at 814 with its 761 words per line (the 50 system runs 823 with the same lists), and what exactly ends the frame at the frame start. If the band stays at row 2120, the line period is not what limits it; if it moves, the new last row gives the budget again.",
+   "source": "M3-F056"
+  },
+  {
+   "id": "Q28",
+   "claim": "With a whole frame the stutter stops too (no frame equal to the one before in a clip with movement; refresh counter near zero in the dump). Medium-low (0.4). The colour stripes (red-blue row pattern, 9.6 rows) stay: they are in every test clip since test 3 and have another cause. High (0.8).",
+   "source": "M3-F056"
+  },
+  {
+   "id": "Q29",
+   "claim": "The dump now copies both areas of the camera's own log (\"as expected, written up to ..\" twice). High (0.85): the check uses exactly the three header fields the v10 dumps showed. After the dfelog step and one entry into movie mode the copy holds the front end's status lines (\"[DrvSgc0Start]mode..\", \"HVcyc: D0 .. T0 ..\"). Medium (0.5): the v10 stock dump showed 2,694 bytes of lines since the start, but not what they were.",
+   "source": "M3-F054, M3-F056"
+  },
+  {
+   "id": "Q30",
+   "claim": "Test 12 records a whole frame on a 59.94 camera: no noise band, picture to row 2159. Medium (0.55). Basis: with tests 9 and 11 the front end's output-format generator rests at line 3437, the line count of its three frame-memory port entries, and the firmware logs that its memory reader is still waiting. If the band stays at row 2120 the ports are not what limits the frame. If the log holds \"DfeCamAif.. memSize..<rawSize..\" the memory is smaller than the settings file says. If the band moves, the new row gives the next count.",
+   "source": "M3-F058"
+  },
+  {
+   "id": "Q31",
+   "claim": "If the frame is whole, the log no longer holds \"Ofmt_Mwrap::Deactivate() status wait failed\" or \"Lost CAMOUT_V\" for every frame, the refresh counter in the dump stays near zero, and the stutter stops. Medium (0.5 given Q30). The colour stripes (9.6 rows) stay. High (0.8).",
+   "source": "M3-F058"
+  },
+  {
+   "id": "Q32",
+   "claim": "Test 13 (stock line period 836) gives the same result as test 12 (814). Medium (0.6): test 11 showed the line period made no difference while the frame was cut; with a whole frame its 3518 lines end 0.9 ms into the next frame period, which may or may not matter.",
+   "source": "M3-F056, M3-F058"
+  },
+  {
+   "id": "Q33",
+   "claim": "With test 14 the picture keeps moving on a 59.94 camera: the front end does not stall after the first frame. Medium (0.6). Basis: the image stage ends each frame exactly 92 lines short. Two readings: tests 12 and 13 stalled with the link generator at line 156 = 64 + 92, and the log of test 11 has a status print with the image generator standing at line 3442 of 3533 while the next frame's link generator is at line 64. The drive table is the one front-end table those tests left at the stock height; that it is what holds the lines back is by elimination, not read from code. If it stalls again and the status print shows the link generator at line 156, the drive table is not it. If it stalls at another line, that line gives the count.",
+   "source": "M3-F060, M3-F061"
+  },
+  {
+   "id": "Q34",
+   "claim": "If test 14 runs on, its clip has no noise band (picture to row 2159) and no stutter; the log has no \"Lost CAMOUT_V\" and the refresh counter stays near zero. Medium (0.6 given Q33). The brightness step between the two halves that test 10 showed is there again. Even (0.5). The colour stripes (9.6 rows) stay. High (0.8).",
+   "source": "M3-F056, M3-F060"
+  },
+  {
+   "id": "Q35",
+   "claim": "Test 15 behaves like test 14 for the stall (both run on, or both stand still). Medium (0.65): the two inner-window heights it leaves stock look like a measuring window, not a line count. If test 14 shows the step between the halves and test 15 does not, those two heights made it. Low (0.35 given a step in test 14).",
+   "source": "M3-F060"
+  },
+  {
+   "id": "Q36",
+   "claim": "With test 16 the picture keeps moving on a 59.94 camera. Medium (0.55). Basis: in tests 11 to 15 the link generator was restarted 155 lines before the end of the sensor's frame, and those tests are the only configuration with 327 sensor rows between the scan start and the window (stock 45, test 16: 1). If each such row costs one line time, test 16's frame ends 326 lines earlier, 171 lines before the restart. If it stands still again, the status print's link line L says how late the frame still is (L - 1 lines): 156 means the rows before the window cost nothing and the lateness has another cause; a smaller number gives the cost per row, (156 - L) / 326.",
+   "source": "M3-F065, M3-F066"
+  },
+  {
+   "id": "Q37",
+   "claim": "If test 16 runs on: no noise band and no stutter, refresh counter near zero. Medium-high (0.7). The fine red-blue row stripes of every test clip since test 3 are gone. Even (0.5): the three block registers are their one named candidate (M3-F063, M3-F064), and test 16 writes the stock values. The bottom rows of the picture are black (about 28 rows of the clip). Low-medium (0.35): the frozen frame of the v13 run had 11 black rows, read either as the sensor giving no picture below its stock last row or as a side effect of the restart.",
+   "source": "M3-F063, M3-F065"
+  },
+  {
+   "id": "Q38",
+   "claim": "Test 17 (117 rows before the window) keeps the picture moving too. Even (0.45): by the one-line-per-row estimate its frame ends only 55 lines before the restart. If it stands still while test 16 runs, its link line L gives the cost per row as (156 - L) / 210. If both run, test 17's window ends at the stock last row, so its bottom rows hold picture whatever the answer to Q37's last part.",
+   "source": "M3-F065, M3-F066"
+  }
+ ],
+ "v1_outcome": "first tester (macOS), 2026-11-26, dump/test1/test2 sessions M3K2_20261126T045229Z/045343Z/045448Z: Q1 held (SET_FILE2 status 0, library loaded and deleted, result read); Q2: /ramdsk does not exist in service mode, the result came from /tmp/jiritsu as designed; Q3 held (euid 0, /dev/mem opens); Q4 held for the address: LIRO header at 0x035C6000 and imager_code / fe_selector_code SAME, liro parameter adr = 0x635C6000; but the first 64 KB (image_start) differed, with a different hash in each run (live data), so the v1 identity check refused and test1/test2 wrote nothing; Q5-Q8 not reached. CPU: 4 x Cortex-A5 (part 0xc05), VFPv3-D16/VFPv4, no NEON.",
+ "v2_outcome": "first tester (macOS), 2026-11-26, seven sessions M3K2_20261126T060019Z..060648Z (dump, test1, dump, putback, dump, test2, dump): Q1-Q5 held in every session (result on /tmp_network, header and both code ranges SAME, one live image page, READY (stock)); Q6: test1 DONE, the tester reported no crash and no stutter in movie mode (whether the picture was shifted is not known: no frame received); the dump 79 s later still read TEST1 with uptime running on, so RAM patches survive leaving service mode; putback DONE, READY (stock); Q7 FAILED: test2 DONE (0x107 bytes in 0x89 runs), then the camera restarted about 1 s after the stop request when movie mode started: kernel oops in task liro-kliro_101 at pc 0x639357b0 (str r7,[r7], r7 = 0) = the forced stop after \"S-Ele Refresh ng force exception\" (refresh counter > 10); Q8: the restart itself restored 4.04 (dump 40 s later: all blocks STOCK, movie-mode staging 373/1706/4/0x11/0x17).",
+ "v3_outcome": "second tester (Windows, 50-system camera), 2026-11-26, kit 1 v2: 4.04 CONFIRMED; kit 2 v3 sessions M3K2_20261126T120640Z..122544Z (dump, test2, dump, test3, dump, test4, dump): Q9 held (TV system 50, slot 27; six blocks STOCK); Q10/Q11: each of test2, test3, test4 DONE and READY (test N applied); in movie mode the open-gate picture showed for about 1 s, then the same forced restart (pc 0x639357b0, task liro-kliro_101); each restart restored stock. So the matched timing pair gives a picture at every height and the line rate is not the limit, but the refresh loop still runs every frame. Q12 FAILED: alog.txt was 14 bytes (\"MAIN.EVENTS\") in every dump: the ring holds no av-cam text.",
+ "v4_outcome": "first tester (macOS, 59.94-system camera), 2026-11-26, sessions M3K2_20261126T222603Z..223153Z (dump, test4, norestart, dump, nocheck, dump, test2 refused, nocheck): Q13 held: byte 0x6433cd5e was 0x00, took 0x40 then 0x42 and kept it; with test 4 + norestart the camera did not restart and was \"very stuttery\". Q14 half: the sticky byte 0x64688aa9 was 1 after the movie try (0 before), so the lost-CAMOUT_V path ran; the refresh counter read 0 because the pipeline had left movie mode before the dump. Q15 FAILED: with nocheck the picture was \"very very jittery and incredibly dark\". Test 2 was not applied (NOT DONE: test 4 still applied, put back skipped), so the third try repeated test 4 + nocheck.",
+ "v5_outcome": "first tester (macOS, 59.94 system), 2026-11-26, kit 2 v5 sessions M3K2_20261126T230002Z..230406Z (dump, test4, norestart, dump, putback, test2, norestart, dump, putback), dumps taken with the dial on movie: Q16 held in part: the dumps hold the last movie frame (window registers 373/3412, 295/3568, 61/4036; frame 41.708 ms), but the SGC1 block reads 455 x 3300, and the stamps stop when USB is plugged while the frame counters run on for 15 to 29 s. Q17 FAILED: the output sync was 22.491 / 22.502 / 22.538 ms after the frame start in stock / test 4 / test 2: it does not move with the height. Refresh counter 0 / 86 / 115; counters 0x640e1374 +0 and +4 equal in stock, one apart with a test. Tester: test 4 stuttery as before; test 2 stuttery with the top 5 to 7 percent of the picture moved to the bottom. Second tester (Windows, 50 system), kit 2 v4 in full: test 4 + norestart stutters (no visible open gate: the squeeze is 1.046); test 4 + nocheck the same; test 2 + nocheck: open gate for an instant, then a hard freeze, off the USB bus, battery pull; stock after it.",
+ "v6_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T001607Z..001811Z (test3, norestart, dump with the dial on movie, putback): Q18 FAILED: test 3 (line count only, period stock) stutters like the others; refresh counter 132, frame counters one apart (6486 / 6487). So the shortened line period is cleared. Q19 FAILED: the output sync read 22.492 ms, 1 microsecond from stock, not 6 to 7: the small slip of tests 4 and 2 came with the shortened period, not with the rows. New from the clips (camera files, 3840x2160): the picture ends early, then a black band, then the top rows of the picture again. Test 3: picture rows 0..2136, black 2137..2155, top strip 2156..2159. Test 4 (clip of the v4 run): picture 0..2117, black 2118..2133, top strip 2134..2159. Both match valid input lines = stock crop + half the added rows (predicted last rows 2136.8 and 2117.6).",
+ "v7_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T005832Z..005959Z (test5, norestart, dump with the dial on movie, putback): Q20 FAILED in its second form: test 5 answered DONE and READY (test 5 applied), so the four new blocks matched the camera; the clip (3840x2160, 23.976p) shows picture rows 0..2136, black 2137..2155, strip 2156..2159, the same as test 3; refresh counter 129, frame counters 5247 / 5248, output sync 22.492 ms. The size row does not set the last row. The owner also saw single-row streaks in the picture (up to a few dozen rows per frame stand out from both neighbours, at different rows in each frame). A second tester ran test 5 without norestart and with the camera at 30p: the dump afterwards reads READY (stock) with the 4K 30p crop window (665 / 2830) and cycle 455 x 2640; nothing to conclude from it.",
+ "v8_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T014735Z..014848Z (test6, norestart, dump with the dial on movie, putback): Q21 FAILED: test 6 applied (staging 281 / 3504) and the clip shows picture rows 0..2136, black 2137..2155, strip 2156..2159, the same as tests 3 and 5; refresh counter 96. The first row does not matter; the last sensor row is not pinned. Second tester: test6 run twice without norestart; three forced restarts in the kernel log (pc 0x639357b0); the dump reads stock with window 371 / 1138. Not usable.",
+ "v9_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T021234Z..021602Z (test7, norestart, dump, putback, test8, norestart, dump, putback), dumps with the dial on movie: Q22 FAILED, third branch: both tests applied (test 7: pair 815 / 1810, staging 327 / 3504; test 8: staging 327 / 3596) and both clips show test 3's frame (picture rows 0..2137, black 2138..2153-2155, 4-6 rows below); frames repeating the one before 23 % and 21 %, as in tests 3, 5 and 6. Neither count moves the cut. Afterwards found (a7m3_map M3-F050..F053, PIPELINE.md): test 7 kept the frame time of test 3, so it could not show a frame-time cause; the record words 242 / 246 are the scaler generator's line-pair counts and were raised correctly; the front end has its own per-mode register lists that still hold the stock frame (3436 lines per frame, 43 line-count fields) and no test has written them.",
+ "v10_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T034946Z..035439Z (dfelog, dump, test9, dump, test10, dump; battery out before each part), three clips: Q25 HELD in its second branch: with test 9 the black bar and the strip are gone (no dark band in any of 180 frames); the picture ends at row 2119 and rows 2120..2159 hold stale memory (the same noise in every frame). The count fits a time budget: at the stock line period 3451 head lines fit between the transfer start (1.638 ms after the frame start) and the next frame start, and 3453 arrived; test 9 asked for 3518. So the pair's line period must shorten to 814 for + 92 rows (a7m3_map M3-F056). Q26 held but not usefully: test 10 differs from test 9 by a brightness step down the middle of the frame and a darker picture; it is withdrawn. Q23 FAILED by the kit's own check: both log areas are where computed (headers start \"RBUF\", start pointers and sizes as computed) but the helper required a header word that changes while the camera runs, and copied nothing. Q24 could not be read. Both test clips still stutter (12 % and 16 % of frames equal the one before; refresh counter 278 / 279).",
+ "v11_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T050206Z..050434Z (dfelog, dump, test11, dump; battery out before each part), two clips: Q27 FAILED: test 11 (line period 814) records the same frame as test 9: picture to row 2119, noise in rows 2120..2159. The line period does not set the last row; the time budget was a coincidence. Q28 failed for the stutter (24 % of frames equal the one before; refresh counter 188) and held for the colour stripes (still 9.60 rows). Q29 HELD: both log areas are found and copied, and they hold the front end's status lines. The log names the cause (a7m3_map M3-F058): every frame the firmware logs \"Ofmt_Mwrap::Deactivate() status wait failed\", \"Lost CAMOUT_V .. sgc2[hq:0x05f7 vq:0x0d6a]\" and \"S-Ele Refresh\"; the front end's output-format generator rests at line 3437, the line count of its three frame-memory port entries, which v10 and v11 left stock.",
+ "v12_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T061746Z..062017Z (test12, dump, test13, dump; battery out before each part), no clips: the screen froze after one frame in both tests (menus and audio meters kept working, no crash). Q30 FAILED: no whole frame was recorded. Q31: the log side held (no \"Ofmt_Mwrap::Deactivate() status wait failed\", no \"Lost CAMOUT_V\", no \"memSize<rawSize\", refresh counter 0, the write ports end at the end of a 3529-line frame), the picture side failed: the view stands still. Q32 HELD: test 13 behaved like test 12. What the log shows (a7m3_map M3-F060): frame 1 passes every stage; in frame 2 the front end's image stage does not start, its link stage stands at line 156, error interrupts of both input channels come once per line, and the output keeps sending the stored frame. 156 = 64 (where the image stage starts) + 92 (the rows added): read as the image stage 92 lines short in frame 1. The cause is not found; the front end's drive table, left at the stock height, is the candidate.",
+ "v13_outcome": "first tester (59.94 system), 2026-11-27, sessions M3K2_20261127T151807Z..152100Z (test14, dump, test15, dump), one original 4K clip (which test it shows is not known), almost all white (the tester thinks the exposure settings were wrong). Q33 FAILED: the picture stood still again; the status print shows the link generator at line 156, column 53, as in tests 12 and 13. The drive table is not the cause. Q34 could not be tested (no moving picture); the frozen frame has no noise band and 11 black rows at the bottom. Q35 HELD: test 15 behaved like test 14. New reading (a7m3_map M3-F065): the image stage is not short of lines. In test 11 and in tests 12 to 15 the image generator's line is the link generator's line + 3378, so the link generator was restarted after 3442 of its 3597 lines while the sensor's frame was still arriving, 155 lines before its end. The tests are the only configuration with 327 sensor rows between the scan start and the window (stock has 45), which is the candidate for the frame running late."
+}
