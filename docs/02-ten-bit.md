@@ -54,3 +54,74 @@ from scratch (extend the block table to the 4K rows, rebuild, re-pin SHA).
   (`0x63ebffb8`) + `pictureQuality` (`0x63ec0256`); depth/chroma are **format-implied**, no explicit field.
 - The `[ENCHANDLER]/[CMNHANDLER]` debug strings are **not CPU-xref-able** (base+offset / offset-decode idiom)
   — don't anchor the hunt on strings; the profile table is the reachable lever.
+
+---
+
+## UPDATE 2026-11-28 — sibling repos reframe this as a DATA-patch problem (viable)
+
+Surveyed ArcaneLantern's other repos. Key findings:
+
+- **a7iv-open-gate-test** (BIONZ XR): open gate is a working tool — 4K 3840x2560 and 5.7K 5760x3840.
+  No 10-bit noted there.
+- **a7siii-open-gate-test** (BIONZ XR): open gate AND **10-bit 4:2:2 working** — HEVC 3840x2560 23.98p,
+  4:2:2 10-bit, full sensor area in the file. All via **RAM DATA patches** (encoder tables + sensor mode +
+  size words), same kit framework (stock-check / write / readback / undo).
+- **a7s / a7s-i** ("30x20mm open gate on the a7s i", per the author): repo not found at the obvious names
+  (404) — may be private or unreleased.
+
+### The a7siii 10-bit mechanism (the template to port) — from its PORT_NOTES.md
+- **Sensor link bit depth = a "receiver type" field** in the mode's stored record, mapped 0/1/2/3 ->
+  16/14/12/10 bits-per-pixel (map + builder fn live in a non-av-cam module on the a7siii, ~`0x336b30`).
+- Stock a7siii: 4K 24p = type (5,3) = **10-bit link**; full-height & S35 movie = (0,2) = **12-bit link**;
+  slow stills = (0,1) = **14-bit link**.
+- Their patch switched 4K's receiver-type cells to the 12-bit link (step v3) + rewrote encoder/clip-format
+  rows (e.g. clip-format table `0x38BBDC`, rewrite a row to 3840x2560) + patched encoder sites
+  (`av-cam.bin +0xA02C`, 100/101 sites; `libmpr.so +0x1150`). Result: 10-bit 4:2:2 file.
+- Honest gap even in their notes: they do NOT show how sensor-link depth maps to the file's bit depth; the
+  link is 12-bit but the file is 10-bit.
+
+### Why this reopens A7 III 10-bit (correcting the earlier verdict)
+The earlier "processor wall" lean was too pessimistic for the wrong reason. The real picture:
+- The A7 III **encoder profile table** (`0x63e34054` AVC / `0x63e33e74` HEVC) is a **DATA** table in the
+  same `0x63e3xxxx` region the open-gate kit already patches successfully -> **a 10-bit/4:2:2 patch there
+  PERSISTS** (unlike the receiver-VTOTAL code patch, which reverted). My earlier deprioritization of the
+  "tenbit" profile-row patch conflated it with the code-persistence problem; the profile patch is valid data.
+- The **author confirms**: "10-bit accepted by the encoder" on this body already. So the encoder side is done.
+- The frontier is the **sensor link bit depth** (the a7siii's lever): does the A7 III have a receiver-type
+  field, and can its video readout be switched to a >8-bit link the way the a7siii switches 4K to 12-bit?
+  The A7 III's stills are 14-bit, and the open-gate tests already switch the sensor to the full-height
+  stills readout — so a higher-bit link may already be in reach.
+
+### NOT yet found (next RE targets)
+- The A7 III analog of the receiver-type -> bit-depth map / sensor-link builder. (Searched av-cam.bin for
+  the `16,14,12,10` map; the hits were TBB switch jump-tables, false positives. The a7siii's is in a
+  different module; the A7 III analog is unlocated.)
+- Whether the A7 III video ISP carries >8-bit to the encoder, or downconverts (the author's "hardware may
+  force 8-bit, output an 8-in-10 file" caveat). Only a camera test settles it.
+
+### Concrete next experiment (all DATA patches -> persist)
+1. Build a CORRECT profile-row 10-bit patch (the Antigravity `tenbit.so` was fake): patch `0x63e34054`
+   4K rows to Profile 122 / Chroma 2 / BitDepth 1 (and the matching level/bitrate). DATA -> persists.
+2. Find + switch the sensor-link receiver-type to a >8-bit link (port the a7siii step).
+3. Record + `ffprobe`/`mediainfo`: real 10-bit vs 8-bits-padded-in-10. The author expects padding; the test
+   is the only way to know. BIONZ X (A7 III) vs BIONZ XR (a7siii/a7iv) means their success is not a guarantee.
+
+### 2026-11-28 (later) — bit-depth control points located in A7 III firmware
+Searched av-cam.bin for the pipeline's bit-depth controls. The chain is sensor -> CSI-2/GCS2 Rx link ->
+DFE receiver -> ISP -> encoder -> file, and each stage has a named control:
+- **Sensor RAW depth:** `SetRawBitNum` (string `0x63ed84cd`) — sets the sensor readout bit count. Prime
+  candidate for the a7siii "receiver type" analog.
+- **Physical link:** `CSI-2 Rx Link LaneEnable` / `GCS2RxLink.*` (`0x63efeeca`+), `ReceiverEnable:
+  SUBLCNTL_DFE1` (`0x63f0070b`) — the sensor->DFE link.
+- **DFE receiver tables:** `dfe_rcv0 0x63e1b2cc` / `dfe_rcv1 0x63e1c500` (register addr/value pairs,
+  `0xfc0a12xx` regs) — the kit already patches these for open gate; a bit-depth field may live here.
+- **Encoder input:** `[CODEC V ]input_image_bit_depth` (`0x63eb98ea`), `inputBitLength`/`outputBitLength`
+  (`0x63eb26e7`/`0x63eb2733`), `input_bit_length invalid [%d]` (`0x63eb22d9`), `unsupported bit depth`
+  (`0x63f55bb1`), `[OPEN_PARAM] NG bit_depth` (`0x63f563be`). This is the encoder side the author already
+  got to accept 10-bit.
+
+**Frontier:** the encoder input accepts 10-bit (author-confirmed). The open question is the SENSOR/DFE side —
+whether `SetRawBitNum` / the DFE receiver link can be switched to feed >8-bit into the video ISP, and whether
+the BIONZ X ISP passes it through or downconverts. Not yet traced to a single switchable mode field; the
+string idiom isn't xref-able, so this needs the dump-diff / data-table route. Real risk of a hard 8-bit video
+floor on BIONZ X — the a7siii/a7iv successes are BIONZ XR and are not a guarantee here.
