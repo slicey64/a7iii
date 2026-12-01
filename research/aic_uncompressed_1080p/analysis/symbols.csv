@@ -1,0 +1,35 @@
+address,name,note
+0x637760ec,aic_dispatch_unit,port(0..0x11)->HW AIC unit 0x52-0x57/0x78-0x7d; calls cfg_write_unit
+0x63d54140,aic_cfg_write_unit,per-unit cfg register writer (16-byte record)
+0x63cc8d40,aic_cfg_build_mode6,builds cfg {mode=6,fmt=6,...}
+0x63cc8d56,aic_cfg_build_mode6b,builds cfg {mode=6,fmt=6,0x200,+10=0x13f,[5]=1}
+0x63cc8d74,aic_program_bank0,programs units 0..5 via dispatcher (param_3=0)
+0x63cc8dcc,aic_program_bank1,programs units 0..5 (unit2 param_3=1)
+0x63cc94f4,SyncResMgr_Get,acquire + program one unit (SAIC patch acquire site)
+0x63d766b0,spica_comp_setup,reviewer: passes {4,7,1} or {6,7,1} by comp
+0x63d42b14,yc_buf_size,comp?aic(w,64)*h : w*h*2
+0x63938454,producer_setup,pitch = comp==1?AIC:linear(w)
+0x6433a2ec,yc_mode_table,23 entries stride 0x24, row0 at 0x6433a30c
+0x63d7670a,spica_program_pair,programs grp->unit_id_04/08 by comp (6 uncompressed / 4 AIC)
+0x63d766b0,spica_comp_setup,programs grp->unit_id_0c by comp
+0x63a44fc4,aic_mode_apply,"calls spica_program_pair(grp+4, comp=*(mode_desc+8)); 2nd arg *(mode_desc+4)"
+0x63a43588,aic_mode_dispatch,"passes *(param2+4)=mode, *(param2+8)=comp to aic_mode_apply"
+0x63a42eb0,aic_mode_caller_L3,TBD param_2 origin (mode descriptor struct)
+0x63a42eb0,aic_mode_caller_L3,passes mode-descriptor (param_1) down; desc+8 = comp for AIC units
+0x63d54140,aic_cfg_write_unit,per-unit HW AIC config writer (confirmed by Codex)
+0x63957d50,video_aic_cfg_perframe_A,"Sequence_Movie per-buffer AIC cfg: ports 0,1,3,4,0x10,0x11,0xA,0xB; hard-coded mode4 fmt7 0x80; caller FUN_63941720"
+0x63957fcc,video_aic_cfg_perframe_B,"Sequence_Movie per-buffer AIC cfg (2nd variant): ports 7,1,0xB,3,4,0x11,0xA,0x10,6; hard-coded mode4 fmt7 0x80"
+0x63941720,video_producer_perframe,"per-frame producer setup; reads yc comp at ctx+0x140; calls 0x63957d50"
+0x63942428,video_vfx_perframe_A,"calls 0x63957fcc"
+0x63943864,video_vfx_perframe_B,"calls 0x63957fcc"
+0x6393018c,syncres_free_state,"SyncResMgr::Free resource state machine; case0x14/0x15 programs AIC ports 0,4,9,0xD,0xA,0xB to mode7"
+0x63930bc4,syncres_get_aic,"SyncResMgr::Get; case0x14/0x15 programs AIC ports 2/4 (hd_comp0->6); case0x10/0x11 Spica desc{0,3,1..}"
+0x63a43334,spica_control_init,"control block init; apply=ctl+0x3C; calls 0x63a44f1c"
+0x63a44f1c,spica_apply_init,"init apply struct; calls 0x63a447c4(apply+4)"
+0x63a447c4,spica_units_set,"apply+0x08/+0x0C/+0x10 = 0x35/0x33/0x34"
+0x63a44cc4,spica_mgr_addr,"returns manager @0x64391090"
+0x63a44d48,spica_obj_get,"key match object+4; returns control=object+0xC; stride 0xB4"
+0x64391090,spica_mgr,"Spica object pool manager; control blocks at +0xC/+0xC0"
+0x63957d50,video_aic_cfg_perframe_A,per-buffer AIC cfg writer (encoder units); stock mode4; FIX movs#6+movs#7 @0x63957d66/70
+0x63957fcc,video_aic_cfg_perframe_B,per-buffer AIC cfg writer variant; stock mode4; FIX movs#6+subs#6 @0x63957fe2/ec
+0x63a447c4,spica_units_set,writes Spica unit ids 0x35/0x33/0x34 (NOT encoder units)
