@@ -721,3 +721,77 @@ These are negative results about stored 32-bit words only. They do not exclude s
 immediate construction, an `ADR`/`ADD pc` short-range reference, a base-plus-displacement load
 through a region pointer, or the address arriving as a call argument. High confidence as a claim
 about stored words (exhaustive scan); it is not a claim that no consumer exists.
+
+## Wave 7 — table reachability and per-command offsets
+
+Driver: `research/deep_analysis/scripts/wave7.py`. The pinned image hash was rechecked before use.
+An earlier Codex-authored draft of this script disassembled all 59,615 mapped functions before
+performing any analysis, did not finish, and produced nothing; the committed script decodes only
+the 644 handler/checker targets and uses byte-pattern search in place of disassembly sweeps.
+
+### L1b — immediate construction (negative, self-validated)
+
+No `MOVW`/`MOVT` encoding of either address half exists anywhere in the image, for any destination
+register `r0`-`r12`: `0x9ca0` / `0x6473` for the command table and `0x719c` / `0x646d` for the
+`sfmc_enc` array all return zero byte-pattern hits. The search enumerates the Thumb-2 T3 `MOVW`
+and T1 `MOVT` encodings (`imm16 = imm4:i:imm3:imm8`, `hw1 = 0xF240`/`0xF2C0 | i<<10 | imm4`) for
+each register and matches exact bytes, so it covers cross-register pairs and unmapped regions,
+both outside the Wave 6 same-register/mapped-code scan. The script self-tests the encoder by
+reproducing the bytes of real `MOVW`/`MOVT` instructions in the image (12 matched, 0 mismatched);
+a zero result is therefore a property of the image, not of a broken encoder. High confidence.
+
+### L1a — withdrawn, and a method warning
+
+An L1a attempt asked whether any anchor whose displacement to the table is encodable
+(`<= 4095`) is a literal-pool entry, by disassembling a 4 KB window before each candidate. It
+reported zero, but a positive control — rediscover 12 known PC-relative literal loads sampled from
+`functions.json` extents — **failed 12 of 12**. A window starting at an arbitrary address desyncs,
+and capstone stops at the first undecodable pair, so the scan returned a false negative. The same
+defect invalidates whole-image linear sweeps: `md.disasm(img, BASE)` terminates at the first data
+byte, and an earlier sweep that appeared to show "no `MOVT` anywhere in the firmware" was
+truncated and must not be cited. Any revived L1a must build its literal map from known function
+extents. No L1a conclusion is supported by this wave.
+
+### L1 reframing — the runtime address is probably not the flash VA
+
+The table's own records store flash VAs (record 0 is `0x4000`, `0x63be4c71`, `0x0`, `0x63be6121`),
+confirming `0x635C6000` as the correct base for code pointers. A zero-based reading was tested and
+refuted: neither file offset `0x1173ca0` nor `0x111119c` occurs as a word anywhere.
+
+However, the literals that code actually loads are low addresses — `0x8ccc6c`, `0x910042`,
+`0xbd6fa4`, and a per-command ascending series from about `0x00a1b730` — all below the code base
+and within the image size. Code runs at `0x635C6xxx` while the data it dereferences lives in a low
+RAM region. The most economical explanation of a flash VA that appears nowhere in any form is that
+const data is copied flash-to-RAM at init by a *region* copy, and the dispatcher indexes the RAM
+copy at `ram_dest + (0x64739ca0 - region_start)`, so the exact VA is never materialized. This is a
+hypothesis, not a result. The decisive next test is to locate the boot-time copy/region descriptor
+table, recover the flash-to-RAM delta for the region containing `0x64739ca0`, and search for the
+table's RAM address. Until then the consumer remains unidentified and the Wave 6 K3b question open.
+
+### L2 — per-command store offsets
+
+All 644 targets decoded: 311 non-stub handlers and 11 stubs, 207 non-stub checkers and 115 stubs,
+consistent with the summary-derived stub counts in K4. Handler stores number 485 word, 337 byte,
+and 53 halfword. 581 distinct offsets are written, spanning `-0x4` to `0x998`; 66 offsets are
+written by more than one command. The two hottest are `0x540` and `0x541`, each written by 41
+different commands, followed by `0x0` (26), `0x4` (22), `0x8` (15) and `0xc` (12). Output is the
+ignored local `av_command_offsets.json`.
+
+**Unreliable field — state base.** The `state_base_src` field must not be trusted. Register
+provenance is tracked only through single `LDR`/literal steps, and for 289 handlers it resolves to
+a literal that is *distinct per command* and ascends monotonically (`0x00a1b730`, `0x00a1b7fa`,
+`0x00a1b8c2`, ...). Those are far more likely per-command descriptor or debug-string pointers —
+the K4 summaries describe many handlers as "stores byte, optional debug log" — than a state struct
+base. The offsets themselves come from each store's own displacement and are unaffected. Whether
+the 322 commands share one state struct is therefore still unresolved, and the ascending series
+near `0x00a1b730` is a separate lead worth identifying.
+
+### L3 — flag semantics (still unresolved)
+
+The contingency numbers do not separate the groups. Checker stubs: flag 0 is 106 stub / 170
+non-stub (38%), flag 1 is 9 / 37 (20%). Handlers that store: flag 0 259 of 276, flag 1 44 of 46.
+Offset band of the highest offset written: flag 0 is 167 high / 68 mid / 24 low / 17 none, flag 1
+is 33 / 4 / 7 / 2. Both groups are dominated by the same shape — a word store to a high offset
+through a non-stub handler — and the flag-1 sample (46) is too small for the modest stub-rate
+difference to carry weight. No verified consumer reads the `+8` word, so its meaning stays
+unresolved, as in Wave 6 K3a. Settling it needs the L1 consumer, not more sampling.
