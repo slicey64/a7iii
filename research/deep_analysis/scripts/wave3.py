@@ -44,8 +44,19 @@ REQUIRED_BATCH_KEYS = {
 E_HINTS = {
     "liro": re.compile(r"LiroSeq|UIPC|Uipc", re.I),
     "boot_rtos": re.compile(r"fc_tsk_start|fc_top|scheduler|kernel|BootSeq", re.I),
-    "usb_storage": re.compile(r"usb|UVC|MassStorage|nflash|Storage|filesystem|file.?system", re.I),
+    "usb_storage": re.compile(
+        r"usb|UVC|MassStorage|nflash|Storage|filesystem|file.?system"
+        r"|\bMSC\b|\bSCSI\b|\bFTL\b|ex?fat|\bmount\b|card.?slot|block.?dev", re.I),
 }
+# Wave-3 Job E guardrails (added after the second-opinion review found contamination).
+# Any candidate with more than DEGREE_CAP total call-graph edges is a generic hub / leaf
+# stub (hundreds of callers) that belongs to no single subsystem — never a reseed member.
+DEGREE_CAP = 40
+# Class/module tokens that clearly belong to OTHER subsystems; a candidate carrying one is
+# dropped from liro/boot_rtos/usb_storage unless it also carries the shard's own hint token.
+FOREIGN_HINT = re.compile(
+    r"\bVDF\b|vdf_|VphUpdate|VdfSrvc|DrawOsd|\btcub\b|MenuManagerProxy"
+    r"|Timecode|DateTime|update_tc_|\bOsd\b", re.I)
 F_PATTERNS = {
     "raw_still": [
         ("RAW", re.compile(r"\bRAW\b|DevelopRaw", re.I)),
@@ -381,8 +392,21 @@ def scan_command_refs(data: bytes, functions: list[dict]) -> dict:
                         prior = regs.get(dst)
                         low = (prior & 0xFFFF) if isinstance(prior, int) else 0
                         new_value = ((int(operands[1].imm) & 0xFFFF) << 16) | low
-                    elif mnemonic in ("adr", "adr.w") and len(operands) >= 2:
-                        new_value = value_of(operands[1], regs, md, insn.address)
+                    elif mnemonic in ("adr", "adr.w") and len(operands) >= 2 and operands[1].type == CS_OP_IMM:
+                        imm = int(operands[1].imm)
+                        # Capstone may expose either the raw PC-relative offset or an already
+                        # resolved absolute; treat an in-image value as resolved, else add the PC base.
+                        new_value = imm if imm >= BASE else pc_literal_base(insn.address) + imm
+                    elif mnemonic in ("lsl", "lsls", "lsl.w") and len(operands) >= 3:
+                        # Track a separately-shifted index (`lsls r1, r2, #n`) so a later plain
+                        # `add base, r1` still forms the scaled-index base.
+                        src = value_of(operands[1], regs, md, insn.address)
+                        amt = int(operands[2].imm) if operands[2].type == CS_OP_IMM else None
+                        if isinstance(src, int) and amt is not None:
+                            new_value = src << amt
+                        elif amt is not None and operands[1].type == CS_OP_REG:
+                            new_value = {"shifted_index": reg_name(md, operands[1].reg),
+                                         "scale": 1 << amt}
                     elif mnemonic in ("add", "adds", "addw", "add.w", "sub", "subs", "subw", "sub.w"):
                         if len(operands) == 2:
                             left = regs.get(dst)
@@ -392,19 +416,30 @@ def scan_command_refs(data: bytes, functions: list[dict]) -> dict:
                             right = value_of(operands[2], regs, md, insn.address)
                         else:
                             left = right = None
+                        is_add = mnemonic.startswith("add")
                         if isinstance(left, int) and isinstance(right, int):
                             new_value = left - right if mnemonic.startswith("sub") else left + right
-                        elif isinstance(left, int) and isinstance(right, dict):
+                        elif is_add and isinstance(left, int) and isinstance(right, dict) and right.get("shifted_index"):
+                            new_value = {"table_base": left, "disp": 0,
+                                         "index_reg": right["shifted_index"], "scale": right.get("scale", 1)}
+                        elif is_add and isinstance(right, int) and isinstance(left, dict) and left.get("shifted_index"):
+                            new_value = {"table_base": right, "disp": 0,
+                                         "index_reg": left["shifted_index"], "scale": left.get("scale", 1)}
+                        elif is_add and isinstance(left, int) and isinstance(right, dict):
                             new_value = {**right, "disp": int(right.get("disp", 0)) + left}
                         elif isinstance(right, int) and isinstance(left, dict):
                             delta = -right if mnemonic.startswith("sub") else right
                             new_value = {**left, "disp": int(left.get("disp", 0)) + delta}
-                        elif isinstance(left, int) and not isinstance(right, int) and mnemonic.startswith("add"):
-                            shift, amount = shift_imm(operands[2]) if len(operands) >= 3 else ("none", 0)
-                            if shift == "lsl":
-                                new_value = {"table_base": left, "disp": 0,
-                                             "index_reg": reg_name(md, operands[2].reg),
-                                             "scale": 1 << amount}
+                        elif is_add and len(operands) >= 3:
+                            # table-base + index reg (optional inline lsl) in either position.
+                            lbase, lidx = ((left, operands[2]) if isinstance(left, int)
+                                           else (right, operands[1]) if isinstance(right, int)
+                                           else (None, None))
+                            if isinstance(lbase, int) and lidx is not None and lidx.type == CS_OP_REG:
+                                shift, amount = shift_imm(lidx)
+                                new_value = {"table_base": lbase, "disp": 0,
+                                             "index_reg": reg_name(md, lidx.reg),
+                                             "scale": (1 << amount) if shift == "lsl" else 1}
                         if isinstance(new_value, int) and TABLE <= new_value < TABLE_END:
                             literal_formations.append({
                                 "function_va": va, "insn_va": insn.address,
@@ -441,6 +476,11 @@ def scan_command_refs(data: bytes, functions: list[dict]) -> dict:
                             "copied_slots": size // 4 if isinstance(size, int) and size % 4 == 0 else None,
                             "rows_12byte": size // 12 if isinstance(size, int) and size % 12 == 0 else None,
                         })
+            # A call clobbers caller-saved registers (r0-r3, r12, lr). Drop any stale table
+            # state in them so it cannot survive the call and create false post-return hits.
+            if mnemonic in ("bl", "blx"):
+                for r in ("r0", "r1", "r2", "r3", "r12", "ip", "lr"):
+                    regs.pop(r, None)
             # Keep the nearest compare and its exact immediate for bounds reporting.
             if mnemonic == "cmp" and len(operands) >= 2:
                 left_reg = reg_name(md, operands[0].reg) if operands[0].type == CS_OP_REG else None
@@ -784,6 +824,9 @@ def select_e_candidates(shard: str, functions: list[dict], by_va: dict[int, dict
         elif shard == "usb_storage" and E_HINTS[shard].search(blob):
             seeds.add(va)
             hint_seeds.add(va)
+    # Category/class-backed seeds are "strong"; hint-only (text-match) seeds are not trusted to
+    # anchor direct-neighbor expansion. usb_storage has only string seeds, so they stand in.
+    strong_seeds = seeds if shard == "usb_storage" else (seeds - hint_seeds)
     distance: dict[int, int] = {s: 0 for s in seeds}
     todo = deque(seeds)
     while todo:
@@ -801,28 +844,37 @@ def select_e_candidates(shard: str, functions: list[dict], by_va: dict[int, dict
         if depth == 0 or by_va[va].get("confidence") is not None:
             continue
         f = by_va[va]
-        direct_seeds = graph.get(va, set()) & seeds
-        one_more = set()
-        for mid in graph.get(va, set()):
-            one_more.update(graph.get(mid, set()) & seeds)
+        # Guardrail 1: drop generic hubs / leaf stubs (hundreds of callers) — not subsystem-specific.
+        degree = len(f.get("callers", []) or []) + len(f.get("callees", []) or [])
+        if degree > DEGREE_CAP:
+            counts["dropped_hub"] += 1
+            continue
         strings = function_strings(f, data)
-        hinted = bool(E_HINTS[shard].search(hint_blob(f, strings)))
-        solid = bool(direct_seeds) or len(one_more) >= 2 or (depth == 2 and hinted)
+        blob = hint_blob(f, strings)
+        hinted = bool(E_HINTS[shard].search(blob))
+        # Guardrail 2: drop functions whose class/module clearly belongs to another subsystem,
+        # unless they also carry this shard's own hint token.
+        if FOREIGN_HINT.search(blob) and not hinted:
+            counts["dropped_foreign"] += 1
+            continue
+        # Guardrail 3: qualify only direct neighbors of a category/strong seed, or own-token
+        # hinted functions. The old pure two-hop-via-shared-seeds path crossed subsystem
+        # boundaries (the review found VDF/tcub contamination) and is removed.
+        direct_strong = graph.get(va, set()) & strong_seeds
+        solid = hinted or (depth == 1 and bool(direct_strong))
         if not solid:
             continue
         counts[f"hop_{depth}"] += 1
-        counts["direct_seed_edges"] += len(direct_seeds)
-        counts["two_hop_seed_paths"] += len(one_more)
+        counts["direct_seed_edges"] += len(direct_strong)
         counts["text_hint"] += int(hinted)
-        if direct_seeds:
-            why = f"call-graph neighbor of {len(direct_seeds)} {shard} seed(s)"
-        elif len(one_more) >= 2:
-            why = f"two-hop call-graph neighbor touching {len(one_more)} {shard} seeds"
+        if depth == 1 and direct_strong:
+            why = f"direct call-graph neighbor of {len(direct_strong)} {shard} category seed(s)"
         else:
-            why = f"two-hop call-graph neighbor plus {shard} text hint"
-        score = (len(direct_seeds), len(one_more), len(graph.get(va, ())), int(f.get("size", 0)))
+            why = f"carries {shard} hint token (hop {depth})"
+        score = (len(direct_strong), int(hinted), degree, int(f.get("size", 0)))
         rows.append((f, why, score))
-    rows.sort(key=lambda item: (-item[2][0], -item[2][1], -item[2][2], -item[2][3], parse_va(item[0]["va"])))
+    # high direct-seed count, then hinted, then LOWER degree (tighter), then larger body, then va.
+    rows.sort(key=lambda item: (-item[2][0], -item[2][1], item[2][2], -item[2][3], parse_va(item[0]["va"])))
     chosen = [(f, why) for f, why, _ in rows[:300]]
     selected_hops = Counter(distance[parse_va(f["va"])] for f, _ in chosen)
     counts["seeds"] = len(seeds)
@@ -886,11 +938,16 @@ def reseed_batches(args) -> None:
         print(f"[E] {shard}: {len(selected)} ready; seeds={counts['seeds']} by_hop={counts['hop_1']}/{counts['hop_2']} solid_before_cap={counts['solid_candidates_before_cap']}")
     body = (
         "Candidate seeds were existing category/class/module/name/string evidence; expansion followed "
-        "the undirected union of `callers` and `callees` for at most two hops. All output functions "
-        "with non-null confidence were excluded. `boot_rtos` RTOS-category seeds that are already "
-        "MMIO-page accessors were excluded to avoid carrying forward page-padding candidates. "
-        "Candidates require a direct seed edge, two distinct seed paths, or a two-hop path plus a "
-        "matching text hint. Counts below include only those solid candidates, capped at 300.\n\n"
+        "the undirected union of `callers` and `callees`. All output functions with non-null "
+        "confidence were excluded, as were `boot_rtos` RTOS-category seeds that are already MMIO-page "
+        "accessors. After a second-opinion review found contamination, three guardrails were added: "
+        f"(1) candidates with more than {DEGREE_CAP} total call-graph edges (generic hubs / leaf "
+        "stubs) are dropped; (2) candidates whose class/module belongs to another subsystem (VDF, "
+        "tcub/timecode, OSD, menu) are dropped unless they carry the shard's own hint token; (3) a "
+        "candidate qualifies only as a direct (1-hop) neighbor of a category/strong seed, or by "
+        "carrying the shard's own hint token at any hop — the earlier pure two-hop-via-shared-seeds "
+        "path, which crossed subsystem boundaries, was removed. Counts below include only solid "
+        "candidates, capped at 300.\n\n"
         "| Shard | Records | Seeds | Selected 1-hop | Selected 2-hop | Solid before cap | `.ready` |\n"
         "|---|---:|---:|---:|---:|---:|---|\n" + "\n".join(report) +
         "\n\nSeed basis: `liro` uses `category=liro` plus `LiroSeq`/`UIPC` class, module, name, summary, "

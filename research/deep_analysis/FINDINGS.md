@@ -333,12 +333,12 @@ The bytes at `0x646d7194` and `0x646d7198` are `0x63ecc350` and `0x646d7020`. Th
 
 ## Wave 3 — Job E
 
-Candidate seeds were existing category/class/module/name/string evidence; expansion followed the undirected union of `callers` and `callees` for at most two hops. All output functions with non-null confidence were excluded. `boot_rtos` RTOS-category seeds that are already MMIO-page accessors were excluded to avoid carrying forward page-padding candidates. Candidates require a direct seed edge, two distinct seed paths, or a two-hop path plus a matching text hint. Counts below include only those solid candidates, capped at 300.
+Candidate seeds were existing category/class/module/name/string evidence; expansion followed the undirected union of `callers` and `callees`. All output functions with non-null confidence were excluded, as were `boot_rtos` RTOS-category seeds that are already MMIO-page accessors. After a second-opinion review found contamination, three guardrails were added: (1) candidates with more than 40 total call-graph edges (generic hubs / leaf stubs) are dropped; (2) candidates whose class/module belongs to another subsystem (VDF, tcub/timecode, OSD, menu) are dropped unless they carry the shard's own hint token; (3) a candidate qualifies only as a direct (1-hop) neighbor of a category/strong seed, or by carrying the shard's own hint token at any hop — the earlier pure two-hop-via-shared-seeds path, which crossed subsystem boundaries, was removed. Counts below include only solid candidates, capped at 300.
 
 | Shard | Records | Seeds | Selected 1-hop | Selected 2-hop | Solid before cap | `.ready` |
 |---|---:|---:|---:|---:|---:|---|
-| `liro` | 300 | 14 | 38 | 262 | 570 | yes |
-| `boot_rtos` | 126 | 176 | 49 | 77 | 126 | yes |
+| `liro` | 31 | 14 | 31 | 0 | 31 | yes |
+| `boot_rtos` | 36 | 176 | 36 | 0 | 36 | yes |
 | `usb_storage` | 0 | 2 | 0 | 0 | 0 | yes |
 
 Seed basis: `liro` uses `category=liro` plus `LiroSeq`/`UIPC` class, module, name, summary, and decoded-string hints; `boot_rtos` uses RTOS-category labels outside MMIO accessors (including the earliest-VA cluster) plus `fc_tsk_start`, `fc_top`, scheduler, kernel, and `BootSeq` hints; `usb_storage` uses USB/UVC/MassStorage/nflash/storage/filesystem/file-system hints from the same text and string sources.
