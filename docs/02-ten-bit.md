@@ -125,3 +125,27 @@ whether `SetRawBitNum` / the DFE receiver link can be switched to feed >8-bit in
 the BIONZ X ISP passes it through or downconverts. Not yet traced to a single switchable mode field; the
 string idiom isn't xref-able, so this needs the dump-diff / data-table route. Real risk of a hard 8-bit video
 floor on BIONZ X — the a7siii/a7iv successes are BIONZ XR and are not a guarantee here.
+
+### 2026-11-28 (stock dfelog+dump captured) — front end is 14-bit; bottleneck is downstream
+Stock 4K 24p full-frame capture (dfelog on). Findings:
+- DFE receiver table (`dfe_rcv0 0x63e1b2cc`) writes regs `0xfc0a12xx` with clamp/limit values `0x3ffe`
+  (14-bit) — e.g. `0xfc0a1230..123c = 0x3ffe3ffe`. The capture SGC log (`DrvSgc0Start mode45 H455 V3300`,
+  the movie mode) shows `0x3fff` throughout.
+- Interpretation: the sensor -> DFE front end operates in the **14-bit** range (matches the A7 III's native
+  14-bit RAW). So the 8-bit video output is a **downstream reduction**, not a sensor/link limit. This is
+  different from the a7siii framing (where the lever was the sensor LINK depth) — on the A7 III the raw link
+  is already high-bit.
+- The dfelog camlog did NOT print an explicit bit-depth/receiver-type string (unlike the a7siii log), so the
+  value must be pinned in code.
+
+**Refined frontier:** find where the video path reduces 14-bit -> 8-bit before the encoder. Encoder input is
+author-confirmed to accept 10-bit, front end is 14-bit, so the clamp is the **ISP/image-stage output bit
+depth** (the `img` stage: `imgSGC`, `dfe_img0/1 0x63e16a38/0x63e17ab4`) feeding the encoder
+(`[CODEC V ]input_image_bit_depth 0x63eb98ea`, `inputBitLength 0x63eb26e7`, `outputBitLength 0x63eb2733`).
+
+**Ghidra targets for tomorrow (refined):**
+1. `input_image_bit_depth` / `inputBitLength` / `outputBitLength` — the image-stage -> encoder handoff;
+   find the field/register that sets video output bit depth and whether 10 is accepted.
+2. `getBitLength` (`0x63efddd3`), `videoBitLen` (`0x63eb4c65`, `0x63eb6e46`) — the video bit-length state.
+3. The `img` SGC / ISP output config (near `imgSGC`, `dfe_img0/1`) — where 14-bit is truncated for video.
+4. De-prioritize `SetRawBitNum` / sensor link: the front end already delivers 14-bit; the cut is downstream.

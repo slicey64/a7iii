@@ -127,6 +127,19 @@ of a7m3_map; modding/OG_M3_V2.md there):
             registers 0x2c / 0x2e / 0x12 left at the 4K mode's own 4 / 17 / 23. Only on a stock camera.
   test17    v14: test 12's bytes with first row 281 (rows 281..3784) and block registers 2 / 19 / 25. Only on a
             stock camera.
+  test18    the receiver V-total bias (code at 0x63b65f48): +320 lines. Confirmation step for open gate.
+  test19    10-bit: the image stage's output format in both pipes (dfe_img0 / dfe_img1) from 8 to 10 bit, six bytes:
+            clamp 0xfc0a1e68 0xff -> 0x3ff, depth fields 0xfc0a1eac / 0xfc0a1eb4 8 -> 10. Only on a stock camera. Pair
+            On its own it only shows whether the ISP change is tolerated: the file stays 8-bit.
+  test20    10-bit, full: test 19 plus AVC profile row 4 (0x63e341e4, the 4K row the encoder selects) set to
+            profile 122 (High 4:2:2), chroma 2 (4:2:2), depth 1 (10 bit). Nine bytes. Goes on stock or over test19.
+            2026-11-28: crashed the camera while recording.
+  test21    10-bit, 4:2:0: test 19 plus row 4 as profile 110 (High 10), chroma 4:2:0, depth 10 bit. Eight bytes.
+  test22    test 20's three row-4 bytes alone (High 4:2:2 10-bit), the image stage stock. Three bytes.
+            2026-11-28: tests 21 and 22 both crashed in libmpr (the create_ch row was missing).
+  test23    10-bit control: kit 3's avc10 for 4K 24p 100M, AVC row 4 (+0x25..+0x2a -> 6e 33 01 01 04 06) and the
+            create_ch row 0x63e38a94 (-> 01 01 01 03 04 06). Seven bytes. Real 10-bit coding on this camera (C0135).
+  test24    gate 4: test 23 plus test 19's six image-stage cells (img output 8 -> 10 bit). Compare with test23.
   putback   WRITES the 4.04 bytes back wherever a test changed them, and clears the switches below. A restart or a
             battery pull does the same.
   norestart WRITES one bit (0x40 of the refresh loop's switch byte): the loop keeps retrying but never forces the
@@ -191,8 +204,8 @@ KNOWN = json.loads((HERE.parent / "K1_readonly" / "expected_404.json").read_text
 
 # step -> (library, SHA-256, writes?, what it does)
 STEPS = {
-    "dump": ("libJit_m3og_dump.so", "5fe84829e84276a3870ed1210f1da5f1b3fdf418fb2ff759eec992f01494d0a2", False,
-             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state"),
+    "dump": ("libJit_m3og_dump.so", "b0a30618d643caae1f671a8be5b96dc73536a949387cb23d58e3dd30fd7ed31a", False,
+             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table"),
     "test1": ("libJit_m3og_test1.so", "f46ffe4cddbe69c78c5e1f314aed56c090bc66e06b4bcfa46f498b8f99db845b", True,
               "TEST 1: the 4K 24p/25p full-frame sensor mode reads the whole sensor height (7 bytes)"),
     "test2": ("libJit_m3og_test2.so", "b3e92029d975461dc1d82eef28e879d1505d48ea207097132d86f6c7c002ea2a", True,
@@ -229,7 +242,19 @@ STEPS = {
                "TEST 17: test 12 with the sensor window from row 281 and matching block registers; also sets no-restart and the front-end log"),
     "test18": ("libJit_m3og_test18.so", "8e532a2727dc2fc1ab40cc8620ec0f86e33ba35b8f68e4335adcd633ce8a93a0", True,
                "TEST 18 (VTOTAL bias): adds +320 lines to the receiver V-total baseline (code at 0x63b65f48/0x63b66126); confirmation step, no capture patch; sets no-restart+front-end log so the patch survives movie re-init"),
-    "putback": ("libJit_m3og_putback.so", "d7f37750777613d6d11500c5e696cce2095c3041462c33b09220ce82d6553820", True,
+    "test19": ("libJit_m3og_test19.so", "b5c4bdf251f88bc751d73ff590921ca682acdb489a34d85d67ac79c9a3bbda95", True,
+               "TEST 19 (10-bit): the image stage's output format 8 -> 10 bit in both pipes (6 bytes: clamp 0x1e68 0xff->0x3ff, depth 0x1eac/0x1eb4 8->10); open-gate blocks stay stock; sets no-restart and the front-end log"),
+    "test20": ("libJit_m3og_test20.so", "7bb64f20f3c38b1732f4eac85aa3af0b6837b78eb335f57e67bbfa30555f6bd6", True,
+               "TEST 20 (10-bit, full): test 19 plus AVC row 4 (the 4K row the encoder selects) set to High 4:2:2 / 4:2:2 / 10-bit (9 bytes); sets no-restart and the front-end log"),
+    "test21": ("libJit_m3og_test21.so", "26f26e6b74527d4e9816b6ace4b6ecd6cc0e6f11e8cd4134f56c60344335fe2d", True,
+               "TEST 21 (10-bit, 4:2:0): test 19 plus AVC row 4 as High 10 / 4:2:0 / 10-bit (8 bytes): only the depth changes; sets no-restart and the front-end log"),
+    "test22": ("libJit_m3og_test22.so", "0439673aec6e5c710f71fb0765ed5ac1cf70e3500ed38aad863743132e09e03c", True,
+               "TEST 22: test 20's row-4 bytes alone (High 4:2:2 / 4:2:2 / 10-bit), image stage stock (3 bytes): is the row alone what crashed test 20?; sets no-restart and the front-end log"),
+    "test23": ("libJit_m3og_test23.so", "c864f46de83563423a275ea3ed9f6bfc475df3b13779596ac2f631496f12b309", True,
+               "TEST 23 (10-bit control): kit 3's avc10 for 4K 24p 100M (AVC row 4 + create_ch row, 7 bytes); sets no-restart and the front-end log"),
+    "test24": ("libJit_m3og_test24.so", "79fe17ed0721d940773e4018aa75080a60a6eaf73409b6dea059d79cdc0936a8", True,
+               "TEST 24 (gate 4): test 23 plus test 19's image-stage cells, img output 8 -> 10 bit (13 bytes); sets no-restart and the front-end log"),
+    "putback": ("libJit_m3og_putback.so", "618b07a27772f47a679c1008498b9b3201bbf3a94e6986e6808cff7e90c1eca1", True,
                 "PUT BACK: the 4.04 bytes again wherever a test changed them; the switches and the front-end log cleared"),
     "norestart": ("libJit_m3og_norestart.so", "a5c6e88009e8f2ce4eb16781fbc9c74d7213da1893ccd000de49262cb2848477", True,
                   "NO RESTART: the camera's refresh loop keeps retrying but never forces a restart (1 bit)"),
@@ -612,9 +637,9 @@ def say_result(session, f):
 
 def canned_result(step, state):
     """What the helper would report on a model camera when it cannot be emulated here (the kit ships no firmware).
-    state: the design's state before the step ('stock', 'test1' .. 'test17'), with '|<hex>' appended while a switch bit is
+    state: the design's state before the step ('stock', 'test1' .. 'test24'), with '|<hex>' appended while a switch bit is
     set (0x40 / 0x02 = the refresh loop's bits, 0x100 = the front-end log). Returns (text, new state)."""
-    name = {"stock": "READY (stock)", **{"test%d" % n: "READY (test %d applied)" % n for n in range(1, 19)}}
+    name = {"stock": "READY (stock)", **{"test%d" % n: "READY (test %d applied)" % n for n in range(1, 25)}}
     state, _bar, gtxt = state.partition("|")
     guard = int(gtxt or "0", 16)
     gline = lambda g: ("GUARD flag byte 0x%02x  refresh loop %s\nDFELOG flag byte 0x%02x  front-end status print %s"   # noqa: E731
@@ -639,7 +664,7 @@ def canned_result(step, state):
         if cleared:
             lines.append("guard: switch bits cleared, 1 byte written and read back")
             guard = 0
-        sets = 0x140 if step in ("test9", "test10", "test11", "test12", "test13", "test14", "test15", "test16", "test17", "test18") else 0
+        sets = 0x140 if step in ("test9", "test10", "test11", "test12", "test13", "test14", "test15", "test16", "test17", "test18", "test19", "test20", "test21", "test22", "test23", "test24") else 0
         if step != "putback" and state not in ("stock", step) and (step, state) not in (("test2", "test1"), ("test5", "test3"), ("test9", "test3"),
                                                                                     ("test10", "test9"), ("test10", "test3"), ("test11", "test9"), ("test11", "test3"), ("test12", "test11"), ("test12", "test9"),
                                                                                     ("test12", "test3"), ("test12", "test13"), ("test13", "test9"), ("test13", "test3"),
@@ -1120,7 +1145,7 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name the step: dump, test1 to test17, norestart, nocheck, dfelog or putback")
+        parser.error("name the step: dump, test1 to test24, norestart, nocheck, dfelog or putback")
     lib = library(args.step)
     if args.dry_run:
         lines, _s, _sim = dry_run_lines(args.step)

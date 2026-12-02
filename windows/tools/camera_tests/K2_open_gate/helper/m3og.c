@@ -50,7 +50,23 @@
  *             test 3 had 327 sensor rows between the scan start and the window; stock has 45, this test 1.
  *   level 56  TEST 17 (v14). Test 12 with first row 281 and the block registers the stock rule gives for it
  *             (2 / 19 / 25): 117 rows before the window, and the window ends at the stock last row.
- *             Tests 9 to 17 also set the no-restart bit (level 41) and the status-print bits (level 43) themselves.
+ *   level 57  TEST 18. The receiver V-total bias (code at 0x63b65f48, block vtotal_bias): +320 lines. Confirmation step.
+ *   level 58  TEST 19 (10-bit). The image stage's output format in both pipes (dfe_img0 / dfe_img1) from 8 to 10 bit:
+ *             clamp 0xfc0a1e68 0xff -> 0x3ff and the two depth fields 0xfc0a1eac / 0xfc0a1eb4 8 -> 10 (and the same in
+ *             the 0xfc0a2xxx bank). Six bytes, nothing else; open-gate blocks stay stock.
+ *   level 59  TEST 20 (10-bit). Test 19 plus AVC profile row 4 (0x63e341e4, the 4K row the encoder selects, seen live
+ *             in both stock encscan runs): profile 100 -> 122 (High 4:2:2), chroma 1 -> 2, depth 0 -> 1 (10 bit).
+ *             Nine bytes. Crashed the camera while recording (2026-11-28): 4:2:2 asked of a 4:2:0 ISP output?
+ *   level 60  TEST 21 (10-bit, 4:2:0). Test 19 plus row 4 as High 10 (profile 110), chroma 4:2:0, depth 10 bit: only the
+ *             depth changes, the chroma matches what the ISP sends. Eight bytes.
+ *   level 61  TEST 22. Test 20's row-4 bytes alone (High 4:2:2, 4:2:2, 10 bit), the image stage stock: does the
+ *             crash of test 20 come from the encoder row by itself? Three bytes. (Both 21 and 22 crashed in libmpr.)
+ *   level 62  TEST 23 (10-bit control). Kit 3's avc10 for 4K 23.976p 100M: AVC row 4 +0x25..+0x2a 64 33 01 00 05 07 ->
+ *             6e 33 01 01 04 06 and create_ch row 0x63e38a94 00 01 01 03 05 07 -> 01 01 01 03 04 06. Seven bytes. Kit 3's
+ *             avc10 recorded real 10-bit coding (C0135, tb1_clip CODED 10-BIT).
+ *   level 63  TEST 24 (gate 4). Test 23 plus test 19's six image-stage cells (img output 8 -> 10 bit). Thirteen bytes.
+ *             Compare with test 23 on a smooth gradient: does the 10-bit file carry more than 8 bits of picture?
+ *             Tests 9 to 24 also set the no-restart bit (level 41) and the status-print bits (level 43) themselves.
  *   level 31  PUT BACK. Writes the 4.04 bytes back wherever a test changed them, and clears the switch bits below.
  *   level 41  NO RESTART (v4). Sets bit 0x40 of the firmware's own switch byte for its output-sync refresh loop: the loop
  *             keeps retrying but never forces the restart. One byte.
@@ -97,18 +113,18 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && LEVEL != 41 && LEVEL != 42 && LEVEL != 43 && !(LEVEL >= 51 && LEVEL <= 57)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41, 42, 43 or 51 to 56"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && LEVEL != 41 && LEVEL != 42 && LEVEL != 43 && !(LEVEL >= 51 && LEVEL <= 63)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41, 42, 43 or 51 to 63"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* v10: tests 9 to 17 also set the no-restart bit and the status-print bits themselves (one session instead of three) */
-#define TEST_SETS_FLAGS (LEVEL == 28 || LEVEL == 29 || LEVEL == 30 || (LEVEL >= 51 && LEVEL <= 57))
-/* the test a level writes: test1 = 0, test2..test11 = 1..10 (levels 21..30), test12..test17 = 11..16 (levels 51..56) */
+#define TEST_SETS_FLAGS (LEVEL == 28 || LEVEL == 29 || LEVEL == 30 || (LEVEL >= 51 && LEVEL <= 63))
+/* the test a level writes: test1 = 0, test2..test11 = 1..10 (levels 21..30), test12..test24 = 11..23 (levels 51..63) */
 #if LEVEL == 11
 #define TEST_IDX 0
 #elif LEVEL >= 21 && LEVEL <= 30
 #define TEST_IDX (LEVEL - 20)
-#elif LEVEL >= 51 && LEVEL <= 57
+#elif LEVEL >= 51 && LEVEL <= 63
 #define TEST_IDX (LEVEL - 40)
 #endif
 #define WRITES (LEVEL != 1)
@@ -116,7 +132,7 @@ typedef unsigned long long u64;
 struct ident { const char *name; u32 va; u32 len; u8 sha[32]; };
 /* poff[n]: where in PATCHES the bytes of test n+1 that differ from stock start; npatch[n] triplets {offset low,
  * offset high, value} (v11: offsets into one table instead of a pointer each, to keep the library in one packet) */
-struct block { const char *name; u32 va; u32 len; const u8 *stock; u16 poff[18]; u8 npatch[18]; };
+struct block { const char *name; u32 va; u32 len; const u8 *stock; u16 poff[24]; u8 npatch[24]; };
 struct range { const char *name; u32 va; u32 len; };
 #include "m3og_design.h"
 
@@ -461,11 +477,11 @@ static u8 tgt_pool[N_STEPS][POOL_STEP];
 #define CUR(i) (cur_pool + boff[i])
 #define TGT(n, i) (tgt_pool[n] + boff[i])
 static u32 eq[N_BLOCKS];                /* bit 0: every byte is the stock byte; bit n: every byte is test n's byte */
-#if N_STEPS != 18
-#error "the state names below are for seventeen tests (eq[] has one bit for stock and one per test: thirty-two)"
+#if N_STEPS != 24
+#error "the state names below are for twenty-four tests (eq[] has one bit for stock and one per test: thirty-two)"
 #endif
 enum { ST_STOCK, ST_T1, ST_MIXED = ST_T1 + N_STEPS, ST_OTHER, ST_UNREAD };
-static const char *const STATE_NAME[] = {"STOCK", "TEST1", "TEST2", "TEST3", "TEST4", "TEST5", "TEST6", "TEST7", "TEST8", "TEST9", "TEST10", "TEST11", "TEST12", "TEST13", "TEST14", "TEST15", "TEST16", "TEST17", "TEST18",
+static const char *const STATE_NAME[] = {"STOCK", "TEST1", "TEST2", "TEST3", "TEST4", "TEST5", "TEST6", "TEST7", "TEST8", "TEST9", "TEST10", "TEST11", "TEST12", "TEST13", "TEST14", "TEST15", "TEST16", "TEST17", "TEST18", "TEST19", "TEST20", "TEST21", "TEST22", "TEST23", "TEST24",
                                          "MIXED", "OTHER", "NOT READ"};
 
 static void take_block(int i, const struct block *b)
@@ -845,6 +861,18 @@ static const char *const LEVEL_NAME =
     "test17";
 #elif LEVEL == 57
     "test18";
+#elif LEVEL == 58
+    "test19";
+#elif LEVEL == 59
+    "test20";
+#elif LEVEL == 60
+    "test21";
+#elif LEVEL == 61
+    "test22";
+#elif LEVEL == 62
+    "test23";
+#elif LEVEL == 63
+    "test24";
 #elif LEVEL == 41
     "norestart";
 #elif LEVEL == 42

@@ -18,5 +18,9 @@ Nothing here reproduces Sony firmware — only addresses, offsets, and field val
 | [02-ten-bit.md](02-ten-bit.md) | 10-bit 4:2:2: profile tables, verdict, the mislabeled tooling |
 | [03-address-map.md](03-address-map.md) | Consolidated 4.04 address reference |
 | [04-status-next.md](04-status-next.md) | Where things stand and the next concrete steps |
+| [05-audit-2026-12-01.md](05-audit-2026-12-01.md) | Independent audit of the current firmware, tests, videos, and conflicting handoffs |
+| [06-real-10bit.md](06-real-10bit.md) | Settles "is there real 10-bit?" — no (8-bit source); the sizer proof and why it is architectural |
 
-_Last updated: 2026-11-27._
+For current status, read **05-audit-2026-12-01.md** first. It records the latest evidence and identifies older status claims that have been superseded or are not supported by the saved test timeline.
+
+_Last updated: 2026-12-01._
