@@ -54,6 +54,35 @@ def analyse(img, f, want=None):
     WIDTH = {"b": 1, "h": 2}
     for x in md.disasm(img[off:off + sz], va):
         m, ops = x.mnemonic.lower(), x.operands
+        # Invalidate every register this instruction writes BEFORE interpreting it. Without this,
+        # a tracked base survives its own redefinition (e.g. `ldr r2,[r0,#0x2c]` after r2 held the
+        # PIC base) and later `[r2,#imm]` accesses are misattributed to that base. Wave 14 caught
+        # exactly this at 0x63be243a; it is the same stale-fact bug that invalidated wave 11's N1.
+        try:
+            written = {md.reg_name(r) for r in x.regs_access()[1]}
+        except Exception:
+            written = set()
+        keep = None
+        if m.startswith("add") and ops and any(
+                o.type == ARM_OP_REG and md.reg_name(o.reg) == "pc" for o in ops):
+            keep = md.reg_name(ops[0].reg)          # the add-pc that establishes a base
+        elif m in ("mov", "mov.w") and len(ops) == 2 and ops[1].type == ARM_OP_REG \
+                and md.reg_name(ops[1].reg) in holds:
+            keep = md.reg_name(ops[0].reg)          # a copy that propagates a base
+        elif m.startswith("add") and len(ops) == 3 and ops[1].type == ARM_OP_REG \
+                and md.reg_name(ops[1].reg) in holds:
+            keep = md.reg_name(ops[0].reg)          # base + displacement into another register
+        elif m.startswith("ldr") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
+                and md.reg_name(ops[1].mem.base) == "pc":
+            keep = md.reg_name(ops[0].reg)          # the literal load feeding an add-pc
+        for w in written - ({keep} if keep else set()):
+            holds.pop(w, None)
+            pend.pop(w, None)
+        # a call clobbers the AAPCS caller-saved registers
+        if m.startswith(("bl", "blx")):
+            for w in ("r0", "r1", "r2", "r3", "r12", "ip"):
+                holds.pop(w, None)
+                pend.pop(w, None)
         if m.startswith("ldr") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
                 and md.reg_name(ops[1].mem.base) == "pc":
             t = ((x.address + 4) & ~3) + ops[1].mem.disp

@@ -1339,3 +1339,49 @@ unsuitable for those queries. The prototype must not be described as a completed
 R3a–R3g were not reached because the interprocedural continuation gate failed. The earlier
 Wave 9–12 findings remain the supported answers; this wave establishes no new consumer verdict.
 No generated firmware map was committed. The generated cache remains gitignored.
+
+### Wave 14 follow-up â€” `picxref.py` had the same stale-fact bug, now fixed
+
+Wave 14's control discrepancy was correct and it found a real defect in `picxref.py`, which
+produced parts of the Wave 10, 11 and 12 access maps. At `0x63be234c` the bytes are:
+
+```
+0x63be2430  ldr    r2, [r0, #0x2c]     <- r2 REDEFINED from a caller object
+0x63be2432  ldrb.w r1, [r2, #0x46]
+0x63be2436  ldrb.w r0, [r2, #0x47]
+0x63be243a  ldrb.w r2, [r2, #0x48]
+```
+
+`picxref.py` never dropped a register from its tracking set when an instruction overwrote it, so a
+base held in `r2` survived its own redefinition and subsequent `[r2,#imm]` accesses were attributed
+to `0x645ff774`. This is the identical stale-fact failure that invalidated Wave 11's N1, in the tool
+that was used to check it.
+
+Fixed by invalidating every register an instruction writes before interpreting it, using capstone's
+`regs_access()`, while preserving only the four forms that legitimately establish or propagate a
+base (`add rD,pc`; `mov` of a tracked register; `add rD,rS,#imm` from a tracked register; the
+literal load feeding an `add pc`). Calls now also clobber `r0-r3` and `r12`.
+
+**Directional consequence, which bounds the damage.** The bug could only ever ADD accesses that do
+not exist; it could not hide a real one. Every conclusion of the form "offset X has no reader"
+therefore survives unchanged and is now better supported, while any conclusion resting on the
+PRESENCE of a particular access needed rechecking.
+
+Post-fix verification: the `+0x110` write by `0x63be403c` at `0x63be4046`, the `+0x20`/`+0x24` reads
+by `0x63be4afc` and `0x63be4c70`, and the `+0x48` read by `0x63be50bc` at `0x63be50c6` all still
+pass; the `0x63be234c` artifact is gone. The map is now 912 accesses, smaller and more conservative.
+
+**Wave 12's streaming-versus-AF distinction is WITHDRAWN.** After the fix, `+0x48` and `+0x4c` are
+read only within `0x63be50bc` (and its `+2` duplicate entry), and `+0x50` has no recorded access at
+all â€” the former `0x63be50dc` read was also an artifact. The only reader outside the handler had
+been the `0x63be234c` artifact. So all three real gated commands are uniform: each writes state
+that no base-forming function outside its own handler reads, exactly like `hsrec_time` at `+0x110`.
+The Wave 12 claim that `SET_STREAMING_FORMAT` is "wired up" while the movie-AF commands are not is
+not supported, and nor is the claim that `0x411d` is the only gated command whose gate plausibly
+suppresses working behaviour. Whether any of the three has a consumer at all remains open pending
+the interprocedural engine.
+
+Unaffected: `hsrec_time` at `+0x110` still shows one write and zero reads, so Verdict B's "NOT
+CONNECTED" is undisturbed. The movie-AF fields `+0x67c`, `+0x680`, `+0x682` likewise still show
+writes with no outside reader, and `+0x684` is still read only by its own handler.
+
