@@ -73,7 +73,7 @@ LOCAL INPUT PATHS for this run (use these EXACT paths; do NOT search Downloads/D
 - Existing maps are in: $da   (functions.json, dispatch.json, mmio.json, command_table.json, command_table_attributed.json)
 - Write new batches to: $da\batches  (and touch <name>.ready); write av_command_table.json into: $da
 - Repo venv python to invoke for capstone: $Py
-All inputs above exist locally. Proceed with K1-K3 now; do not ask for paths.
+All inputs above exist locally. Proceed with the jobs defined below now; do not ask for paths.
 
 "@
   Log "launching: codex $($codexArgs -join ' ')  (prompt on stdin; watch live with: Get-Content '$log' -Wait -Tail 20)"
