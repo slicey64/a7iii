@@ -10,3 +10,4 @@ batches/
 labels/
 *.ready
 *.done
+av_command_table.json

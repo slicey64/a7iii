@@ -640,3 +640,51 @@ messages whose first halfword is actually `0x340` or `0x341`; (2) the handler ar
 state pointer; (4) any resulting stop-event post or encoder/sequencer stop dispatch; and (5) on
 the `0x341` path, `[state+0x6a2]`, `r7`, the active mode, and timestamp deltas. This is needed to
 settle both event cadence and whether the flags cause a stop.
+
+## Wave 6 — `av_command_table` at `0x64739ca0`
+
+Driver: `research/deep_analysis/scripts/wave6.py`. The pinned image hash was rechecked before use.
+The record bytes verify a 16-byte stride and field offsets `command_id +0`, handler pointer `+4`,
+flag word `+8`, and checker pointer `+12`, all little-endian 32-bit fields. The 322 records are
+not sorted by ID, confirming that the ID is explicit rather than derived from the row index. IDs
+are unique and span `0x4000` through `0x4161`; the half-open array range is
+`0x64739ca0..0x6473b0c0` (last record begins `0x6473b0b0`). The flag values are 276 zero and 46
+one. All eight supplied ID/handler/checker/flag tuples match. The image stores handler values as
+odd Thumb pointers; the supplied handler addresses are the corresponding even instruction
+addresses. Checker values are emitted as encoded in the table. Output is the ignored local
+`research/deep_analysis/av_command_table.json`.
+
+### K2 — target anchors and batches
+
+The distinct set contains 533 handler/checker targets. All 533 now resolve to function starts in
+`functions.json`; 215 starts were absent from the prior map and were added after their first bytes
+decoded as a PC-literal-load wrapper (200), `bx lr` return stub (8), or `movs` / `bx lr` success
+stub (7). The other 318 were already mapped. None had a non-null confidence or an existing name,
+so none was excluded for that reason. `batches/avcmd.jsonl` contains 300 distinct targets and
+`batches/avcmd2.jsonl` contains 233; both corresponding `.ready` markers were written. Each record
+uses the Wave 1 seven-key schema and lists command IDs by handler/checker role.
+
+### K3 — flag and indexed consumer
+
+**K3a (low confidence / semantics unresolved):** The bytes establish only a 0/1 flag word at `+8`.
+Both flag groups have non-null handler and checker pointers; flag 0 is not a “checker absent” value.
+There is no verified consumer yet to show whether the flag gates a checker, changes dispatch, or
+marks command permissions. Sample pairs do not reveal a consistent meaning: for flag 1, command
+`0x4002` handler `0x63be403c` stores the request byte to the state location formed for offset
+`+0x110`, and checker `0x63be61c0` reads that location after comparing its input with 1. For flag 0,
+command `0x4000` checker `0x63be6120` also compares its input with 1 after a helper call. These
+examples show checker behavior, not a flag-dependent branch. The flag’s operational meaning
+remains unresolved.
+
+**K3b (unresolved):** The Wave 6 scan found no exact table-base literal in mapped code, no
+PC-relative literal whose loaded value or relative addend resolves to `0x64739ca0`, and no
+same-register MOVW / MOVT pair constructing that address. It therefore does not establish an
+indexed consumer, ID lookup method, ID bound, or consumer site. No runtime registrar/write loop was
+identified. The records are already present at this address in the pinned file image, establishing
+static prepopulation only; this does not prove that startup code never rewrites them. This result
+is separate from the `0x646d719c` event-handler table in Wave 3/4. The bounded scan is high
+confidence for checked mapped function extents and low confidence as a claim that no unanchored
+consumer exists.
+
+The Wave 6 bytes do not contradict docs/03, docs/06, or docs/09; those documents do not identify
+this distinct command table or claim its consumer / registrar is known.
