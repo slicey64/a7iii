@@ -49,7 +49,7 @@ boundary; = A6400 shards "Linux-LIRO boundary" + "Mode sequencer"), **AVIO** (AV
 | ORIL ABI & Boot | 15% | ⬜ UNMAPPED | RTOS entry/boot not yet examined |
 | Command dispatch (`av_command_table` equiv) | 20% | 🟨 PARTIAL (954 RTTI-backed vtables; 524 tables unclassified) | `dispatch.json`; no command array confirmed yet |
 | [TAG] Subsystems | 15% | 🟨 LOCATED (1,379 raw tags; no useful direct tag assignments yet) | `recon.py`; RTTI class context covers 3,469 functions |
-| Candidate Functions | 30% | 🟨 STRUCTURAL MAP (59,400 decoded anchors; 22.42% reachable from table roots) | `functions.json`; 46,085 candidates unreachable from those roots |
+| Candidate Functions | 30% | 🟨 STRUCTURAL MAP (59,400 decoded anchors; 28 accepted names, 313 review candidates) | `functions.json`; 22.42% reachable from table roots |
 | MMIO 4 KiB Pages | 20% | 🟨 PARTIAL (436 external-address page candidates; 420 unnamed) | `mmio.json`; 15 ISP and 1 display guess from class context |
 
 ### Structural pass (2026-12-01)
@@ -73,9 +73,11 @@ MOVW/MOVT pairs) into 436 reported 4 KiB pages. It made 15 ISP and 1 display gue
 class names; the other 420 pages remain unnamed candidates. Treat these as address candidates, not
 confirmed hardware blocks.
 
-The first local labeling batches contain 342 functions: video 78, sequencer 46, sensor 28, and ISP
-190. Their `.ready` markers follow the handoff protocol. Label integration is pending DeepSeek's
-returned `labels/*.jsonl` files. Generated maps and batches remain ignored by Git.
+The local batches contain 342 functions: video 78, sequencer 46, sensor 28, and ISP 190. All four
+DeepSeek label files matched their batches with no missing, duplicate, extra, or unknown function
+addresses. The merge accepted 28 names at confidence `>=0.6`, retained 313 lower-confidence names
+as candidates, and left one record unnamed. This is 0.05% named and 0.57% labeled across all
+59,400 anchors. Generated maps, batches, and labels remain ignored by Git.
 
 **Already substantially done (video/encoder shard — ahead of a cold start):**
 - `config_start_param_avc` bitrate table — **fully mapped** ([09](09-bitrate-table-map.md))
