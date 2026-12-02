@@ -23,7 +23,7 @@ from capstone import (
     CS_OP_MEM,
     CS_OP_REG,
 )
-from capstone.arm_const import ARM_REG_PC
+from capstone.arm_const import ARM_REG_PC, ARM_REG_SP
 
 BASE = 0x635C6000
 SIZE = 18_449_784
@@ -252,6 +252,101 @@ def branch_record(data: bytes, insns: list, index: int) -> dict | None:
     return None
 
 
+def event_counter_audit(data: bytes, functions: list[dict]) -> dict:
+    """Record the bytes around the unlabelled 0x340/0x341 counter gates."""
+    md = make_disassembler()
+    by_va = {parse_va(function["va"]): function for function in functions}
+    cache: dict[int, list] = {}
+
+    def get_insns(function_va: int) -> list:
+        if function_va not in cache:
+            function = by_va.get(function_va)
+            cache[function_va] = function_insns(data, md, function) if function else []
+        return cache[function_va]
+
+    def instruction(function_va: int, address: int) -> dict | None:
+        return next(
+            (insn_record(data, insn) for insn in get_insns(function_va) if insn.address == address),
+            None,
+        )
+
+    def branch_after(function_va: int, address: int) -> dict | None:
+        insns = get_insns(function_va)
+        index = next((i for i, insn in enumerate(insns) if insn.address == address), None)
+        return branch_record(data, insns, index) if index is not None else None
+
+    main_va = 0x63B61618
+    caller_va = 0x63B591C0
+    outer_va = 0x63BB7098
+    sibling_va = 0x63B5EA64
+    exit_va = 0x63B617F4
+    exit_offset = exit_va - BASE
+    exit_insns = list(md.disasm(data[exit_offset : exit_offset + 4], exit_va))
+    exit_record = insn_record(data, exit_insns[0]) if exit_insns else None
+    main_function = by_va.get(main_va, {})
+    sibling_function = by_va.get(sibling_va, {})
+
+    return {
+        "primary_0x340_gate": {
+            "function_va": hx(main_va),
+            "function_size": main_function.get("size"),
+            "function_label": main_function.get("name") or main_function.get("name_candidate"),
+            "call_chain": {
+                "outer_call": instruction(outer_va, 0x63BB7178),
+                "state_byte_compare": instruction(caller_va, 0x63B591D6),
+                "skip_if_not_one": instruction(caller_va, 0x63B591DA),
+                "handler_call": instruction(caller_va, 0x63B591E0),
+            },
+            "event_id_compare": instruction(main_va, 0x63B61668),
+            "event_id_match_branch": branch_after(main_va, 0x63B61668),
+            "counter_increment": [
+                instruction(main_va, address)
+                for address in (0x63B6167A, 0x63B6167E, 0x63B61680)
+            ],
+            "threshold_load": instruction(main_va, 0x63B616C4),
+            "threshold_compare": instruction(main_va, 0x63B616C8),
+            "threshold_branch": branch_after(main_va, 0x63B616C8),
+            "branch_target_instruction_outside_mapped_extent": exit_record,
+            "guards_before_threshold": [
+                instruction(main_va, address)
+                for address in (
+                    0x63B616AC, 0x63B616AE, 0x63B616B0, 0x63B616B2,
+                    0x63B616B4, 0x63B616B6, 0x63B616BA, 0x63B616BC,
+                    0x63B616BE, 0x63B616C2,
+                )
+            ],
+            "fallthrough_flag_writes": [
+                instruction(main_va, address)
+                for address in (0x63B616D2, 0x63B616D4, 0x63B616D8)
+            ],
+            "counter_reset": instruction(main_va, 0x63B6177A),
+            "semantic_limit": (
+                "Bytes show a halfword event counter and flag transition; no code/string/map path "
+                "ties these flags to movie auto-stop."
+            ),
+        },
+        "sibling_0x341_gate": {
+            "function_va": hx(sibling_va),
+            "function_size": sibling_function.get("size"),
+            "function_label": sibling_function.get("name") or sibling_function.get("name_candidate"),
+            "event_id_constant": instruction(sibling_va, 0x63B5EAEE),
+            "event_id_compare": instruction(sibling_va, 0x63B5EAF6),
+            "counter_increment": [
+                instruction(sibling_va, address)
+                for address in (0x63B5ED4C, 0x63B5ED50, 0x63B5ED56)
+            ],
+            "counter_enabled_check": instruction(sibling_va, 0x63B5ED5A),
+            "threshold_compare": instruction(sibling_va, 0x63B5ED5C),
+            "threshold_branch": branch_after(sibling_va, 0x63B5ED5C),
+            "over_threshold_path": [
+                instruction(sibling_va, address)
+                for address in (0x63B5ED62, 0x63B5ED64, 0x63B5ED68, 0x63B5ED6E)
+            ],
+            "semantic_limit": "A separate unlabelled event counter; no movie-stop link is established.",
+        },
+    }
+
+
 def analyze_levers(data: bytes, functions: list[dict]) -> dict:
     md = make_disassembler()
     all_strings = ascii_strings(data)
@@ -273,6 +368,7 @@ def analyze_levers(data: bytes, functions: list[dict]) -> dict:
     compare_hits = []
     signal_functions = []
     compare_counts = Counter()
+    offset_5f6_function_users: set[int] = set()
 
     # Preserve pointer-table evidence as a separate layer from instruction xrefs.
     # Many C++/RTOS strings sit in metadata arrays and a data pointer alone does
@@ -292,6 +388,13 @@ def analyze_levers(data: bytes, functions: list[dict]) -> dict:
 
         for index, insn in enumerate(insns):
             mnemonic = insn.mnemonic.split(".")[0]
+            if any(
+                op.type == CS_OP_MEM
+                and int(op.mem.disp) == 0x5F6
+                and op.mem.base not in (ARM_REG_PC, ARM_REG_SP)
+                for op in insn.operands
+            ):
+                offset_5f6_function_users.add(parse_va(function["va"]))
             if mnemonic in ("cmp", "cmn") and len(insn.operands) >= 2:
                 operands = [capstone_operand_constant(op, md, registers) for op in insn.operands[:2]]
                 candidates = [value for value in operands if value is not None and value[0] in TARGET_VALUES]
@@ -452,6 +555,8 @@ def analyze_levers(data: bytes, functions: list[dict]) -> dict:
         "mmio_pages_scanned": len(mmio_rows),
         "recording_state_table": state_table,
         "thermal_mmio_candidates": thermal_mmio,
+        "offset_0x5f6_function_users": [hx(va) for va in sorted(offset_5f6_function_users)],
+        "event_counter_audit": event_counter_audit(data, functions),
         "matching_ascii_strings": len(interesting),
         "string_reference_functions": len(signal_functions),
         "raw_string_pointer_hits": string_pointer_hits,

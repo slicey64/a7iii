@@ -395,9 +395,10 @@ firmware bytes were changed.
 
 | Rank | Area | Candidate site | Finding and patch effect | Confidence / hazard |
 |---:|---|---|---|---|
-| 1 | H1 — clip time/size stop | **None identified.** | There is no byte-backed compare whose taken branch posts a recording-stop event. A patch site or effect cannot be assigned from this image pass. | **Medium** for the mapped compare/string scan; indirect and runtime-generated paths remain outside it. Do not change enum or loop checks based only on matching numbers. |
-| 2 | H2 — thermal shutdown | **None identified.** | Warning and shutdown text exists, but no threshold compare, gated flag, or event-post path could be tied to it. A patch effect cannot be established. | **Medium-low** for absence in current maps; removing a future-confirmed thermal gate would remove temperature protection. |
-| 3 | H3 — mode/menu availability | **None identified.** | A few mode-like selectors exist, but no model/region/menu predicate was tied to an otherwise supported recording mode. No patch effect is justified. | **Low** semantic confidence for unlabelled selectors; forcing one could corrupt an unrelated state dispatch. No walled mode was considered. |
+| 1 | H1 — possible 1,800-event gate | `0x63b61618`, compare at `0x63b616c8`, bytes `b3 f5 e1 6f`, `cmp.w r3,#0x708`. | On a `0x340` message, the handler increments a halfword at state offset `+0x5f6`. Under additional guards, `bls.w` at `0x63b616cc` returns for counts `<=1800`; above 1,800 it falls through and writes `1` to `+0x5f3` and `+0x5f4`. Raising the compare would delay those flag writes on this path. No byte path ties the flags to movie auto-stop. | **High** for local instruction flow; **low** for duration/movie meaning. Event cadence and field meanings are unknown, and the return-form branch target is outside the mapped function extent. Do not patch. |
+| 2 | H1 — possible 900-event gate | `0x63b5ea64`, compare at `0x63b5ed5c`, bytes `b3 f5 61 7f`, `cmp.w r3,#0x384`. | For event `0x341`, this handler increments a halfword at `+0x6a2`; when its guard is true, `bls` at `0x63b5ed60` takes the `<=900` path, while `>900` proceeds through another status update. Changing the value would delay that local transition. No movie-stop link is established. | **High** for local instruction flow; **low** for duration/movie meaning. The event and state fields are unlabelled. Do not patch. |
+| 3 | H2 — thermal shutdown | **None identified.** | Warning and shutdown text exists, but no threshold compare, gated flag, or event-post path could be tied to it. A patch effect cannot be established. | **Medium-low** for absence in current maps; removing a future-confirmed thermal gate would remove temperature protection. |
+| 4 | H3 — mode/menu availability | **None identified.** | A few mode-like selectors exist, but no model/region/menu predicate was tied to an otherwise supported recording mode. No patch effect is justified. | **Low** semantic confidence for unlabelled selectors; forcing one could corrupt an unrelated state dispatch. No walled mode was considered. |
 
 ### H1 — stop-event and duration/size evidence
 
@@ -415,11 +416,12 @@ zero references to its base. These bytes establish stop-event names, not the cou
 The compare scan checked the requested durations (1,800 / 1,799 / 1,740 / 3,600 seconds and
 54,000 / 43,200 / 45,000 / 108,000 frames) and file-size boundaries. It found 766 compares to the
 candidate constant set across the mapped functions, but none connects a duration/size counter to a
-recording-stop handler. The only 1,800-second value (`0x708`) compare sites are generic loop or
-selector code: for example, `0x637ba5da` bytes `b6 f5 e1 6f` compare `r6` with `0x708`, after
-`0x637ba5c2` bytes `78 36` advance `r6` by `0x78`; the branch at `0x637ba5de` bytes `ed d1` loops
-back to `0x637ba5bc`. The paired `0x637ba60c` compare uses `0xe10` after the same `+0x78` stride.
-This is an indexed walk, not an elapsed-time check.
+recording-stop handler. Most 1,800 (`0x708`) hits are generic loop or selector code: for example,
+`0x637ba5da` bytes `b6 f5 e1 6f` compare `r6` with `0x708`, after `0x637ba5c2` bytes `78 36`
+advance `r6` by `0x78`; the branch at `0x637ba5de` bytes `ed d1` loops back to `0x637ba5bc`. The
+paired `0x637ba60c` compare uses `0xe10` after the same `+0x78` stride. This is an indexed walk,
+not an elapsed-time check. The `0x63b616c8` counter gate below is a stronger byte-level lead, but
+its relationship to recording remains unproven.
 
 At `0x6396c584` bytes `b1 f5 e1 6f` compare `r1` with `0x708`; the following branches feed a
 `TBH` selector at `0x6396c5d6` bytes `df e8 11 f0`. A similar `0x708` compare at `0x6396d99a`
@@ -428,6 +430,44 @@ have no string xrefs; their values and branch shape do not identify a recording-
 4-GiB sentinel `0xffffffff` appears in 709 compare hits, but none is tied by the map or strings to
 movie/file-size handling; it is too common to identify a split limit on its own. No size-limit
 compare that posts a stop event was confirmed.
+
+#### H1 event-counter leads
+
+The `0x63b61618` function (mapped size 362, no name or string xrefs) compares the first halfword
+of its `r0` message at `0x63b61668` (`33 88; b3 f5 50 7f`, `cmp.w r3,#0x340`) and branches on
+equality at `0x63b6166c` (`05 d0`) to the counter path. It loads `[r4,#0x5f6]` at `0x63b6167a`
+(`b4 f8 f6 35`), increments it at `0x63b6167e` (`01 33`), and stores it at `0x63b61680`
+(`a4 f8 f6 35`). The caller `0x63b591c0` calls it at `0x63b591e0` (`08 f0 1a fa`) only after
+the state byte `[r4,#0x64]` compares equal to 1 (`0x63b591d6`, `b8 f1 01 0f`; `bne` at
+`0x63b591da`, `04 d1`, skips the call). Its outer caller `0x63bb7098` calls `0x63b591c0` at
+`0x63bb7178` (`a2 f7 22 f8`). All three functions are unlabelled and have no string xrefs.
+
+The threshold is guarded. It is reached only when `[r7+1] != 2`, `[r7] != 0`, and not both
+`[r6+0x6b4] == 2` and `[r6+0xd80] == 0`; the corresponding load/branch sequence is
+`0x63b616ac`–`0x63b616c2`. If the guards bypass the compare, execution goes straight to the flag
+path. At `0x63b616c4` (`b4 f8 f6 35`) the handler reloads the counter, then `0x63b616c8`
+(`b3 f5 e1 6f`) compares it with 1,800. `bls.w` at `0x63b616cc` (`40 f2 92 80`) branches to
+`0x63b617f4` when the count is at most 1,800. That address is outside the mapped function extent;
+its raw bytes `bd e8 f0 81` decode as `pop.w {r4,r5,r6,r7,r8,pc}`, but the function-map owner is
+unresolved. When the count is greater than 1,800, fallthrough sets `1` at `[r4,#0x5f3]` and
+`[r4,#0x5f4]` (`0x63b616d4` / `0x63b616d8`, both `84 f8 ...`). The path later resets `+0x5f6`
+at `0x63b6177a` (`a4 f8 f6 35`). Thus the bytes prove a guarded event counter and a two-flag
+transition, not a time unit or recording stop. Raising `0x708` would defer this transition for
+some counts; it does not establish longer recording.
+
+A sibling handler, `0x63b5ea64`, checks event IDs `0x340` and `0x341`. On the `0x341` route it
+increments a halfword at `[r4,#0x6a2]` (`0x63b5ed4c` `b4 f8 a2 36`, `0x63b5ed50` `01 33`, and
+`0x63b5ed56` `a4 f8 a2 36`). If `r7 == 1`, it compares that counter with 900 at `0x63b5ed5c`
+(`b3 f5 61 7f`); `bls` at `0x63b5ed60` (`15 d9`) takes the `<=900` path to `0x63b5ed8e`, and
+counts above 900 continue through a different status update. This is a second unlabelled event
+counter, not an identified movie-duration limit.
+
+The `+0x5f6` field is accessed in 11 mapped function extents, including the counter handler. The
+other 10 are `0x6361e5ac`, `0x6398bf42`, `0x639a9978`, `0x639b3740`, `0x639b3e84`, `0x639b8f98`,
+`0x63ba2dde`, `0x63ba65fc`, `0x63c1b898`, and `0x63d978ee`; they have no usable labels here, and
+some access the offset as a byte while this handler uses a halfword. That prevents assigning a
+global field meaning from the offset alone. No branch from either counter gate was proven to post
+`recording_stop_command` or reach a movie stop handler, so neither is a patch recommendation.
 
 ### H2 — thermal evidence
 
