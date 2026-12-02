@@ -1080,3 +1080,45 @@ format change reaches the encoder, and are where that question should be taken n
 The per-command low-address series and its targets were not analyzed in this wave. No label batch
 was emitted. As no flash-to-RAM delta was recovered, any RAM-usable offset translation remains
 unknown; if a region is later found, the translation is `ram = dst + (flash_va - src)`.
+
+
+## Wave 11 - pointer-passed consumers and the format event path
+
+Driver: `research/deep_analysis/scripts/wave11.py`. Firmware SHA-256 verified as `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; branch `deep-analysis`.
+
+### Tool selftests and scan control
+
+- `litmap.py selftest`: SELFTEST PASS; 2,142 sampled loads, zero value mismatches, zero second-pass misses, zero changed values, zero misaligned literal targets. Its known-answer value appeared at 9 sampled sites.
+- `picmap.py selftest`: SELFTEST PASS; hand-computed `0x63be4040 -> 0x645ff774` matched and 1,850 resolved targets were printable C strings.
+- N1 base-form positive control passed: the consolidated access set contains `str.w` at `0x63be4046`, function `0x63be403c`, offset `+0x110`; reads at `+0x20/+0x24` in `0x63be4afc`; and a read at `+0x24` in `0x63be50bc` (also reads at `+0x20/+0x24` in `0x63be4c70`).
+
+### N1 - consumer result is not closed
+
+The attempted whole-image argument-register propagation in `wave11.py` is invalidated: it did not kill stale register facts on all destination writes and emitted false call candidates. Its 361 candidates are discarded. No pointer-passed consumer census or consolidated cross-function field map is claimed.
+
+Validated base-forming accesses characterize nearby fields: `+0x100` written by `0x63be079c`; `+0x10c` written by `0x63be3fb4`; `+0x110` written by `0x63be403c`; and `+0x114/+0x118/+0x11c/+0x120` written by `0x63be5040`. No base-forming reader was recorded for these offsets. There is no verdict on whether an argument-passed consumer reads `+0x110`, and no duration/stop decision can be connected to it from this pass. This pointer-passed search is unvalidated.
+
+Residual blind spots include pointers saved to globals and reloaded elsewhere, pointers stored in structure fields, interprocedural flow beyond the tracked direct-call shapes, and indirect/vtable callees. Even direct-call tracking is not reliable until register writes, call clobbers, branches, and function boundaries are modeled correctly. Depth-three forwarding was not completed; no claim about what such a cap hides is made.
+
+### N2 - movie-format event path
+
+The immediate scan found five instruction sites using `0x2044`/`0x2042`: `movw` at `0x63be4cd8` (`0x2044`) and `0x63be4d06` (`0x2042`) in `SET_MOVIE_FORMAT` (`0x63be4c70`); `0x63be4b70` (`0x2044`) in `0x63be4afc`; and `0x636fd17e`/`0x636fd280` (`0x2044`) in `0x636fcfbc`. No `0x2042` immediate was found outside the movie-format handler by this function-anchored immediate scan. This does not establish that all consumers compare inline constants; an event table may encode IDs as data.
+
+At `0x6396a2dc`, bytes begin `push {r0-r6,lr}; uxtb r5,r0`; the helper reads a halfword at `global+6`, tests a bit selected by the low byte of `r0`, and either exits early or packages the four inputs into a 12-byte stack record (two halfwords and two words) before invoking helpers at `0x635e38c8`, `0x63969488`, `0x6396a2ac`, and the `0x635e38xx` family. This supports an event/message submission wrapper that can filter by event type. Queue put versus direct dispatch and a symbolic API name remain unresolved from this disassembly. Evidence-based call shape is `(u8 event_group, u16 event_id, u32 payload0, u32 payload1)`; confidence medium for widths, low for semantic API label.
+
+For `0x2044`, argument `r3` packs request bytes `[4]`, `[5]`, `[6]`, `[7]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. Argument `r2` packs `[0xd]`, `[0xa]`, `[9]`, `[8]` in that lane order: `sizeh`, `asp`, `fr`, `size`. For `0x2042`, argument `r2` is request byte `[0xe]` zero-extended (the `proxy` field); argument `r3` packs `[0x14]`, `[0x11]`, `[0x10]`, `[0xf]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. The names associated with `[0xf]` and `[0x10]` are `proxyfr`/`raw` per the command strings; the packed `[0x11]`/`[0x14]` fields remain unclear. The 2042 path does not reuse the earlier word: it explicitly loads `[0xe]` into `r2` before the call.
+
+Wave 9 records 12 PC-relative references to the `sfmc_enc` array target `0x646d719c`, spaced `0x1b0` apart. This pass established no link from the immediate sites above to that array. The two `0x2044` sites in `0x636fcfbc` need targeted function/table analysis to tell whether they are consumers or unrelated producers.
+
+### N3 - 5-byte command attribute table
+
+The base resolves from `0x63be58be` (`ldr r7,[pc,#0xc0]`) plus `add r7,pc` at `0x63be58c4`: literal `0x003ad9ee` + (`0x63be58c4 + 4`) = `0x63f932b6`. The function bounds index at `0x162` (354), scales by 5, and reads byte `+4`. `av_command_attrs.json` contains all 354 records for IDs `0x4000..0x4161`.
+
+Byte-position distributions:
+
+- Byte 0: values `0..97` occur twice each; `98..255` occur once each (low index byte).
+- Byte 1: `0x40` 256 times; `0x41` 98 times.
+- Bytes 2 and 3: zero in all 354 records.
+- Byte 4: zero 5 times; one 349 times.
+
+Byte +4 does not by itself identify the 16-byte table's static flag: among IDs present in local `av_command_table.json`, `(attr+4=1, static=0)` occurs 271 times, `(1,1)` 46 times, and `(0,0)` 5 times; 32 attribute IDs have no corresponding record in that map. Correlation with command-name prefixes was not computed and remains open.
