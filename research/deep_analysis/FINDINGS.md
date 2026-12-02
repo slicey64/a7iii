@@ -360,3 +360,25 @@ Candidates were drawn from still-unlabeled anchors (`confidence` is null) using 
 | `lens_mount` | 0 | no evidence | yes |
 | `dma_irq` | 27 | interrupt/IRQ (27) | yes |
 | `menu_ui` | 0 | no evidence | yes |
+
+## Wave 3 — Job G
+
+Joined all 420 rows whose existing `block_guess` was unknown to their distinct accessor functions and the merged functions.json labels. A proposal requires at least two distinct referrers agreeing on a normalized subsystem. A repeated exact class hint takes priority; otherwise subsystem votes come from the labeled category or the class namespace, and a proposal requires no competing subsystem with two or more referrers. Mixed evidence and one-referrer cases remain unnamed. The ignored local mmio.json now carries `page_base`, `referrer_count`, `proposed_block`, numeric `confidence`, and up to 20 `evidence_classes` strings for each previously unnamed page. These remain candidates, not confirmed register blocks.
+
+New proposals: **4 / 420**.
+
+| Proposed block | Pages |
+|---|---:|
+| `SEQUENCER/AttrUpdateTCRunMode` | 1 |
+| `DISPLAY` | 1 |
+| `SEQUENCER` | 1 |
+| `DISPLAY/SenserDiagImageDrawerImpl` | 1 |
+
+| Page | Proposed block | Referrers | Confidence |
+|---|---|---:|---:|
+| `0xf1000000` | `SEQUENCER/AttrUpdateTCRunMode` | 6 | 0.62 |
+| `0xff00e000` | `DISPLAY` | 11 | 0.52 |
+| `0xfff60000` | `SEQUENCER` | 4 | 0.60 |
+| `0xffff0000` | `DISPLAY/SenserDiagImageDrawerImpl` | 5 | 0.62 |
+
+**Confidence:** medium-low; agreement is based on current labels and page-level accessors, not register semantics.
