@@ -1261,7 +1261,7 @@ to desynchronize and create false negatives.
 | `scripts/litmap.py` | PC-relative literal loads, their pool slots and values, from known function extents | Register dataflow beyond the literal load; calls and consumers | `python scripts/litmap.py selftest` | Reusable, anchored map of literal-pool values |
 | `scripts/picmap.py` | `ldr literal` followed by `add rD,pc`, resolving PIC references | General pointer propagation, memory consumers, call chains | `python scripts/picmap.py selftest` | Resolve position-independent data references and strings |
 | `scripts/picxref.py` | Base-forming PIC references and local register copies/displacements plus accesses | Pointer-passed readers, global reloads, indirect calls, tail-call paths | No selftest command; control with `python scripts/picxref.py base 0x645ff774` and check known accesses | Bounded local access census for a resolved base |
-| `scripts/ptrtrack.py` | Anchored local register facts, local accesses/calls, PIC sites, registered table field target sets | See its module docstring: notably no CFG join/fixpoint, stack-slot or interprocedural argument propagation; indirect/global handling is partial | `python scripts/ptrtrack.py selftest` (nonzero on any failed Wave 13 control) | Experimental prototype for consolidating local pointer/access evidence; not yet a validated interprocedural tracker |
+| `scripts/ptrtrack.py` | Anchored local register facts, local accesses/calls, PIC sites, registered table field target sets | No CFG fixpoint, stack-slot tracking, interprocedural argument propagation, or table-callee continuation; global reload handling is incomplete | `python scripts/ptrtrack.py selftest` (Wave 14 corrected controls; currently exits nonzero) | Local evidence extractor and explicit gate for the not-yet-validated interprocedural queries |
 
 ## Wave 13 — interprocedural pointer tracking
 
@@ -1293,3 +1293,49 @@ This is not the complete engine required by the Wave 13 specification. The modul
 Q3a (`hsrec_time`), Q3b (movie-AF fields), Q3c (gated packet path and transport), Q3d (format consumers), Q3e (event queue consumer), Q3f (`sfmc_enc` dispatch), and Q3g (10-bit object construction and aliases) were **not reached**, because the full Q2 control set did not pass. Prior Wave 9–12 findings remain the only supported conclusions; this wave neither contradicts nor supersedes them.
 
 No label batch was emitted. No firmware bytes or firmware-derived cache/map were committed.
+
+## Wave 14 — corrected control audit and tracker status
+
+Branch `deep-analysis`; firmware SHA-256 verified as
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`. Rebuilt the cached local
+scan after suppressing 184 function entries whose starts fall inside an earlier recorded function
+extent. This includes the known +2 duplicates such as `0x63be50be` and `0x63be403e`; the cache
+reports `duplicate_function_entries_collapsed`. The lower function start is retained.
+
+The selftest now checks the corrected function/site/offset/width facts individually, including the
+late `+0x20/+0x24` writes in `0x63be4c70`. It no longer claims `0x63be50bc` reads `+0x20`.
+Those corrected local accesses pass. PIC resolution, the attribute byte, repeated direct calls,
+the `0x142` compare and the absent-base negative also pass. For the registered command table, the
+field values match the firmware bytes: 322 checker records (215 unique targets) and 322 handler
+records (318 unique targets). This is table extraction only; it does not prove execution into those
+targets.
+
+### Control discrepancy and gate
+
+The requested `0x63be234c` / `0x63be243a` / `+0x48` read is not supported as an access to
+`0x645ff774`. Anchored bytes decode as:
+
+```
+0x63be2430  ldr r2, [r0, #0x2c]
+0x63be2432  ldrb.w r1, [r2, #0x46]
+0x63be2436  ldrb.w r0, [r2, #0x47]
+0x63be243a  ldrb.w r2, [r2, #0x48]
+```
+
+Thus the byte access at the specified site exists, but `r2` is a pointer loaded from the caller
+object at `[r0+0x2c]`; the bytes do not establish that it aliases `0x645ff774`. The old
+`picxref.py` linear holder follows a stale base across this register-defining `ldr`, the exact
+class of stale-fact failure that must not be used to force a pass. The address/base part of this
+control is therefore marked FAIL (control likely misattributed), pending an independent alias
+proof.
+
+The R2 indirect-call control also remains incomplete. The scanner extracts and byte-verifies all
+322 checker and handler words from the record fields, but does not enqueue those callees with
+inherited arguments. Its continuation rows fail explicitly. Consequently R2 does not pass and no
+R3 query was run. This Wave 14 edit does not claim the requested CFG/fixpoint, stack-slot, global
+store/reload, or interprocedural worklist implementation; `consumers` and `callers` remain
+unsuitable for those queries. The prototype must not be described as a completed engine.
+
+R3a–R3g were not reached because the interprocedural continuation gate failed. The earlier
+Wave 9–12 findings remain the supported answers; this wave establishes no new consumer verdict.
+No generated firmware map was committed. The generated cache remains gitignored.

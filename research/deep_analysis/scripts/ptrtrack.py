@@ -7,26 +7,24 @@ never sweep the whole image with Capstone (data desynchronizes and truncates it)
 never disassemble a fixed window before an address (it may start mid-instruction).
 Decode only from ``functions.json`` starts and stop at each recorded extent.
 
-Domain: TOP, Const(integer), Ptr(base, byte displacement). Current implementation
-tracks register facts in a conservative linear pass from each known function start;
-it does NOT yet implement CFG joins, stack-slot propagation, or interprocedural
-argument propagation. It invalidates known destinations and call-clobbered registers,
-and records accesses and call arguments. Global stores/reloads are flow-insensitive
-and only partially implemented; treat them as lower confidence.
+Domain: TOP, Const(integer), Ptr(base, byte displacement). The scanner tracks local
+register facts and records accesses, calls, and registered table target sets. It is
+currently a linear anchored pass; it does NOT yet implement CFG joins/fixpoint, stack
+slots, or interprocedural argument propagation. Its consumers/callers outputs are
+therefore local evidence only, not valid whole-call-graph results. Global stores and
+reloads are incomplete and must be treated as lower confidence.
 
 CLI: selftest | build | consumers ADDRESS [--offset N] [--reads] [--depth N] |
 callers FUNC | accesses FUNC. Cache: ptrtrack.json, schema 1, keyed by the firmware
 SHA-256; stale hashes are refused. Registry and known bases are in ptrtrack_registry.json.
 
 CURRENT BLIND SPOTS: CFG/fixpoint meet is not implemented; stack slots and incoming
-argument abstractions are not propagated across calls; indirect table target sets are
-enumerated only at recognized registered table fields and do not prove runtime
-reachability; global reload recovery is incomplete; no full ARM condition/predicate
-semantics; unknown pointer aliases, heap fields without a tracked base, DMA/runtime
-writes, jump-table edges, exceptions, and paths beyond a function are untracked.
-Disassembly is capped at 8192 bytes per function. Results are static evidence, not
-proof of runtime reachability. This is an experimental scanner, not yet the complete
-interprocedural tracker specified in the Wave 13 brief.
+argument abstractions are not propagated across calls; registered indirect-call target
+sets are enumerated but callees are not enqueued; global reload recovery is incomplete;
+no full ARM condition/predicate semantics; unknown pointer aliases, heap fields without
+a tracked base, DMA/runtime writes, jump-table edges, exceptions, and paths beyond a
+function are untracked. Disassembly is capped at 8192 bytes per function. Results are
+static evidence, not proof of runtime reachability.
 """
 import os, sys, json, struct, hashlib, argparse, time
 from collections import defaultdict, deque
@@ -53,8 +51,17 @@ def build():
     # Known absolute targets plus registered data tables.
     tables={int(t['base'],16):t for t in reg['tables']}; decoded=0
     accesses=[]; calls=[]; const_comps=[]; pic=[]; trunc=[]; global_mem={}
+    # Prefer the lower true function start when malformed +2 duplicates overlap it.
+    # This avoids double-counting one access decoded from two competing anchors.
+    ordered=sorted(funcs,key=lambda z:int(z['va'],16)); accepted=[]; collapsed=0; cover_end=-1
+    for f in ordered:
+        va=int(f['va'],16)
+        if va < cover_end:
+            collapsed+=1; continue
+        accepted.append(f)
+        cover_end=max(cover_end,va+min(int(f.get('size') or 0),8192))
     # Function-anchored local abstract interpretation. Facts are killed on every destination write.
-    for f in funcs:
+    for f in accepted:
         fn=int(f['va'],16); ins=disasm(img,f,md)
         if not ins: continue
         decoded+=1
@@ -137,7 +144,7 @@ def build():
             except Exception: pass
         # cap marker: oversized functions are intentionally bounded
         if (f.get('size') or 0)>8192: trunc.append({'func':hx(fn),'reason':'8192-byte function decode cap'})
-    data={'schema':1,'sha256':sha,'functions':decoded,'accesses':accesses,'calls':calls,'pic':pic,'comparisons':const_comps,'truncated':trunc,'tables':reg['tables'],'built_at':time.time()}
+    data={'schema':2,'sha256':sha,'functions':decoded,'duplicate_function_entries_collapsed':collapsed,'accesses':accesses,'calls':calls,'pic':pic,'comparisons':const_comps,'truncated':trunc,'tables':reg['tables'],'built_at':time.time()}
     CACHE.write_text(json.dumps(data,separators=(',',':')))
     return data
 def cache():
@@ -154,10 +161,21 @@ def control(d):
     a=d['accesses'];
     def has(fn,off,op=None,site=None): return any(int(x['func'],16)==fn and x['offset']==off and (not op or x['op'].startswith(op)) and (not site or int(x['site'],16)==site) for x in a)
     add('handler store +0x110 at 0x63be4046',has(0x63be403c,0x110,'str',0x63be4046),str([x for x in a if x['func']=='0x63be403c' and x['offset']==0x110]))
-    for off,fn in [(0x20,0x63be4afc),(0x24,0x63be4afc),(0x20,0x63be50bc),(0x24,0x63be50bc)]: add(f'read +{off:#x} by function {hx(fn)}',has(fn,off,'ldr'), '')
-    for off,site in [(0x48,0x63be243a),(0x4c,0x63be50c6),(0x50,0x63be5140)]:
-        found=[x for x in a if int(x['site'],16)==site and x['offset']==off and x['op'].startswith('ldr')]
-        add(f'read +{off:#x} at site {hx(site)}',bool(found),str(found))
+    expected = [
+        (0x110,'str',4,0x63be403c,0x63be4046),
+        (0x20,'ldr',4,0x63be4afc,0x63be4b2e), (0x24,'ldr',4,0x63be4afc,0x63be4b36),
+        (0x20,'ldr',4,0x63be4c70,0x63be4c96), (0x24,'ldr',4,0x63be4c70,0x63be4c9e),
+        (0x20,'ldr',4,0x63be4c70,0x63be4dc4), (0x24,'ldr',4,0x63be4c70,0x63be4dcc),
+        (0x20,'str',4,0x63be4c70,0x63be4e1a), (0x24,'str',4,0x63be4c70,0x63be4e20),
+        (0x24,'ldr',4,0x63be50bc,0x63be516e),
+        (0x48,'ldr',4,0x63be50bc,0x63be50c6), (0x48,'ldr',4,0x63be50bc,0x63be5140),
+        (0x4c,'ldr',4,0x63be50bc,0x63be50d4), (0x4c,'ldr',4,0x63be50bc,0x63be5146),
+        (0x50,'ldr',4,0x63be50bc,0x63be50dc), (0x50,'ldr',4,0x63be50bc,0x63be514c),
+        (0x48,'ldr',1,0x63be234c,0x63be243a),
+    ]
+    for off,op,width,fn,site in expected:
+        found=[x for x in a if int(x['func'],16)==fn and int(x['site'],16)==site and x['offset']==off and x['width']==width and x['op'].startswith(op)]
+        add(f'{op} w{width} +{off:#x} func {hx(fn)} site {hx(site)}',bool(found),str(len(found)))
     exact=[x for x in a if int(x['func'],16)==0x63be58a2 and int(x['base'],16)==0x63f932b6]
     add('attribute table sole +4 byte read',len(exact)==1 and exact[0]['offset']==4 and exact[0]['width']==1 and exact[0]['op']=='ldrb' and int(exact[0]['site'],16)==0x63be58ca,str(exact))
     direct=[x for x in d['calls'] if x['target']=='0x63be5850' and x['caller']=='0x63dc578c']
@@ -170,6 +188,9 @@ def control(d):
         for ix in range(count): expected.append(hx(struct.unpack_from('<I',raw,base-BASE+ix*stride+field)[0]&~1))
         ok=bool(c) and len(targets)==322 and targets==expected
         add(f'table indirect resolution {hx(site)} field {field:+#x}',ok,f'{len(targets)} entries / {len(set(targets))} unique targets; matches image bytes={targets==expected}')
+        # The current cache enumerates target sets but does not execute those callees with
+        # inherited argument abstractions; make that limitation a visible blocking control.
+        add(f'interprocedural continuation from {hx(site)}',False,'not implemented: table targets are enumerated, not enqueued')
     cmps=[x for x in d['comparisons'] if x['func']=='0x63bdf97c' and x['imm']=='0x00000142']
     add('lookup bound Const(0x142)',bool(cmps),str(cmps))
     none=[x for x in a if x['base']=='0x12345678']; add('negative invented base has no accesses',not none,'count='+str(len(none)))
