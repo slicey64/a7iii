@@ -548,19 +548,44 @@ def attribute_command_table() -> tuple[list[dict], list[dict], dict]:
     for cluster in clusters:
         cluster.pop("_key", None)
 
-    labeled_functions = sum(
-        bool(f.get("name") or f.get("name_candidate") or f.get("category") or f.get("class_hints"))
-        for f in by_va.values()
+    unattributed = [
+        r["row"]
+        for r in row_records
+        if r["category"] is None and r["class_hint"] is None
+    ]
+    unattributed_ranges = []
+    for row in unattributed:
+        if unattributed_ranges and unattributed_ranges[-1]["row_end"] + 1 == row:
+            unattributed_ranges[-1]["row_end"] = row
+            unattributed_ranges[-1]["row_count"] += 1
+        else:
+            unattributed_ranges.append(
+                {"row_start": row, "row_end": row, "row_count": 1}
+            )
+
+    mapped_targets = {
+        parse_va(record["handler_va"])
+        for record in output
+        if parse_va(record["handler_va"]) in by_va
+    }
+    mapped_callback_counts = Counter(
+        record["callback_offset"]
+        for record in output
+        if parse_va(record["handler_va"]) in by_va
     )
     summary = {
         "slots": len(output),
         "rows": len(row_records),
-        "mapped_handler_functions": sum(parse_va(x["handler_va"]) in by_va for x in output),
+        "mapped_handler_functions": len(mapped_targets),
+        "mapped_handler_slots": sum(parse_va(x["handler_va"]) in by_va for x in output),
         "unmapped_handler_slots": sum(parse_va(x["handler_va"]) not in by_va for x in output),
         "labeled_handler_slots": sum(bool(x["handler_name"] or x["category"] or x["class_hint"]) for x in output),
-        "labeled_functions_total": labeled_functions,
+        "mapped_callback_position_counts": {
+            f"+0x{offset:x}": mapped_callback_counts.get(f"+0x{offset:x}", 0)
+            for offset in CALLBACK_OFFSETS
+        },
+        "unattributed_row_ranges": unattributed_ranges,
         "clusters": clusters,
-        "unattributed_rows": [r["row"] for r in row_records if r["category"] is None and r["class_hint"] is None],
         "groups": [
             {
                 "consumer_group": group,

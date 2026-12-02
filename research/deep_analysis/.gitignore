@@ -4,6 +4,7 @@ functions.json
 dispatch.json
 mmio.json
 command_table.json
+command_table_attributed.json
 structural_metrics.json
 batches/
 labels/

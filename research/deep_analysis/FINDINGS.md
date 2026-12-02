@@ -455,3 +455,32 @@ settled 10-bit path and other already-closed hardware-walled modes were not reop
 known dispatch/MMIO maps, and the requested constants plus conservative register-constant
 propagation. It does not prove the absence of an indirect counter alias, an unanchored function,
 or a runtime-created event path. The known `0x63938454` DMA-overrun hazard was not touched.
+
+## Wave 4 — Job I: command-table attribution
+
+Driver: `research/deep_analysis/scripts/wave4.py --job-i`. The ignored output is
+`research/deep_analysis/command_table_attributed.json`; `.gitignore` now names it explicitly. The
+map contains all 3,456 slots, with `row = slot_index // 3`, callback position `slot_index % 3`,
+and callback offsets `+0x0`, `+0x4`, and `+0x8`.
+
+| Contiguous row cluster | Category / class | Exact mapped functions | Result |
+|---|---|---:|---|
+| `0–1151` | Unattributed | 1,152 | Every `handler_name`, `category`, and `class_hint` is null in the current join. No subsystem cluster can be assigned. |
+
+The 1,152 mapped handler targets are unique exact starts in `functions.json`; none carries a
+`name`, `name_candidate`, `category`, or `class_hints` entry. The other 2,304 slot targets consist
+of 2,223 success stubs and 81 thunk destinations without an exact function start. Callback
+resolution is entirely at `+0x8`: all 1,152 `+0x0` entries are success stubs; `+0x4` has 1,071
+success stubs and 81 unresolved thunk destinations; all 1,152 `+0x8` entries resolve to mapped
+functions. This is positional evidence only; the bytes and current labels do not identify these
+positions semantically as enter/handle/exit.
+
+Wave 3 Job D byte evidence divides the array into 32 consumer slices of 36 rows each. For consumer
+group `g = 0..31`, its contiguous rows are `36*g .. 36*g+35`; each slice has 36 mapped `+0x8`
+targets and 72 remaining callback slots without exact mapped functions. All 32 slices are
+unattributed by subsystem/class. The cluster report therefore remains one all-unattributed range,
+with the 32 structural slices preserved as row metadata in the generated map.
+
+**Confidence:** high for slot arithmetic, callback offsets, unique function-start joins, and
+row-slice counts; none for subsystem/state names. The requested join cannot name which camera
+states these handler triads serve until those 1,152 handler functions receive usable labels.
