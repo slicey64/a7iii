@@ -24,6 +24,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 # repo root = three levels up from this script's dir (scripts -> deep_analysis -> research -> ROOT)
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
+# -Py may be given relative to the repo root; resolve to absolute NOW, before we Push-Location elsewhere.
+if ($Py -ne "python" -and (Test-Path $Py)) { $Py = (Resolve-Path $Py).Path }
 $da    = Join-Path $repo "research\deep_analysis"
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $log   = Join-Path $da "run-$stamp.log"
