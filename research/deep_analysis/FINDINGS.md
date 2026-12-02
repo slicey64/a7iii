@@ -1153,6 +1153,60 @@ consult the attribute table; it goes straight from the `0x63bdf97c` lookup to ch
 So "disabled" means rejected on the packet-parsed entry path, not globally unreachable. Which
 callers use which path is not established here.
 
+## Wave 12 — the five gated commands
+
+Driver: `scripts/wave12.py`, using Capstone and `functions.json` function starts. Firmware hash
+verified as `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; branch
+`deep-analysis`. No firmware-derived maps or firmware bytes were added.
+
+### Tool checks and positive controls
+
+- `litmap.py selftest`: **SELFTEST PASS**; 2,142 sampled loads, no mismatches, second-pass misses,
+  changed values, or misaligned targets; known value loaded at nine sites.
+- `picmap.py selftest`: **SELFTEST PASS**; hand check at `0x63be4040` resolves to `0x645ff774`,
+  and 1,850 resolved targets are printable strings.
+- `picxref.py` has no `selftest` command (invoking it prints usage). Its bounded table-base analysis
+  was controlled by the requested table reader: it found `0x63be58a2` reading width 1 at base
+  offset `+4`.
+- `wave12.py` decoder control: command `0x4002` handler `0x63be403c` reads request byte `[8]` at
+  `0x63be4042` and stores it with `str.w` (4 bytes) to `LiroSeq +0x110` at `0x63be4046`.
+- Attribute-table PIC scan control: formed base `0x63f932b6` at `0x63be58c4`; the validated
+  `picxref.py base` analysis confirms the `ldrb` at `0x63be58ca`, offset `+4`.
+
+### P1 — behavior and fields
+
+The byte loads listed below are request bytes read by handlers/checkers. Accesses to `LiroSeq` are
+shown as operation, width, and offset. `0x411b` and `0x411e` share one handler, so the image alone
+does not show distinct behavior for those two records.
+
+| ID | Byte evidence | Supported capability / confidence |
+|---|---|---|
+| `0x411b` | Handler `0x63dc5ff8` is `movs r0,#1; bx lr`; no request bytes, state accesses, or strings. Checker `0x63dc6116` likewise has no resolved strings or direct byte loads. | No command-specific operation recoverable; **high** confidence in the trivial handler, low confidence about any capability beyond the shared checker. |
+| `0x411d` | Handler `0x63be50bc` reads bytes `[4..10]` (including `[8..10]`); compares `[8..10]` to `LiroSeq +0x48/+0x4c/+0x50` (4-byte reads at each offset), and later reads `+0x24` (4 bytes), `+0x34` (4 bytes), and `+0x48/+0x4c/+0x50` again. It references `SET_STREAMING_FORMAT[streaming:%d streamingsize:%d streamingfr:%d]` and an invalid-params variant. On its first changed-parameter path it calls `0x6396a2dc` with group 4, event `0x2049`, `r3 = [4] | [5]<<8 | [6]<<16 | [7]<<24`, and `r2 = [8]<<16 | [9]<<8 | [10]`. | Controls streaming format parameters `streaming`, `streamingsize`, `streamingfr`; **high** for name, reads, and event packing. |
+| `0x411e` | Same handler and checker as `0x411b`: trivial success handler, no direct request-byte loads, state accesses, or resolved strings. | No distinct operation recoverable; **high** for shared handler identity. |
+| `0x4121` | Handler `0x63be161c` reads request `[8]` and stores 4 bytes at `LiroSeq +0x67c`; string `MovieAFLockOnRange[%d]`. Checker `0x63be92d0` compares request `[8]` with that field and names it `movie_af_lock_on_range_level`; function name string `CheckSetMovieAFLockOnRange`. | Sets a movie AF lock-on range level; **high** for parameter name and one-byte request input, medium for behavior implied by the command name. |
+| `0x4122` | Handler `0x63be15c8` reads `[8],[9]` into a 2-byte value stored at `+0x680`, reads `[0xa],[0xb]` into a 2-byte value stored at `+0x682`, then increments one-byte counter `+0x684`. String `SetMovieAFRefocusPoint[%d, %d, %d]`. Checker compares those pairs and names `RefocusPoint_X` and `RefocusPoint_Y`; checker name `CheckSetMovieAFRefocusPoint`. | Sets movie AF refocus point X/Y plus a changing byte at `+0x684`; **high** for X/Y parameter names and byte layout, medium for the third logged value's role. |
+
+No `0x4121` or `0x4122` handler posts event `0x6396a2dc`. Their handlers only update the shared request-state fields and conditionally log via `0x6396abc0`. `0x411d` posts `0x2049`, not the `0x2044/0x2042` pair described for `SET_MOVIE_FORMAT` in Wave 10.
+
+The shared checker at `0x63dc6116` was decoded but has no resolved strings or direct byte loads in the bounded function body. `0x4121`/`0x4122` parameter names come directly from their checker strings. No further command name for `0x411b` or `0x411e` was recovered, including from their shared handler/checker.
+
+### P2 — caller paths and bypass question
+
+The caller list for `0x63be58a2` in `functions.json` is empty. Its recorded callee is `0x63bdf97c` (the ID lookup), not the reverse. Function-anchored direct-branch decoding found no direct branch to `0x63be58a2`; the same scan positively finds the repeated calls to `0x63be5850` below. Indirect or otherwise unmodeled entries remain possible, so caller identity and transport are **unresolved**.
+
+For `0x63be5850`, `functions.json` names `0x63dc578c` as its caller. Function-anchored direct-branch decoding confirms repeated calls from that function (sites throughout `0x63dc5798..0x63dc5fd2`), serving as a positive control for direct-call detection. That caller has no resolved string. One level upstream, `0x63be41b8` calls `0x63dc578c` at `0x63be41ba`; its strings are `CNT[%d]`, `SET_AF_LIGHT[%d]`, and `SET_WB_MODE[%d: %d: %d: %d: %d]`, which do not identify the transport. The scan found no PIC-formed references to either code address; that zero is not relied upon because these are code calls, not necessarily formed data pointers.
+
+**Bypass verdict: unresolved.** The dispatcher itself does not consult the attribute table (Wave 9), and its recorded callers include a separate function, `0x63dc578c`. But bytes recovered here do not establish that this caller accepts the same external request packet or command IDs. Thus the static evidence does not settle whether an external request can reach the five commands through `0x63be5850` while avoiding the packet-path gate. Do not infer that the gate is either globally effective or bypassable from the caller names alone.
+
+### P2c/P3 — attribute table reader and mutability
+
+The only PIC-formed reference into `0x63f932b6..0x63f939a0` (354 × 5 bytes) is the table base formed in `0x63be58a2`. `picxref.py base 0x63f932b6` finds exactly one access: `ldrb`, width 1, offset `+4`, at `0x63be58ca`. No other reader or writer was found by this bounded function-anchored PIC xref scan.
+
+No code reference forming an interior address in the table range, store through the table base, or second reader was found. No copy source covering this region was identified. The scan does not track arbitrary pointer arithmetic passed into generic copy routines or unknown runtime pointers; therefore the byte is **constant-only in the mapped code evidence, medium confidence**, and no RAM initialization copy is evidenced. Static analysis here cannot rule out an indirect writer or a RAM copy through an untracked descriptor. This does not establish runtime writability.
+
+Wave 12 found no contradiction with the Wave 9–11 findings or their stated docs/03, docs/06, and docs/09 checks. No label batch was needed.
+
 The 32 attribute IDs with no 16-byte record are `0x4008`, `0x400b`, `0x401f`, `0x4041`-`0x4045`,
 `0x4049`-`0x404c`, `0x4069`, `0x407e`, `0x4081`, `0x4086`, `0x4088`, `0x408a`, `0x4092`, `0x4094`,
 `0x409b`, `0x409f`, `0x40a4`, `0x40c4`-`0x40c6`, `0x40d3`, `0x40d6`, `0x4118`, `0x411c`, `0x413d`,
