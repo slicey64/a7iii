@@ -834,6 +834,16 @@ No table RAM address or RAM delta can therefore be computed. The six calls and t
 call-argument sites are the identified uses relevant to copy triage; remaining literal sites stay
 in their conservative categories above.
 
+With no region descriptor recovered, the remaining table-reachability explanations are ranked
+weakly: (1) a pointer arrives in a call argument or global established by an unmapped caller;
+(2) the consumer is in another core/image that shares this table or its copy; (3) this table is
+unused in this firmware build. The ranking reflects only that the mapped literal scan found no
+table address and no copy region; it is not positive evidence for any hypothesis. To settle (1),
+identify the indexed consumer and trace incoming arguments/callers through the unmapped boundary.
+To settle (2), map the companion core/images and find a consumer using the same 16-byte record
+shape or a shared-memory pointer. To support (3), establish the full set of firmware images and
+show no consumer/reference path across them; static absence in this image alone is insufficient.
+
 ### M2 — dispatcher unvalidated
 
 The initial M2 positive control failed because the script read consecutive byte offsets rather
