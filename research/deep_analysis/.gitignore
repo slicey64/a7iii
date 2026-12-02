@@ -14,3 +14,6 @@ av_command_table.json
 av_command_map.json
 av_command_offsets.json
 litmap.json
+picmap.json
+av_command_strings.json
+av_command_names.json

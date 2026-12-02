@@ -897,6 +897,105 @@ exists in this image and was simply missed by all three scans. Confirming this r
 companion images or a live RAM trace; static analysis of `av-cam.bin` alone has been exhausted on
 this question.
 
+## Wave 9 — PC-relative addressing: the dispatcher, and real command names
+
+Drivers: `research/deep_analysis/scripts/picmap.py` and `scripts/av_names.py`.
+
+### The mechanism every prior wave missed
+
+This firmware is position independent. Code does not hold absolute data addresses; it loads a
+PC-relative *offset* from a literal pool and adds PC:
+
+```
+0x63be403c  ldr r2, [pc, #0x24]   ; literal = 0x00a1b730   <- an offset, not an address
+0x63be4040  add r2, pc            ; r2 = 0x00a1b730 + (0x63be4040 + 4) = 0x645ff774
+```
+
+Resolution rule: for `add rD, pc` at site `A` following `ldr rD,[pc,#imm]` with value `V`, the
+target is `V + A + 4`. `LDR` literal aligns PC to 4; the `ADD` does not.
+
+This retrospectively explains Waves 6-8 completely. The command table's absolute address is never
+a stored word, never a literal-pool value, and never built by `MOVW`/`MOVT` because absolute data
+addresses are never materialised anywhere in this image. All three earlier negatives were true and
+all three were beside the point. The "ascending per-command literal series near `0x00a1b730`"
+flagged in Wave 7 was simply PC-relative offsets ascending with the handlers' own addresses; it is
+not a descriptor array.
+
+`picmap.py` resolves 86,214 PC-relative references to 31,571 distinct targets. Its self-test
+reproduces a hand-recomputed resolution and requires that resolved pointers yield printable C
+strings — 1,850 do, which a wrong PC rule would not produce.
+
+### The dispatch layer (answers Wave 6 K3b)
+
+`0x64739ca0` is referenced from four sites: `0x63bdf984`, `0x63be4aec`, `0x63be5868`, `0x63be58e2`.
+
+**`0x63bdf97c` — command-ID to index lookup.** A linear scan: index in `r3`, `r1 = r3 << 4`
+(16-byte stride confirmed), `ldrh r2,[r2,r1]` reads the command id as a **halfword** at `+0`,
+compares against the requested id, and on no match increments and tests `cmp.w r3, #0x142` — a hard
+bound of **322**, matching the record count exactly. On failure it logs and returns `0xFFFF`. So the
+lookup is a linear scan with an explicit 322 bound, not a hash or a positional index.
+
+**`0x63be5850` — the dispatcher.** It calls the lookup, rejects `>= 0x142`, forms the record at
+`table + index*16`, then:
+```
+ldr  r3, [r5, #0xc]   ; checker pointer (+12)
+ldrb r1, [r5, #9]     ; the byte at +9
+blx  r3               ; checker(arg, byte@+9)
+ldr  r3, [r5, #4]     ; handler pointer (+4)
+blx  r3               ; handler(arg)
+```
+The checker runs **first**, receiving the `+9` byte as its second argument; the handler runs only
+after. This is the dispatch path for all 322 commands.
+
+**`0x63be4adc` — the `+9` byte is runtime state.** It looks up an id and executes
+`strb r2,[r3,#9]` with `r2 = 1`, writing 1 into byte `+9` of the record. So the 4-byte field Wave 6
+read as a word at `+8` is really at least two bytes: the static flag at `+8` (276 zero / 46 one in
+the image) and a separate runtime-mutable byte at `+9` that this function sets and the dispatcher
+feeds to the checker. Wave 6's `+8` word reading was not wrong about the bytes, but the field is not
+a single word, which is why L3's contingency tables could not separate the groups — they were
+testing the wrong byte.
+
+**A second, previously unknown table.** `0x63be58a2` parses a command id from a packet
+(`(byte[3] << 8) | byte[2]`), subtracts `0x4000`, bounds it with `cmp.w r8, #0x162` (354, the full
+id span `0x4000..0x4161`), then computes `r8 = r8 * 5` and reads `ldrb r5,[r6,#4]` from a
+PC-relative base. That is a **5-byte-stride attribute table indexed directly by `id - 0x4000`**,
+distinct from the 16-byte record table and not previously identified. Its base and contents are not
+yet dumped.
+
+`0x646d719c` (the `sfmc_enc` array) resolves from 12 sites spaced exactly `0x1b0` apart
+(`0x636966ba`, `0x63696a22`, `0x63695fea`, ...), a strided access pattern worth its own pass.
+
+### Real command names and parameter names
+
+Resolving the debug strings each handler and checker references gives the firmware's own names.
+493 of 644 targets carry strings. `AV_COMMAND_NAMES.md` (committed) holds the map: **269 of 322
+commands have a recovered name**, 207 have a checker function name, and 207 have parameter names.
+Name prefixes: `SET` 211, `PID` 45, `ZOOM` 3, `FOCUS` 2, and singletons including `BRACKET` and
+`FATAL`. The subsystem tag in the error strings is `LiroSeq`, matching the existing `liro` batch.
+
+Examples, all firmware strings rather than inferred labels:
+
+| ID | name | checker fn | parameters |
+|---|---|---|---|
+| `0x4000` | `SET_MOVIE_FORMAT` | `CheckSetMovieFormat` | `mov_size_req`, `frate_req`, `mov_aspect_req`, `mov_sizeh_req`, and proxy/raw fields |
+| `0x4002` | `SET_HSMOVIE_REC_TIME` | `CheckSetHSmovieRecTime` | `hsrec_time` |
+| `0x4003` | `SET_ZM_DRIVE` | `CheckSetZoomDrive` | `zoom_speed`, `zoom_drive`, `zoom_trigger` |
+| `0x400c` | `SET_WB_MODE` | `CheckSetWBMode` | `wb_mode`, `wb_adjust_LB`, `wb_adjust_CC`, `wb_color_temp` |
+| `0x400e` | `SET_DRIVE_MODE` | `CheckSetDriveMode` | `drive_mode`, `drive_speed`, `burst_count_max` |
+
+The `0x4000` handler string enumerates `size`, `fr`, `asp`, `sizeh`, `proxy`, `proxysize`,
+`proxyfr`, `raw`, `rawsize` — the movie-format control surface, with its own parameter checker.
+These supersede the ID-derived placeholders recorded in K4; `AV_COMMANDS.md` is now the weaker
+document of the two.
+
+### What this changes
+
+Every prior "no reference exists" conclusion in this project was reached with scans that could not
+see PC-relative addressing, which is this image's primary data-addressing idiom. Any such earlier
+negative should be re-tested with `picmap.py` before being relied on. In particular the Wave 8
+conclusion that the consumer is "most likely not in this image" is **withdrawn**: the consumer is
+`0x63be5850`, in this image, reached by the mechanism the scans were blind to.
+
 ### M3 — not run
 
 The per-command low-address series and its targets were not analyzed in this wave. No label batch
