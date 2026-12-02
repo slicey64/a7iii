@@ -614,3 +614,29 @@ record-start event was found**, and the mixed-width writes weaken a single globa
 
 `0x63938454` is absent from the mapped direct-call closure of the counter handlers and candidate
 senders. It was not modified.
+
+### T3 — HSmovie cross-check
+
+The mapped string xref list has no owners for `SET_HSMOVIE_REC_TIME[%d]` (`0x63f8d2c2`) or
+`CheckSetHSmovieRecTime` (`0x63f941df`); the same is true of the `recording_stop_*` and
+`clipDurationPtm64_*` anchors. The `+0x6a2` direct-offset scan finds 21 accesses across 16
+functions, including the `0x63b5ea64` counter handler and unrelated byte/halfword accesses. On
+event `0x341`, the handler increments the halfword at `+0x6a2` (`0x63b5ed4c`, `0x63b5ed50`,
+`0x63b5ed56`) and tests `r7 == 1` at `0x63b5ed52`; only then does it compare against 900 at
+`0x63b5ed5c` (`b3 f5 61 7f`). No verified HSmovie state link reaches this guard. The high-speed
+interpretation remains unsupported.
+
+### Verdict B — NOT CONNECTED
+
+The bytes prove two guarded event counters and local state transitions; they do not prove elapsed
+recording time, a cadence, or an automatic stop. The event-source chain breaks at the unowned
+callback slot `0x64738ed0 -> 0x63bb7098` (**low confidence / indirect**), and the flag-reader chain
+ends at a record-copy path with an unanchored downstream helper (**unproven stop edge**). Static
+string references do not bridge either chain to the movie-stop names. No patch site is justified.
+
+A read-only runtime trace would need to capture: (1) the callback/queue target and timestamps for
+messages whose first halfword is actually `0x340` or `0x341`; (2) the handler arguments and
+`[state+0x64]`; (3) `[state+0x5f6]`, `[state+0x5f3]`, and `[state+0x5f4]` with the identity of the
+state pointer; (4) any resulting stop-event post or encoder/sequencer stop dispatch; and (5) on
+the `0x341` path, `[state+0x6a2]`, `r7`, the active mode, and timestamp deltas. This is needed to
+settle both event cadence and whether the flags cause a stop.
