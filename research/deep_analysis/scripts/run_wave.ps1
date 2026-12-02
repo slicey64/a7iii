@@ -65,8 +65,19 @@ try {
   # Prompt goes on STDIN (not as an arg) so PowerShell can't word-split the multi-line kickoff.
   if ($FullAuto) { $codexArgs = @('exec','--dangerously-bypass-approvals-and-sandbox') }
   else           { $codexArgs = @('exec','--approve-for-me') }
+  # Tell Codex exactly where the inputs are so it doesn't search the disk and give up.
+  $preamble = @"
+LOCAL INPUT PATHS for this run (use these EXACT paths; do NOT search Downloads/Documents/Desktop):
+- Firmware av-cam.bin: $Fw   (SHA-256 already verified == $expect)
+- Repo root / working dir: $repo
+- Existing maps are in: $da   (functions.json, dispatch.json, mmio.json, command_table.json, command_table_attributed.json)
+- Write new batches to: $da\batches  (and touch <name>.ready); write av_command_table.json into: $da
+- Repo venv python to invoke for capstone: $Py
+All inputs above exist locally. Proceed with K1-K3 now; do not ask for paths.
+
+"@
   Log "launching: codex $($codexArgs -join ' ')  (prompt on stdin; watch live with: Get-Content '$log' -Wait -Tail 20)"
-  Get-Content -Raw $Kickoff | codex @codexArgs *>> $log
+  ($preamble + (Get-Content -Raw $Kickoff)) | codex @codexArgs *>> $log
   Log "codex finished (exit $LASTEXITCODE)"
 
   # 3) label every batch whose .ready is newer than its label output (or has no output yet)
