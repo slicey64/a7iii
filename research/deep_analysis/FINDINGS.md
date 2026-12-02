@@ -795,3 +795,54 @@ is 33 / 4 / 7 / 2. Both groups are dominated by the same shape — a word store 
 through a non-stub handler — and the flag-1 sample (46) is too small for the modest stub-rate
 difference to carry weight. No verified consumer reads the `+8` word, so its meaning stays
 unresolved, as in Wave 6 K3a. Settling it needs the L1 consumer, not more sampling.
+
+## Wave 8 — flash-to-RAM mapping and the dispatcher
+
+Driver: `research/deep_analysis/scripts/wave8.py`; all new decoding starts at entries in
+`functions.json`. Startup verified branch `deep-analysis` and the firmware SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`. The validated `litmap.py`
+self-test printed `SELFTEST PASS`; build reported 129,257 loads and 102,215 distinct values.
+
+### M1 — bounded literal-use scan; no region map found
+
+The scan used the existing map, not a fresh image sweep: 132 distinct flash-VA literal values,
+253 load sites in 183 decoded functions. Positive control passed: it decoded the known literal
+load at `0x646b777c` from function start `0x646b7424` and recovered pool value `0x6375af3d`.
+Literal-site use buckets were 18 call-argument candidates, 9 destination-like, 6 single-pointer,
+and 220 other. “Call-argument candidate” is a syntactic classification, not proof of a copy.
+
+The clearest repeated candidate is function `0x63ad43f4`: its literal loads, adjacent immediate
+arguments, and calls to `0x63ad5840` give these triples (source at the LDR-literal pool value;
+destination from `r4 + displacement`; length from `movs r2,#0x20`):
+
+| src | dst | len | evidence (source load / destination add / length immediate / call) |
+|---|---|---:|---|
+| `0x64722b34` | `0x643a6914` | `0x20` | `0x63ad4422 / 0x63ad442a / 0x63ad4428 / 0x63ad4432` |
+| `0x64722b54` | `0x643a6934` | `0x20` | `0x63ad4436 / 0x63ad443a / 0x63ad4438 / 0x63ad443e` |
+| `0x64722b74` | `0x643a6954` | `0x20` | `0x63ad4442 / 0x63ad4446 / 0x63ad4444 / 0x63ad444a` |
+| `0x64722b94` | `0x643a6974` | `0x20` | `0x63ad444e / 0x63ad4452 / 0x63ad4450 / 0x63ad4456` |
+| `0x64722bb4` | `0x643a6994` | `0x20` | `0x63ad445a / 0x63ad445e / 0x63ad445c / 0x63ad4462` |
+| `0x64722bd4` | `0x643a69b4` | `0x20` | `0x63ad446a / 0x63ad4466 / 0x63ad446c / 0x63ad446e` |
+
+These are six adjacent source blocks from `0x64722b34` through `0x64722bf4`, sent to fixed
+destinations in the flash VA range `0x643a6914` through `0x643a69d4`. The arguments have a
+copy-like shape, but callee `0x63ad5840` was not independently established as a copy routine.
+None of these source ranges contains `av_command_table` at `0x64739ca0`; no RAM destination or
+region descriptor array was recovered. This is a bounded negative for the literal-use sites and
+direct call shapes examined, not proof that no descriptor-driven or non-literal copy loop exists.
+No table RAM address or RAM delta can therefore be computed. The six calls and the 18 syntactic
+call-argument sites are the identified uses relevant to copy triage; remaining literal sites stay
+in their conservative categories above.
+
+### M2 — dispatcher unvalidated
+
+The initial M2 positive control failed because the script read consecutive byte offsets rather
+than the four fields at `+0,+4,+8,+12`. Per the scan rule, that line was stopped; no indexed
+consumer scan was run and no dispatcher conclusion is supported. The `0x40xx`, `+4` handler,
+16-byte stride, and literal-322 sites remain unexamined in Wave 8. The control result is **FAIL**.
+
+### M3 — not run
+
+The per-command low-address series and its targets were not analyzed in this wave. No label batch
+was emitted. As no flash-to-RAM delta was recovered, any RAM-usable offset translation remains
+unknown; if a region is later found, the translation is `ram = dst + (flash_va - src)`.
