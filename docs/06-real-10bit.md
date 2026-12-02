@@ -124,9 +124,30 @@ nonzero depth to 1 and reads it from a **runtime object** (`A+0x78`-relative, i.
 alias to the fixed table is unresolved in the bytes.
 
 **Verdict:** no 10-bit producer path by any route anyone has pointed at — now verified at the
-instruction level, not just inferred. The single remaining escape hatch is the unresolved
+instruction level, not just inferred. The single remaining escape hatch was the unresolved
 pointer-flow: does the codec's runtime `A+0x7c` record ever alias `0x64356e58`, and can anything
-write its depth byte? A dedicated dataflow pass (queued as the wave-2.5 Codex prompt) either closes
-10-bit as impossible or surfaces the only write path left. Barring that, the practical conclusion is
-unchanged: **10-bit is architectural/hardware-walled on the A7III 4.04**, and effort is better spent
-on reachable wins (4:2:2 handling, bitrate, T3-style 6K-oversampled sharpness).
+write its depth byte?
+
+### Wave 2.5 close-out (2026-12-02) — static analysis exhausted; CALLED WALLED
+
+The dataflow pass (`scripts/wave2_5.py`, committed `99785c0`; detail in `FINDINGS.md`) traced the
+chain exactly but could not close the alias **statically**, because the depth byte is read from a
+**runtime object `P = *(this+0x10)`** loaded in a **vtable method** (`sfmc_enc_timing_setup`
+`0x636b12e4`, vtable `0x646a8648`) reached by **virtual dispatch** — so `P`'s producer is not in the
+direct-call graph and `functions.json` carries no indirect edges to follow it. Results:
+- **T1:** register chain confirmed; runtime producer of `P` unresolved (virtual dispatch).
+- **T2:** alias vs distinct — undecidable from the bytes; `P+0x7c` cannot be resolved to
+  `0x64356e58 + n*0x3c`.
+- **T3:** scanned the **203-function direct-call closure** of all 17 vtable methods for `STR*` at
+  `+0x36/+0x3a/+0xb2` → **no writer found**. Strong negative, but not a closed negative (indirect
+  calls, unmapped targets, and the successful copy preserving any nonzero `P+0xb2` are uncovered).
+
+**Decision (2026-12-02): CALLED WALLED.** The preponderance of evidence is conclusive — no producer
+sizes >2 B/px, the fixed depth table is read-only and zero-initialized, no writer exists in the codec
+closure, and live descriptor dumps (`test23/24`) already read depth 0. A *mathematical* static proof
+is structurally impossible here (virtual-dispatch origin), and the only thing that could overturn it
+is a **read-only live RAM trace** capturing `P=*(this+0x10)`, `P+0x7c` vs `0x64356e58+n*0x3c`, and
+`P+0xb2` / codec `r1+0x36` at `0x636b12e4`/`0x63c641da` during recording (probe points in
+`FINDINGS.md`). Not pursuing that unless new evidence appears. **10-bit is hardware-walled on the
+A7III 4.04;** effort moves to reachable wins (4:2:2 handling, bitrate, T3-style 6K-oversampled
+sharpness) and the broader deep-analysis decomp.
