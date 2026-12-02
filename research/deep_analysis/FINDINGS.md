@@ -996,7 +996,86 @@ negative should be re-tested with `picmap.py` before being relied on. In particu
 conclusion that the consumer is "most likely not in this image" is **withdrawn**: the consumer is
 `0x63be5850`, in this image, reached by the mechanism the scans were blind to.
 
-### M3 — not run
+## Wave 10 — re-opening the two closed questions with PC-relative xrefs
+
+Driver: `research/deep_analysis/scripts/picxref.py`. Both questions were closed using scans that
+could not see PC-relative addressing, so their evidence was re-examined rather than their verdicts
+assumed.
+
+### Control — the gap in Wave 5 is closed
+
+Wave 5 recorded that "the mapped string xref list has no owners for `SET_HSMOVIE_REC_TIME[%d]`
+(`0x63f8d2c2`) or `CheckSetHSmovieRecTime` (`0x63f941df`)", and its Verdict B chain broke there.
+Both owners resolve immediately once PC-relative references are followed: `0x63f8d2c2` is
+referenced from `0x63be4058` inside handler `0x63be403c`, and `0x63f941df` from `0x63be61de`
+inside checker `0x63be61c0` — the command `0x4002` pair. The missing-owner finding was an artifact
+of the scan, not a property of the firmware. This serves as the positive control for this wave.
+
+### The single shared request state struct at `0x645ff774`
+
+Wave 7's L2 could not identify the handlers' state base and flagged 289 "distinct" literal bases as
+unreliable. They are one struct. Every such literal is a PC-relative offset that resolves to the
+same address: command `0x4002` uses `0xa1b730 + 0x63be4044` and command `0x4003` uses
+`0xa1b7fa + 0x63be3f7a`, both giving **`0x645ff774`**. The offsets Wave 7 extracted (`-0x4`
+through `0x998`) are offsets into this one `LiroSeq` request struct, and the "ascending series" was
+never a descriptor array. Wave 7's offset data is therefore usable as a single-struct field map;
+its `state_base_src` field remains wrong and should be ignored.
+
+### `SET_HSMOVIE_REC_TIME` — stored, with no consumer that forms the base
+
+Handler `0x63be403c` reads the request byte at `+8` and executes `str.w r1,[r2,#0x110]`, so
+`hsrec_time` is a 4-byte field at **`0x645ff774 + 0x110` = `0x645ff884`**. Unlike the format
+commands it posts no event; it stores and logs only.
+
+Across every function that forms the `0x645ff774` base PC-relatively, `+0x110` has **one write and
+zero reads**. No code that constructs this base consumes the stored high-speed record time.
+
+**Limitation, stated plainly:** `picxref.py` tracks only functions that form the base themselves,
+following register copies and displacement adds within one function. A consumer that receives the
+struct pointer as a call argument, reads it through a saved global, or is reached by a tail call
+would not appear. This is therefore a bounded negative over base-forming functions, not a proof
+that nothing reads `hsrec_time`. It does narrow the remaining search to pointer-passed consumers,
+which is a far smaller problem than Wave 5 faced.
+
+The `~29-minute` limit remains **not connected**, as in Verdict B. What changed is that the chain
+no longer breaks at an unattributable string: the field, its address, its width and its writer are
+now known, and the next step is a defined one — find who receives `0x645ff774` as an argument.
+
+### `SET_MOVIE_FORMAT` — the command layer exposes no bit-depth parameter
+
+Handler `0x63be4c70` compares each requested byte against current state and, on any difference,
+packs the fields and posts an event:
+
+| state offset | request byte | role (from the handler's own format string) |
+|---|---|---|
+| `+0x20` | `[8]` | `size` |
+| `+0x24` | `[9]` | `fr` (frame rate) |
+| `+0x2c` | `[0xa]` | `asp` (aspect) |
+| `+0x30` | `[0xd]` | `sizeh` |
+| `+0x34` | `[0xe]` | proxy group |
+| `+0x38` | `[0xf]` | proxy group |
+| `+0x3c` | `[0x10]` | proxy / raw group |
+
+On mismatch in the first group it calls `0x6396a2dc` with `r0 = 4`, `r1 = 0x2044` and two packed
+words (`byte[4] | byte[5]<<8 | byte[6]<<16 | byte[7]<<24`, and a second word combining bytes 8, 9,
+`0xa`, `0xd`). The second group posts the same way with `r1 = 0x2042`. So **event IDs `0x2044` and
+`0x2042`** carry movie-format changes into the pipeline — a concrete, previously unrecorded entry
+point. The same fields are read by `0x63be4afc` (`SET_MOVIE_EE_INIT`, `0x4109`) and `0x63be50bc`
+(`SET_STREAMING_FORMAT`, `0x411d`), which are the format group's other participants.
+
+The parameter set is `size`, `fr`, `asp`, `sizeh`, `proxy`, `proxysize`, `proxyfr`, `raw`,
+`rawsize`. **There is no bit-depth or 10-bit parameter.** `CheckSetMovieFormat` validates only
+`mov_size_req`, `frate_req`, `mov_aspect_req` and `mov_sizeh_req`. This is independent evidence,
+reached through the previously blind mechanism, that the command layer offers no 10-bit internal
+knob to set: the earlier "hardware-walled" conclusion is consistent with what the command surface
+actually exposes.
+
+This does **not** re-close the deeper question. FINDINGS already records at Job C2/T3 that "the
+10-bit negative is still open" because no explicit writer of the tracked depth byte
+(`McAvcYcData+0x36`) was found and a zero-only claim was never established. Wave 10 adds that the
+depth byte is not reachable from the `av_command_table` surface; it says nothing new about the
+codec-side object. Events `0x2044`/`0x2042` and the consumers above are the route by which a
+format change reaches the encoder, and are where that question should be taken next.
 
 The per-command low-address series and its targets were not analyzed in this wave. No label batch
 was emitted. As no flash-to-RAM delta was recovered, any RAM-usable offset translation remains
