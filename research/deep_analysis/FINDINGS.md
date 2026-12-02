@@ -851,6 +851,52 @@ than the four fields at `+0,+4,+8,+12`. Per the scan rule, that line was stopped
 consumer scan was run and no dispatcher conclusion is supported. The `0x40xx`, `+4` handler,
 16-byte stride, and literal-322 sites remain unexamined in Wave 8. The control result is **FAIL**.
 
+### M1 corrections and a validated three-way negative (post-wave-8 verification)
+
+The Wave 8 M1 lead was checked by disassembling the cited function, and three of this wave's
+premises need correcting.
+
+**The six "copy triples" are string copies, not a region copy.** Callee `0x63ad5840` is a bounded
+string copy: it moves bytes with `ldrb r6,[r3],#1` / `strb r6,[r0],#1` and terminates on NUL via
+`cbz r6`, with `r2` as a maximum. The six `bl` sites therefore copy at most `0x20` bytes each and
+stop at a NUL; they are not a flash-to-DRAM region map. Wave 8 was right not to claim the callee
+was a copy routine. This lead is closed.
+
+**The destinations are RAM inside the image's VA span.** `0x63ad43f4` builds `r4 = 0x643a680c`
+with `movw r4,#0x680c` / `movt r4,#0x643a` and then forms each destination as `add.w r0,r4,#imm`
+(`0x108`, `0x128`, ... giving `0x643a6914` onward). Those addresses read as all zeros in the image,
+so `0x643a6xxx` is zero-filled, writable RAM that falls inside the nominal VA range rather than
+flash content. The flash/RAM split is thus not simply "0x635C6000+ is flash, 0x200000-0x1200000 is
+DRAM".
+
+**`MOVW`/`MOVT` is a primary addressing idiom here, and `litmap` cannot see it.** The function above
+uses `movt r4,#0x6469` and `movt r4,#0x643a` directly. `litmap.py` records only PC-relative literal
+loads, so every MOVW/MOVT-constructed address is invisible to it. The Wave 8 kickoff's claim that
+the 132 flash-VA literals are the "complete candidate set" for a copy source was therefore wrong:
+it is complete only for literal-pool references. Any future scan must cover both idioms.
+
+**The strengthened negative.** The correction above makes the MOVW/MOVT result load-bearing, so it
+was re-run with positive controls against halves now known to be present. `MOVT #0x6469` returns 23
+hits including the known site `0x63ad43fe`, and `MOVT #0x643a` returns 200 hits including the known
+site `0x63ad4424`; the controls pass. `MOVT #0x6473` and `MOVT #0x646d` each return **zero** hits
+across all destination registers `r0`-`r12`. Because `ADD` imm12 tops out at 4095 and
+`0x64739ca0 - 4095 = 0x64738ca1` is still in the `0x6473` page, any construction of the table
+address requires `MOVT #0x6473`. No code in this image constructs an address in the `0x6473xxxx` or
+`0x646dxxxx` pages at all.
+
+Three independent, separately controlled mechanisms are now all negative for both tables: the
+address is never a stored 32-bit word (exhaustive byte scan, any alignment), never a literal-pool
+value (validated `litmap`), and never built by `MOVW`/`MOVT` (byte-exact, encoder and search both
+controlled). Meanwhile the same idioms are used heavily for neighbouring pages — 200 `MOVT` hits
+for `0x643a` alone — so the absence is a property of these two pages, not of the compiler's style.
+
+This substantially raises Wave 8's hypothesis (2): the consumer of `av_command_table` is most
+likely not in this image, with the table read by another core or DMA engine, or reached only
+through a pointer originating outside the mapped code. It is now low-probability that a consumer
+exists in this image and was simply missed by all three scans. Confirming this requires the
+companion images or a live RAM trace; static analysis of `av-cam.bin` alone has been exhausted on
+this question.
+
 ### M3 — not run
 
 The per-command low-address series and its targets were not analyzed in this wave. No label batch
