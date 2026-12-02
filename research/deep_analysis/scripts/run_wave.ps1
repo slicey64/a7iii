@@ -18,10 +18,8 @@ param(
   [switch]$FullAuto   # Windows often can't enforce Codex's sandbox; -FullAuto uses its no-sandbox/no-approval mode (no guardrails)
 )
 $ErrorActionPreference = "Stop"
-# codex/python write progress to stderr; on PS 7.3+ that (or a nonzero exit) would abort under Stop. Disable that.
-if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue) {
-  $PSNativeCommandUseErrorActionPreference = $false
-}
+# PS 7.3+: don't treat a native tool's stderr / nonzero exit as a terminating error (no-op on 5.1).
+$PSNativeCommandUseErrorActionPreference = $false
 
 # repo root = three levels up from this script's dir (scripts -> deep_analysis -> research -> ROOT)
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -55,6 +53,10 @@ try {
   $sha = (Get-FileHash $Fw -Algorithm SHA256).Hash.ToLower()
   if ($sha -ne $expect) { Log "FATAL: firmware SHA mismatch: $sha"; exit 2 }
   Log "firmware verified: $Fw"
+
+  # From here on, external tools (codex wrapper + python) emit progress on stderr. Switch to Continue so
+  # that stderr - even inside the codex.ps1 wrapper - can never terminate the run. We check $LASTEXITCODE.
+  $ErrorActionPreference = 'Continue'
 
   # 2) Codex trace/batch pass, non-interactive (runs to completion, commits locally)
   if (-not (Test-Path $Kickoff)) { Log "FATAL: kickoff not found: $Kickoff"; exit 2 }
