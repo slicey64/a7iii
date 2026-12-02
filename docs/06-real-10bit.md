@@ -6,8 +6,8 @@ bits are manufactured by the 10-bit H.264 encoder, not captured from the scene.
 
 ## Proof (firmware, authoritative)
 
-The uncompressed YC producer's buffer sizer `FUN_63d42b14` computes, for the uncompressed
-(`comp==0`) case, a buffer of exactly **`w*h*2` = 2 bytes/pixel = 8-bit 4:2:2**:
+The shared YC-plane buffer sizer `FUN_63d42b14` computes, for the uncompressed (`comp==0`) case,
+a buffer of exactly **`w*h*2` = 2 bytes/pixel = 8-bit 4:2:2**:
 
 ```
 FUN_63d42b14:
@@ -19,8 +19,16 @@ uncompressed:
 ```
 
 A real 10-bit 4:2:2 buffer would be larger than `w*h*2` (16-bit samples). It is exactly
-`w*h*2`, so the producer writes 8-bit. The compressed path is AIC-coded 8-bit. There is **no
+`w*h*2`, so these YC buffers are 8-bit. The compressed path is AIC-coded 8-bit. There is **no
 10-bit buffer format anywhere in the video path to the encoder.**
+
+`FUN_63d42b14` is a **generic/shared** YC-plane sizer: it has **12 direct callers** (verified by
+BL scan), not just the movie path — face detection (`FUN_6394b4b0`, `SRC(FACE)`) and live-view
+display (`FUN_6393d864`, `Sync_CopyPrevDispImage_Copy`) are among them. So it is not *exclusively*
+the encoder-input sizer. But the **movie per-frame producer `FUN_63941720` is one of the 12 — it
+calls the sizer 4x** (`0x639418c2/f2`, `0x63941c34/5a`) while building its transfer configs, so
+the movie YC buffers are sized 8-bit by this helper. The verdict does not rest on this one
+function regardless; the independent facts below each confirm 8-bit on their own.
 
 Corroborating:
 - The encoder input depth field (`McAvcYcData + 0x36`) is never written in `av-cam` -> depth 0
