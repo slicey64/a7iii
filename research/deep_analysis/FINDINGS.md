@@ -382,3 +382,76 @@ New proposals: **4 / 420**.
 | `0xffff0000` | `DISPLAY/SenserDiagImageDrawerImpl` | 5 | 0.62 |
 
 **Confidence:** medium-low; agreement is based on current labels and page-level accessors, not register semantics.
+
+## Wave 4 — Job H: record, thermal, and mode levers
+
+Driver: `research/deep_analysis/scripts/wave4.py --job-h`. The pinned image hash and size match.
+The pass decoded all 59,400 mapped function extents, tracked direct compares and simple
+literal-fed constants, checked `functions.json` string references and PC-relative string loads,
+and joined the current dispatch and MMIO maps. XTF-Forge's raw string pass was also used. No
+firmware bytes were changed.
+
+### Ranked candidates
+
+| Rank | Area | Candidate site | Finding and patch effect | Confidence / hazard |
+|---:|---|---|---|---|
+| 1 | H1 — clip time/size stop | **None identified.** | There is no byte-backed compare whose taken branch posts a recording-stop event. A patch site or effect cannot be assigned from this image pass. | **Medium** for the mapped compare/string scan; indirect and runtime-generated paths remain outside it. Do not change enum or loop checks based only on matching numbers. |
+| 2 | H2 — thermal shutdown | **None identified.** | Warning and shutdown text exists, but no threshold compare, gated flag, or event-post path could be tied to it. A patch effect cannot be established. | **Medium-low** for absence in current maps; removing a future-confirmed thermal gate would remove temperature protection. |
+| 3 | H3 — mode/menu availability | **None identified.** | A few mode-like selectors exist, but no model/region/menu predicate was tied to an otherwise supported recording mode. No patch effect is justified. | **Low** semantic confidence for unlabelled selectors; forcing one could corrupt an unrelated state dispatch. No walled mode was considered. |
+
+### H1 — stop-event and duration/size evidence
+
+XTF-Forge found the strings `recording_stop_command` (`0x63ebb595`),
+`recording_stop_comp_v` (`0x63ebbb86`), `recording_stop_comp_a` (`0x63ebbb9c`),
+`SET_HSMOVIE_REC_TIME[%d]` (`0x63f8d2c2`), `CheckSetHSmovieRecTime` (`0x63f941df`), and
+`clipDurationPtm64_low/high` (`0x63eb4ac6` / `0x63eb4af7`). It also found encoder event type-name
+strings for `recording_stop_command` at `0x63ecb13e` (audio), `0x63ecb827` (`sm_output_`), and
+`0x63ecc865` (video). The corresponding absolute pointer words sit in data/type metadata near
+`0x646d6cec`, `0x646d6fb0`, `0x646d7080`, and `0x646da7c4`; they are not code sites. The generic
+handler array at `0x646d719c` remains low-confidence as an event table, has no mapped
+encoder/sequencer labels on its 1,152 exact handler targets, and XTF-Forge `re xrefs` returned
+zero references to its base. These bytes establish stop-event names, not the counter-to-stop path.
+
+The compare scan checked the requested durations (1,800 / 1,799 / 1,740 / 3,600 seconds and
+54,000 / 43,200 / 45,000 / 108,000 frames) and file-size boundaries. It found 766 compares to the
+candidate constant set across the mapped functions, but none connects a duration/size counter to a
+recording-stop handler. The only 1,800-second value (`0x708`) compare sites are generic loop or
+selector code: for example, `0x637ba5da` bytes `b6 f5 e1 6f` compare `r6` with `0x708`, after
+`0x637ba5c2` bytes `78 36` advance `r6` by `0x78`; the branch at `0x637ba5de` bytes `ed d1` loops
+back to `0x637ba5bc`. The paired `0x637ba60c` compare uses `0xe10` after the same `+0x78` stride.
+This is an indexed walk, not an elapsed-time check.
+
+At `0x6396c584` bytes `b1 f5 e1 6f` compare `r1` with `0x708`; the following branches feed a
+`TBH` selector at `0x6396c5d6` bytes `df e8 11 f0`. A similar `0x708` compare at `0x6396d99a`
+feeds a `TBB` selector at `0x6396d9ec` bytes `df e8 01 f0`. Both functions are unlabelled and
+have no string xrefs; their values and branch shape do not identify a recording-time cap. The
+4-GiB sentinel `0xffffffff` appears in 709 compare hits, but none is tied by the map or strings to
+movie/file-size handling; it is too common to identify a split limit on its own. No size-limit
+compare that posts a stop event was confirmed.
+
+### H2 — thermal evidence
+
+The image contains `Env:THERMAL_SHUTDOWN:(%d - %d) > %d` at `0x63f950db`,
+`Env:THERMAL_CAUTION:(%d - %d) > %d` at `0x63f950ff`,
+`Abs:THERMAL_SHUTDOWN: %d > %d` at `0x63f951dc`,
+`Abs:THERMAL_CAUTION:%d > %d` at `0x63f951fa`, plus `send THERMAL_CAUTION on/off` and
+`send THERMAL_SHUTDOWN` at `0x63f95216` / `0x63f95263`. These are byte-backed strings; their
+format text alone does not prove a compare. XTF-Forge `re xrefs` returned zero references to
+`0x63f950db`; the local direct/literal-fed scan found no code function referring to the thermal
+strings, and none of the 436 MMIO pages has a thermal/temperature candidate label. Consequently,
+no threshold value, compare instruction, warning flag, hard-stop flag, or event branch can be
+reported. The separate caution and shutdown names suggest two stages exist in the image, but the
+bytes traced here do not prove their control flow or thresholds.
+
+### H3 — mode/menu evidence
+
+The map contains generic mode helpers such as `select_mode_params` (`0x6397e47c`) and
+`decode_mode_to_params` (`0x638d0afc`), but neither carries recording-menu, model, or region evidence.
+The enum-like selectors at `0x6396c230` and `0x6396d898` likewise have no class or string context
+that ties them to mode availability. They remain unclassified and are not patch candidates. The
+settled 10-bit path and other already-closed hardware-walled modes were not reopened.
+
+**Scope:** The negative result covers the pinned image, the 59,400 existing function extents,
+known dispatch/MMIO maps, and the requested constants plus conservative register-constant
+propagation. It does not prove the absence of an indirect counter alias, an unanchored function,
+or a runtime-created event path. The known `0x63938454` DMA-overrun hazard was not touched.
