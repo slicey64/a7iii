@@ -14,7 +14,8 @@ Review the merged result with me (or read the Codex summary + FINDINGS.md) befor
 param(
   [Parameter(Mandatory=$true)][string]$Kickoff,
   [string]$Fw = $env:FW,
-  [string]$Py = "python"
+  [string]$Py = "python",
+  [switch]$FullAuto   # Windows often can't enforce Codex's sandbox; -FullAuto uses its no-sandbox/no-approval mode (no guardrails)
 )
 $ErrorActionPreference = "Stop"
 
@@ -53,9 +54,11 @@ try {
 
   # 2) Codex trace/batch pass, non-interactive (runs to completion, commits locally)
   if (-not (Test-Path $Kickoff)) { Log "FATAL: kickoff not found: $Kickoff"; exit 2 }
-  $prompt = Get-Content -Raw $Kickoff
-  Log "launching codex exec ... (if your Codex build uses a different non-interactive/approval flag, see 'codex exec --help')"
-  codex exec $prompt 2>&1 | Tee-Object -FilePath $log -Append
+  # Prompt goes on STDIN (not as an arg) so PowerShell can't word-split the multi-line kickoff.
+  if ($FullAuto) { $codexArgs = @('exec','--dangerously-bypass-approvals-and-sandbox') }
+  else           { $codexArgs = @('exec','--approve-for-me') }
+  Log "launching: codex $($codexArgs -join ' ')  (prompt on stdin)"
+  Get-Content -Raw $Kickoff | codex @codexArgs 2>&1 | Tee-Object -FilePath $log -Append
   Log "codex finished (exit $LASTEXITCODE)"
 
   # 3) label every batch whose .ready is newer than its label output (or has no output yet)
