@@ -1122,3 +1122,43 @@ Byte-position distributions:
 - Byte 4: zero 5 times; one 349 times.
 
 Byte +4 does not by itself identify the 16-byte table's static flag: among IDs present in local `av_command_table.json`, `(attr+4=1, static=0)` occurs 271 times, `(1,1)` 46 times, and `(0,0)` 5 times; 32 attribute IDs have no corresponding record in that map. Correlation with command-name prefixes was not computed and remains open.
+
+### N3 verification and the five gated commands (independent check)
+
+The resolved base was recomputed by hand: `0x3ad9ee + (0x63be58c4 + 4)` = `0x63f932b6`, matching.
+Re-reading all 354 records straight from the image reproduces `av_command_attrs.json` exactly, and
+the record layout is **`{command_id:u16, zero:u16, enable:u8}`** — byte 0/1 are the id little-endian
+(hence byte 0's "0..97 twice, 98..255 once" distribution over the contiguous span `0x4000..0x4161`),
+bytes 2-3 are always zero, and byte `+4` is the only payload.
+
+Byte `+4` is an **enable gate**: `0x63be58a2` reads it with `ldrb r5,[r6,#4]`, tests `cmp r5,#0`
+and branches away to `0x63be592a` when zero, skipping the lookup and dispatch entirely. Exactly
+five commands are gated off, and all five have real handler/checker records in the 16-byte table:
+
+| ID | enable | name / checker evidence |
+|---|:-:|---|
+| `0x411b` | 0 | unnamed |
+| `0x411d` | 0 | `SET_STREAMING_FORMAT` |
+| `0x411e` | 0 | unnamed |
+| `0x4121` | 0 | checker `CheckSetMovieAFLockOnRange` |
+| `0x4122` | 0 | checker `CheckSetMovieAFRefocusPoint` |
+
+These are implemented commands with code behind them, switched off by a single byte. `0x411d`
+(`SET_STREAMING_FORMAT`) is also one of the two readers of the movie-format fields `+0x20`/`+0x24`
+identified in Wave 10, so a disabled command still participates in the format group's state.
+
+**Scope limit, important.** The gate is read only on the `0x63be58a2` path, which parses a command
+id out of a packet (`(byte[3] << 8) | byte[2]`). The main dispatcher `0x63be5850` does **not**
+consult the attribute table; it goes straight from the `0x63bdf97c` lookup to checker and handler.
+So "disabled" means rejected on the packet-parsed entry path, not globally unreachable. Which
+callers use which path is not established here.
+
+The 32 attribute IDs with no 16-byte record are `0x4008`, `0x400b`, `0x401f`, `0x4041`-`0x4045`,
+`0x4049`-`0x404c`, `0x4069`, `0x407e`, `0x4081`, `0x4086`, `0x4088`, `0x408a`, `0x4092`, `0x4094`,
+`0x409b`, `0x409f`, `0x40a4`, `0x40c4`-`0x40c6`, `0x40d3`, `0x40d6`, `0x4118`, `0x411c`, `0x413d`,
+`0x413e`. The attribute table is contiguous over the full id span while the command table is sparse,
+so these are ids the attribute table reserves but that carry no handler.
+
+Note for any mod work: this table lives at `0x63f932b6`, inside the image as const data, so flipping
+an enable byte is a firmware patch rather than a RAM poke unless the table is copied to RAM at init,
+which is not established. No patch is proposed here.
