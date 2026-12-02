@@ -1207,6 +1207,39 @@ No code reference forming an interior address in the table range, store through 
 
 Wave 12 found no contradiction with the Wave 9–11 findings or their stated docs/03, docs/06, and docs/09 checks. No label batch was needed.
 
+### P1 correction — the gated set is three commands, not five
+
+Checked against `av_command_table.json`: `0x411b` and `0x411e` both use handler `0x63dc5ff9`, and
+that handler is **shared by five command ids** — `0x4040`, `0x409d`, `0x40c3`, `0x411b`, `0x411e`.
+It is the `movs r0,#1; bx lr` success stub, and all five of those ids also share the stub checker
+`0x63dc6117`. So `0x411b` and `0x411e` are not implemented features that were switched off; they
+are id slots with no implementation behind them, and their enable byte being zero carries no
+capability meaning. Three of the five gated ids have real code: `0x411d`, `0x4121`, `0x4122`.
+
+### P1 extension — are the three gated commands' fields consumed?
+
+Using the validated `picxref.py base 0x645ff774` access map, the gated commands' own state fields
+divide sharply:
+
+| field | written by | read by (base-forming functions) |
+|---|---|---|
+| `+0x67c` (`movie_af_lock_on_range_level`) | `0x63be1626` (handler `0x4121`) | none |
+| `+0x680` / `+0x682` (`RefocusPoint_X` / `_Y`) | `0x63be15d8` / `0x63be15ec` (handler `0x4122`) | none |
+| `+0x684` (counter) | `0x63be15f4` | `0x63be15e8`, its own handler only |
+| `+0x48` / `+0x4c` / `+0x50` (streaming) | handler `0x411d` | `0x63be243a`, `0x63be50c6`+, and `0x63be5140`/`0x63be5146`/`0x63be514c` |
+
+So `SET_STREAMING_FORMAT`'s state **is** consumed by code outside its own handler, while the two
+movie-AF fields are written and never read by any base-forming function — the same shape as
+`hsrec_time` at `+0x110` in Wave 10. Subject to the standing limitation that this xref sees only
+functions that form the base PC-relatively (a pointer-passed consumer would be invisible), the two
+movie-AF commands look like state that nothing downstream acts on, which is consistent with a
+feature that was not wired through on this body. The streaming command is wired up and gated.
+
+That makes `0x411d` (`SET_STREAMING_FORMAT`, with event `0x2049` and consumed state) the only one
+of the five whose gate plausibly suppresses working behaviour. Confidence medium: it rests on a
+bounded xref, and P2's bypass question is still unresolved, so it is not established that the gate
+is the only thing standing between the command and execution.
+
 The 32 attribute IDs with no 16-byte record are `0x4008`, `0x400b`, `0x401f`, `0x4041`-`0x4045`,
 `0x4049`-`0x404c`, `0x4069`, `0x407e`, `0x4081`, `0x4086`, `0x4088`, `0x408a`, `0x4092`, `0x4094`,
 `0x409b`, `0x409f`, `0x40a4`, `0x40c4`-`0x40c6`, `0x40d3`, `0x40d6`, `0x4118`, `0x411c`, `0x413d`,
