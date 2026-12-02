@@ -1249,3 +1249,47 @@ so these are ids the attribute table reserves but that carry no handler.
 Note for any mod work: this table lives at `0x63f932b6`, inside the image as const data, so flipping
 an enable byte is a firmware patch rather than a RAM poke unless the table is copied to RAM at init,
 which is not established. No patch is proposed here.
+
+## Tooling — validated scanners
+
+Read this section before writing a new firmware scan. All tools must start decoding at known function
+starts in `functions.json`; a whole-image Capstone sweep and a fixed window before a target are known
+to desynchronize and create false negatives.
+
+| Tool | Sees | Does not see | Self-test | Why it exists |
+|---|---|---|---|---|
+| `scripts/litmap.py` | PC-relative literal loads, their pool slots and values, from known function extents | Register dataflow beyond the literal load; calls and consumers | `python scripts/litmap.py selftest` | Reusable, anchored map of literal-pool values |
+| `scripts/picmap.py` | `ldr literal` followed by `add rD,pc`, resolving PIC references | General pointer propagation, memory consumers, call chains | `python scripts/picmap.py selftest` | Resolve position-independent data references and strings |
+| `scripts/picxref.py` | Base-forming PIC references and local register copies/displacements plus accesses | Pointer-passed readers, global reloads, indirect calls, tail-call paths | No selftest command; control with `python scripts/picxref.py base 0x645ff774` and check known accesses | Bounded local access census for a resolved base |
+| `scripts/ptrtrack.py` | Anchored local register facts, local accesses/calls, PIC sites, registered table field target sets | See its module docstring: notably no CFG join/fixpoint, stack-slot or interprocedural argument propagation; indirect/global handling is partial | `python scripts/ptrtrack.py selftest` (nonzero on any failed Wave 13 control) | Experimental prototype for consolidating local pointer/access evidence; not yet a validated interprocedural tracker |
+
+## Wave 13 — interprocedural pointer tracking
+
+Firmware SHA-256 was verified as `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; current branch was `deep-analysis`. The new scanner decoded from function starts and stopped at recorded extents (with an 8192-byte per-function cap). Its local cache is `ptrtrack.json` (ignored), keyed by the verified firmware hash. Table metadata is data-driven in `ptrtrack_registry.json`.
+
+### Q2 controls — blockers remain
+
+The selftest prints each control and returns nonzero when any fail. Run: `python scripts/ptrtrack.py selftest`.
+
+| Control | Result | Evidence |
+|---|---|---|
+| PIC `0x63be4040 -> 0x645ff774` | PASS | Resolved target matches hand calculation |
+| Handler store `+0x110`, site `0x63be4046` | PASS | `str.w`, width 4, function `0x63be403c` |
+| `+0x20/+0x24` reads in `0x63be4afc` | PASS/PASS | Both local reads present |
+| `+0x20/+0x24` reads in `0x63be50bc` | FAIL/PASS | `+0x24` exists; this pass did not recover the required `+0x20` read |
+| Requested `+0x48/+0x4c/+0x50` labels | FAIL/FAIL/FAIL | The addresses as supplied do not match the scanner’s access-site records; the independent local record for function `0x63be50bc` has reads at sites `0x63be50c6` (`+0x48`), `0x63be50d4` (`+0x4c`), `0x63be50dc` (`+0x50`), and repeats at `0x63be5140/46/4c`. The label mismatch must be reconciled before this is counted as a pass. |
+| Attribute table gate read | PASS | `ldrb` width 1, `0x63be58ca`, table base `0x63f932b6 + 4` |
+| Repeated direct calls to dispatcher | PASS | 163 recorded calls from `0x63dc578c` |
+| Indirect checker/handler table fields | PASS (local table content control) | 322 records each match raw image words; checker field has 215 unique targets, handler field 318 unique targets. This verifies registry extraction, not a complete interprocedural dispatch graph. |
+| Lookup bound `Const(0x142)` | PASS | Compare at `0x63bdf98e` |
+| Invented absent-base negative | PASS | Zero accesses at `0x12345678` |
+
+**Q2 gate: FAIL.** The missing `+0x20` and unresolved requested address labels prevent treating the full controls as passed. The tracker therefore did not proceed to Q3. No Q3 conclusion below should be inferred from this wave.
+
+### Q1 implementation status and Q3 reach
+
+This is not the complete engine required by the Wave 13 specification. The module docstring lists the implementation and blind spots directly. In particular, the prototype does not yet build a CFG/fixpoint, track stack slots, or propagate argument abstractions across calls; its access `chain` is local to a function. Consequently the `consumers` and `callers` commands are not valid substitutes for the requested interprocedural queries. The Q2 local table check enumerates 322 raw field values, but does not prove those calls are reachable through the dispatcher.
+
+Q3a (`hsrec_time`), Q3b (movie-AF fields), Q3c (gated packet path and transport), Q3d (format consumers), Q3e (event queue consumer), Q3f (`sfmc_enc` dispatch), and Q3g (10-bit object construction and aliases) were **not reached**, because the full Q2 control set did not pass. Prior Wave 9–12 findings remain the only supported conclusions; this wave neither contradicts nor supersedes them.
+
+No label batch was emitted. No firmware bytes or firmware-derived cache/map were committed.

@@ -1,0 +1,7 @@
+{
+  "known_globals": ["0x645ff774", "0x63f932b6"],
+  "tables": [
+    {"name":"av_command_table","base":"0x64739ca0","count":322,"stride":16,"handler_offset":4,"checker_offset":12,"thumb":true},
+    {"name":"sfmc_enc","base":"0x646d719c","count":36,"stride":16,"thumb":true}
+  ]
+}
