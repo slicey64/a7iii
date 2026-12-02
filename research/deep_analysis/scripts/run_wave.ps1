@@ -18,6 +18,10 @@ param(
   [switch]$FullAuto   # Windows often can't enforce Codex's sandbox; -FullAuto uses its no-sandbox/no-approval mode (no guardrails)
 )
 $ErrorActionPreference = "Stop"
+# codex/python write progress to stderr; on PS 7.3+ that (or a nonzero exit) would abort under Stop. Disable that.
+if (Get-Variable -Name PSNativeCommandUseErrorActionPreference -Scope Global -ErrorAction SilentlyContinue) {
+  $PSNativeCommandUseErrorActionPreference = $false
+}
 
 # repo root = three levels up from this script's dir (scripts -> deep_analysis -> research -> ROOT)
 $repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
@@ -57,8 +61,8 @@ try {
   # Prompt goes on STDIN (not as an arg) so PowerShell can't word-split the multi-line kickoff.
   if ($FullAuto) { $codexArgs = @('exec','--dangerously-bypass-approvals-and-sandbox') }
   else           { $codexArgs = @('exec','--approve-for-me') }
-  Log "launching: codex $($codexArgs -join ' ')  (prompt on stdin)"
-  Get-Content -Raw $Kickoff | codex @codexArgs 2>&1 | Tee-Object -FilePath $log -Append
+  Log "launching: codex $($codexArgs -join ' ')  (prompt on stdin; watch live with: Get-Content '$log' -Wait -Tail 20)"
+  Get-Content -Raw $Kickoff | codex @codexArgs *>> $log
   Log "codex finished (exit $LASTEXITCODE)"
 
   # 3) label every batch whose .ready is newer than its label output (or has no output yet)
@@ -71,7 +75,7 @@ try {
       $out   = "labels\$name.jsonl"
       if ((Test-Path $ready) -and (-not (Test-Path $out) -or (Get-Item $ready).LastWriteTime -gt (Get-Item $out).LastWriteTime)) {
         Log "labeling $name ..."
-        & $Py scripts\label_batch.py "batches\$name.jsonl" "labels\$name.jsonl" 2>&1 | Tee-Object -FilePath $log -Append
+        & $Py scripts\label_batch.py "batches\$name.jsonl" "labels\$name.jsonl" *>> $log
         if ($LASTEXITCODE -eq 0) { New-Item -ItemType File -Force "labels\$name.done" | Out-Null; Log "  $name labeled" }
         else { Log "  $name FAILED (exit $LASTEXITCODE) - left for retry" }
       }
@@ -79,7 +83,7 @@ try {
     # 4) merge at the 0.5 gate this binary needs (RTTI names cap ~0.6)
     Log "merging at gate 0.5 ..."
     $env:MERGE_GATE = "0.5"
-    & $Py scripts\merge_labels.py functions.json labels 2>&1 | Tee-Object -FilePath $log -Append
+    & $Py scripts\merge_labels.py functions.json labels *>> $log
   } finally { Pop-Location }
 
   Log "=== wave run complete; log: $log ==="
