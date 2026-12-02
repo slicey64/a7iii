@@ -11,3 +11,4 @@ labels/
 *.ready
 *.done
 av_command_table.json
+av_command_map.json

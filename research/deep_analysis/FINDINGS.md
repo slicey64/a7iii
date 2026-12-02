@@ -688,3 +688,36 @@ consumer exists.
 
 The Wave 6 bytes do not contradict docs/03, docs/06, or docs/09; those documents do not identify
 this distinct command table or claim its consumer / registrar is known.
+
+### K4 — command-ID map and a whole-image reachability scan (post-wave-6)
+
+Driver: `research/deep_analysis/scripts/fold_av_names.py`, which joins the Wave 6 table to the
+merged labels and emits the ignored local `av_command_map.json` plus the committed
+`AV_COMMANDS.md`.
+
+**The 533 new names carry no information.** All 322 handler and 322 checker names are ID-derived
+placeholders of the form `av_cmd_<id>_handler` / `av_cmd_<id>_check`, so a command-ID → name map
+restates the table. Category assignment is equally uninformative: 296 of 322 records land in
+`rtos`, 25 in `sequencer`, 1 in `power`. The informative label content is the summary text, which
+describes 240 handlers as storing a byte or word to a state-struct offset and many checkers as
+validating a specific field offset (`0x214`, `0x7fc`, and similar). 11 handler summaries and 115
+checker summaries describe a stub. 120 of 322 records mention at least one hex offset in prose.
+`AV_COMMANDS.md` therefore tabulates summaries and prose-derived offset hints rather than names,
+and marks the hints as unverified. Extracting those offsets by static decode is Wave 7 Job L2.
+
+**Reachability (byte scan over the whole image, all alignments, not only mapped code).** The
+32-bit value `0x64739ca0` occurs zero times anywhere in the image, and no word-aligned word points
+into the table interior `0x64739ca0..0x6473b0c0`. The table is thus reached neither by a stored
+pointer nor by any literal-pool entry, which extends the Wave 6 K3b negative from mapped code to
+the entire image: the address must be computed at runtime, or its consumer is not in this image.
+The base `0x646d719c` likewise occurs zero times, but exactly two aligned words point into that
+array's interior — `0x646d766c` stored at `0x63ea5c7c` (base + `0x4d0`, slot 308) and `0x646d7300`
+stored at `0x63f68368` (base + `0x164`, slot 89). The nearest referenced anchor at or below the
+command table is `0x647390a0`, displacement `+0xc00`, with a single reference stored at
+`0x6475dfc0`; the `0x646c28xx` and `0x64738exx` anchor clusters below it are single-reference data
+pointers of unestablished relevance.
+
+These are negative results about stored 32-bit words only. They do not exclude split or computed
+immediate construction, an `ADR`/`ADD pc` short-range reference, a base-plus-displacement load
+through a region pointer, or the address arriving as a call argument. High confidence as a claim
+about stored words (exhaustive scan); it is not a claim that no consumer exists.
