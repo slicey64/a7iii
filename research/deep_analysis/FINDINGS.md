@@ -264,3 +264,69 @@ the `0x636b1908` path and `sp+0x5a` on the `0x636b1c50` path. A trace of the fir
 store to `this+0x10` is needed to name the missing producer.
 
 No firmware patch was made; the `0x63938454` `comp==1` hazard remains untouched.
+
+## Wave 3 — Job D
+
+### D1 — indexed consumer and ID bound
+
+The mapped code contains 32 copy-based consumers through the Wave 2-identified memcpy-like helper at `0x63ad2a58`. The source pointer is formed by adding a PC-relative literal to the ordinary Thumb PC value (instruction address + 4); each source resolves to a 4-byte-aligned slot in the handler run. Each verified copy uses `0x1b0` (432) bytes = 108 four-byte slots = 36 rows of three pointers.
+
+| Function | Copy call | 108-slot group | First slot | Bytes copied | 12-byte rows |
+|---|---|---:|---:|---:|---:|
+| `0x63695000` | `0x6369509c` | 19 | 2052 | 432 | 36 |
+| `0x636951b4` | `0x63695250` | 9 | 972 | 432 | 36 |
+| `0x63695368` | `0x63695404` | 22 | 2376 | 432 | 36 |
+| `0x6369551c` | `0x636955b8` | 5 | 540 | 432 | 36 |
+| `0x636956d0` | `0x6369576c` | 14 | 1512 | 432 | 36 |
+| `0x63695884` | `0x63695920` | 25 | 2700 | 432 | 36 |
+| `0x63695a38` | `0x63695ad4` | 27 | 2916 | 432 | 36 |
+| `0x63695bec` | `0x63695c88` | 24 | 2592 | 432 | 36 |
+| `0x63695da0` | `0x63695e3c` | 10 | 1080 | 432 | 36 |
+| `0x63695f54` | `0x63695ff0` | 2 | 216 | 432 | 36 |
+| `0x63696108` | `0x636961a4` | 28 | 3024 | 432 | 36 |
+| `0x636962bc` | `0x63696358` | 31 | 3348 | 432 | 36 |
+| `0x63696470` | `0x6369650c` | 30 | 3240 | 432 | 36 |
+| `0x63696624` | `0x636966c0` | 0 | 0 | 432 | 36 |
+| `0x636967d8` | `0x63696874` | 3 | 324 | 432 | 36 |
+| `0x6369698c` | `0x63696a28` | 1 | 108 | 432 | 36 |
+| `0x63696b40` | `0x63696bdc` | 18 | 1944 | 432 | 36 |
+| `0x63696cf4` | `0x63696d90` | 6 | 648 | 432 | 36 |
+| `0x63696ea8` | `0x63696f44` | 13 | 1404 | 432 | 36 |
+| `0x6369705c` | `0x636970f8` | 17 | 1836 | 432 | 36 |
+| `0x63697210` | `0x636972ac` | 8 | 864 | 432 | 36 |
+| `0x636973c4` | `0x63697460` | 15 | 1620 | 432 | 36 |
+| `0x63697578` | `0x63697614` | 16 | 1728 | 432 | 36 |
+| `0x6369772c` | `0x636977c8` | 11 | 1188 | 432 | 36 |
+| `0x636978e0` | `0x6369797c` | 7 | 756 | 432 | 36 |
+| `0x63697a94` | `0x63697b30` | 21 | 2268 | 432 | 36 |
+| `0x63697c48` | `0x63697ce4` | 4 | 432 | 432 | 36 |
+| `0x63697dfc` | `0x63697e98` | 26 | 2808 | 432 | 36 |
+| `0x63697fb0` | `0x6369804c` | 23 | 2484 | 432 | 36 |
+| `0x63698164` | `0x63698200` | 29 | 3132 | 432 | 36 |
+| `0x63698318` | `0x636983b4` | 20 | 2160 | 432 | 36 |
+| `0x636984cc` | `0x63698568` | 12 | 1296 | 432 | 36 |
+
+In representative function `0x63695000`, the literal at `0x636951b0` is word `0x01044112` (bytes `12 41 04 01`); `0x6369508a` (`49 49`) loads it and `0x63695096` (`79 44`) adds Thumb PC `0x6369509a`, yielding source `0x646d91ac` (slot 2052). `0x63695090` (`4f f4 d8 72`) sets copy size `0x1b0`; `0x6369509c` (`3d f0 dc e4`) calls the copy helper. `0x63695016` (`65 68`) loads `r5` from `[r4,#4]`. The copied-row stride is 12: `0x63695098` (`4f f0 0c 0a`) sets `sl=0xc` and `0x636950aa` (`0a fb 05 fa`) multiplies it by `r5`. The code calls the callback at row offset `+0`, `+4`, or `+8`; for example, `0x636950b4`–`0x636950ba` (`09 eb 0a 03; 9b 68; 98 47`) select `copy_base + 12*r5 + 8`. The copied slice contains rows 0–35, but this routine does not compare `r5` with an immediate 36. Its nearby compares use helper-returned values, so the actual runtime maximum remains unproven. Across all 32 consumers the group IDs cover 0–31 exactly once. The slot formula is `108*group + 3*r5 + column`, where `column` is 0, 1, or 2. This recovers the local row/column selector, not an external command ID. Together with the `process_event_functor` typeinfo, this suggests 32 state-machine callback slices, each with 36 rows and three callbacks per row; exact event values remain unknown. All 32 consumer routines match the same verified `r5`/12-byte-row/three-column instruction signature. The full 32-function scan found 128 `cmp` instructions with `r5` as the left operand and 0 immediate bounds; all comparisons use register operands (`r0` or `r6`). For example, `0x63695026` and `0x6369504a` contain bytes `85 42` (`cmp r5,r0`), while `0x636950f8` contains `b5 42` (`cmp r5,r6`).
+
+**Confidence: high** for source slots, copy size, row stride, and callback columns; **medium-low** for the semantic name of the selected state and its runtime bound.
+
+### D2 — table population
+
+The image bytes already contain 3,456 odd Thumb code pointers across 3,456 slots, with 3,456 unique values; each slot was cross-checked against the existing dispatch map before emitting command_table.json. This establishes a prepopulated static pointer run in the firmware image. The copy-based consumers recover a local row/column selector, but no external command/event ID mapping. No absolute table-base literal, direct store, or registrar was verified in the mapped-code scan, so there is no evidence for a runtime fill loop. The raw firmware has no section permissions here, so this does not prove the array is immutable after startup.
+
+**Confidence: high** that the handler pointers are present in the image; **medium-low** that no runtime rewrite exists.
+
+### D3 — handler attribution
+
+Wrote ignored `research/deep_analysis/command_table.json` with 3,456 records and the requested seven fields. `handler_va` is the destination of a thunk, or the success stub address for a stub; `entry_va` is the slot address. Per-entry labels were joined from functions.json (0 named/name-candidate handler destinations). Style counts: {'stub': 2223, 'thunk': 1233}. Labeled category counts: {}. Contiguous runs sharing a class/category include:
+- No adjacent labeled runs of two or more handlers.
+
+**Confidence: high** for slot bytes and stub/thunk shape; **medium or low** for labels inherited from functions.json.
+
+### D4 — typeinfo and sibling tables
+
+The bytes at `0x646d7194` and `0x646d7198` are `0x63ecc350` and `0x646d7020`. The `-8` pointer resolves to `N7mc_util13state_machine18state_machine_backIN8sfmc_enc10sm_output_EE23process_event_functor_iINS2_11delete_augiEEE`. The second word resolves through the typeinfo name pointer to `N7mc_util13state_machine18state_machine_backIN8sfmc_enc10sm_output_EE21process_event_functorE`. Other dispatch-map tables with the same `-4` typeinfo pointer: none among the indexed dispatch.json tables. The existing byte evidence says the `-8` word is a mangled-name string pointer rather than the conventional offset-to-top; therefore the run is not a conventional Itanium vtable. No per-state sibling family was found in the current dispatch map.
+
+**Confidence: high** for the two preheader words and their strings; **medium** for the no-sibling conclusion, bounded by dispatch-map coverage.
+
+**XTF cross-check:** `xt-forge re xrefs` against the pinned raw image returned zero direct cross-references to `0x646d719c`. Its raw-image disassembly verb returned zero instructions, so the instruction-level scan above used the repository Capstone driver.
