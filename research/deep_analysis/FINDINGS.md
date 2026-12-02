@@ -524,3 +524,47 @@ with the 32 structural slices preserved as row metadata in the generated map.
 **Confidence:** high for slot arithmetic, callback offsets, unique function-start joins, and
 row-slice counts; none for subsystem/state names. The requested join cannot name which camera
 states these handler triads serve until those 1,152 handler functions receive usable labels.
+
+## Wave 5 — record-cap trace
+
+Image: `av-cam.bin`, 18,449,784 bytes, SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, base `0x635c6000`.
+The hash was checked before the byte reads. `scripts/wave5.py` reproduces the mapped call-site,
+field-offset, and string-xref checks. XTF-Forge's research command could not open its local
+database, and its native disassembler reported that the hub runtime is not enabled; the trace
+therefore uses the repository venv's Capstone 5.0.7 and the pinned raw image. The result agrees
+with Wave 4 H1 and does not contradict docs/03, docs/06, or docs/09.
+
+### T1 — event source and cadence
+
+The byte-verified local handler path is:
+
+| Edge | Byte/map evidence | Confidence |
+|---|---|---|
+| `0x63bb7098 -> 0x63b591c0` | Direct call at `0x63bb7178`, bytes `a2 f7 22 f8`. | **High** for the call. |
+| `0x63b591c0 -> 0x63b61618` | At `0x63b591d6`, `b8 f1 01 0f` compares `[r4+0x64]` with 1; `04 d1` at `0x63b591da` skips the call unless equal. The call is `08 f0 1a fa` at `0x63b591e0`. | **High** for the guarded call; **low** for any recording meaning of the state byte. |
+| `0x63b591c0 -> 0x63b5ea64` | Direct call at `0x63b593ba`, bytes `05 f0 53 fb`; the caller sets `r8=0x12` at `0x63b593b6`. | **High** for the call; no HSmovie meaning established. |
+| Incoming dispatch to `0x63bb7098` | `functions.json` shows no direct callers and `in_table:false`. A data word at `0x64738ed0` is `0x63bb7099` (Thumb pointer); no dispatch table is attributed at that address, and no attributed command-table handler resolves to `0x63bb7098`. | **Low / unresolved indirect edge.** The pointer word alone does not identify its owner or invocation cadence. |
+
+The candidate `0x340`/`0x341` construction sites do not close that incoming edge. At
+`0x636c6cc4` / `0x636c6cd0`, code loads the constants and calls `0x636c5bc0`. That helper builds a
+16-byte record: its first halfword comes from the two byte stores at `0x636c5be6` / `0x636c5bea`,
+while the caller's `0x340` / `0x341` argument is copied to record offset `+0xe` by
+`0x636c5bfc` (`ad f8 0e 70`). The counter handler reads its event id from the *first* halfword
+(`ldrh r3,[r6]` at `0x63b61666`), so these queue records are not byte-proven messages for that
+handler. The queue helper's direct mapped edge ends at `0x636c5ab0`; the mapped direct-call graph
+from this sender does not reach `0x63b591c0`.
+
+Two other sites pass the ids directly in `r0` to unanchored `0x63b2dd70`: `0x63b34b5c` passes
+`0x340` at `0x63b34b8a` / `0x63b34b90`, and `0x63b2f08c` passes `0x341` at `0x63b2f0de` /
+`0x63b2f0e8`. The helper is outside the function map. Its bytes loop over 0x62 pointer entries
+(`cmp r7,#0x62` at `0x63b2ddaa`) with a call to unanchored `0x63ad4b28`, then call
+`0x63d4686e`, `0x63b2b7a8`, `0x63dac5ec`, and unanchored `0x63b2deac`. No byte or map edge from
+this helper reaches `0x63bb7098` or `0x63b591c0` in the mapped direct-call graph; its exact higher-level role remains
+unconfirmed. The call edges to `0x63b2dd70` and the helper's decoded calls are **high confidence**;
+the missing connection from this helper to the counter dispatcher is **unproven**, and its
+higher-level semantics remain low confidence. These sites are not evidence of a periodic post.
+
+**Cadence is unresolved.** No proven poster feeds the handler path, so the 1,800 and 900 values
+cannot be converted to seconds or frames. The incoming callback slot is unowned, and there is no
+verified timer period, frame/vsync source, or recording-state string xref on the candidate senders.
