@@ -63,3 +63,70 @@ A7S III / A7 IV, a later hardware/firmware generation.
 
 Both give real 4:2:2 chroma (a genuine gain over stock 4:2:0) in a 10-bit container, with 8-bit
 tonality. The 4:2:2 is real; the 10 bits are container-only.
+
+## External corroboration (2026-12-02) — abetllacer/a7iii-1080p-10bit-comp0
+
+An independent researcher published a RAM-only A7III 4.04 research repo
+(`github.com/abetllacer/a7iii-1080p-10bit-comp0`, GPLv3, built on `ArcaneLantern/a7iii-open-gate-test`
++ `sony-pmca-re`) that reaches the **same verdict by independent evidence**, and the author confirmed
+in DM there is no true 10-bit. Their working mods (`hd_comp0` 1080p uncompressed 4:2:2 24/25/30/60p
+50M; `T3` 6K-oversampled 1080p, +202% Laplacian sharpness) are container-10-bit / 8-bit source, same
+as ours. Independent facts they add:
+- Encoder `InputFormat` is decoded from `(compress, chroma, depth)` at `create_imola_enc_start_param`
+  (`0x639f12bc`); 8-bit `comp=0` lands on **InputFormat 6**. 10-bit formats (1/2/5) exist and the codec
+  can fetch 10-bit, but forcing InputFormat 2 on stock 8-bit frames records clean yet produces garbage
+  (green stripes) — a 10-bit *encoder* mode with no 10-bit *producer* is useless.
+- `sfmc_enc_codec_video` (`0x636898d0`) hard-wires **chroma = 0 at `0x63689922`**; depth comes from
+  **`McAvcYcData+0x36`** (`McAvcYcData` @ `0x64356e58`, stride `0x3c`/pin), which nothing in `av-cam`
+  writes → depth stays 0. (Matches our `McAvcYcData+0x36` corroboration above.)
+- Producer search (VFX/Spica/RCV/SyncYCOut) found **every stage sizes only 1 B/px (comp=1) or
+  2 B/px (comp=0 8-bit 4:2:2)** — no 10-bit YC producer path in 4.04.
+- Hazard: the mode-table comp copy reaches a producer set-up (`0x63938454`) that tests `comp == 1`
+  **exactly**; setting comp to 2/3 risks a DMA overrun. Do not patch that byte.
+
+## The one open software lead (what "deeper changes" would have to target)
+
+Their research point 4 is the wall: *no software computes a 10-bit byte layout — the hardware sets
+precision from the codec depth bit and the producer port mode.* Software can route/resize buffers but
+cannot manufacture tonal bits the ISP never produced. The **only unexplored lead** is:
+
+- **Port modes 5 and 7.** The port-register writer `0x639d92c8` encodes `[2:0]`=mode, `[6:4]`=fmt,
+  `[7]`=flag, `[15:8]`=burst. Known: mode 4 = AIC compressed, mode 6 = uncompressed 8-bit 4:2:2.
+  Modes 5 and 7 appear live but are unidentified. If the buffer-size code at a mode-5 or mode-7 site
+  computes **~2.5 or ~4 B/px → first real 10-bit producer lead**; **~2.0 B/px → 10-bit is
+  hardware-walled** on this body, definitively. Second lead: enumerate every writer of
+  `McAvcYcData+0x36` by tracing into `sfmc_enc_codec_video` from `0x63c4724c` upward.
+
+These two questions are queued as **Job C** in the deep-analysis wave-2 Codex kickoff
+(`research/deep_analysis/handoffs/codex-kickoff-wave2.txt`). Resolving them either finds the first
+10-bit thread on the A7III or closes the question for good. The addresses above are external leads —
+verify against the bytes before treating as fact.
+
+### Job C result (2026-12-02, byte-verified) — both leads checked, neither opens a door
+
+Full evidence: `research/deep_analysis/FINDINGS.md` (driver: `scripts/wave2.py`).
+
+**C1 — port modes 5/7: the flagged field is not bytes-per-pixel.** The writer `0x639d92c8`'s
+`[15:8]` field is a **FIFO burst size** = `(size + 31) >> 5` in 32-byte units, not a pixel-depth
+field. Mode-5 sites (`0x639d9f7c`, `0x639d9ffc`) set `+8 = 0xa0 → 5` burst units with a fixed count
+of 4 and **no width×height or bpp math adjacent** — it shows neither 2.5/4 B/px nor rules out 2.0.
+Mode 7 is **never set through this writer** (the live "mode 7" was fmt=7 in `[6:4]`, a different
+field). So the port-mode lead is a dead end *as framed*: bit depth isn't carried in this register;
+it lives in the buffer-pool sizing, already known to be 2 B/px for `comp=0`.
+
+**C2 — `McAvcYcData+0x36` (depth) is read-only at its fixed base.** All four PC-relative formations
+of the table base `0x64356e58` live in one function (`0x639563c0`) and are **reads** (row-stride
+`base + i*0x3c`; a 60-byte table-read copy via `0x63d8cd96`). A full scan of 59,388 functions for
+`strb [reg,#0x36]` found 105 sites, **none bound to this table**; the 6 plausible candidates are
+each unreachable from the codec callers. The `0x63938454` `comp==1` hazard store at `+0x36` targets
+a *different* table (`0x64355548`), cleanly separated. The codec (`0x636898d0`) normalizes any
+nonzero depth to 1 and reads it from a **runtime object** (`A+0x78`-relative, i.e. `A+0xb2`), whose
+alias to the fixed table is unresolved in the bytes.
+
+**Verdict:** no 10-bit producer path by any route anyone has pointed at — now verified at the
+instruction level, not just inferred. The single remaining escape hatch is the unresolved
+pointer-flow: does the codec's runtime `A+0x7c` record ever alias `0x64356e58`, and can anything
+write its depth byte? A dedicated dataflow pass (queued as the wave-2.5 Codex prompt) either closes
+10-bit as impossible or surfaces the only write path left. Barring that, the practical conclusion is
+unchanged: **10-bit is architectural/hardware-walled on the A7III 4.04**, and effort is better spent
+on reachable wins (4:2:2 handling, bitrate, T3-style 6K-oversampled sharpness).

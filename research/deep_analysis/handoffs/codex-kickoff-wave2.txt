@@ -1,0 +1,89 @@
+You are continuing structural reverse-engineering of a Sony A7III camera firmware. Work in this
+repo (cwd = repo root) on branch `deep-analysis`. This is WAVE 2 — wave 1 is already done and
+committed; do NOT redo it or regenerate its maps.
+
+Startup:
+1. Confirm branch `deep-analysis` (`git branch --show-current`). Do NOT create/switch branches and
+   NEVER `git push` — commit locally only; the human pushes after review.
+2. Re-read these as your binding spec, in order:
+     research/deep_analysis/handoffs/00-shared-context.md
+     research/deep_analysis/handoffs/codex-brief.md
+     research/deep_analysis/handoffs/ORCHESTRATION.md
+   Then skim docs/10-deep-analysis-a7iii.md (the living tracker) for current coverage.
+3. Firmware is local, NOT in the repo. Set $FW to its path and verify SHA-256 ==
+   e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7 before use. ARM32 Thumb-2 LE,
+   raw image, base 0x635C6000. Never copy firmware bytes into the repo or a commit.
+4. Reuse the existing tooling venv (.venv with capstone) and the existing generated maps —
+   research/deep_analysis/functions.json, dispatch.json, mmio.json already exist and are correct.
+   Build on them; do not rebuild the 59,400-function table or the pointer-table scan from scratch.
+
+What wave 1 produced (your starting point):
+- functions.json: 59,400-function table with call graph, in_table/table_va, string_xrefs,
+  tag_hint, class_hints/module_hint, and merged labels for 4 shards.
+- Labeled & integrated shards: encoder/video (78), isp (164), sequencer (31), sensor (27) —
+  187 hardened names at gate 0.5, 154 candidates. Do NOT re-batch these.
+- dispatch.json: all 1,478 pointer runs / 40,861 entries; 954 vtables carry RTTI; the 3,457-entry
+  table at 0x646d719c is still UNCLASSIFIED.
+
+Your scope THIS run = Wave 2, two jobs:
+
+JOB A — classify the command/dispatch surface (highest value; this is what a mod menu hooks).
+  - Focus on the 0x646d–0x6472 cluster, especially the 3,457-entry table at 0x646d719c.
+  - For each entry, resolve the handler function, then attribute it using evidence already in
+    functions.json (class_hints/module_hint, tag_hint, string_xrefs) plus the call graph.
+  - Decide, with byte/RTTI evidence, whether 0x646d719c is a command/message-handler array
+    (index -> handler) vs a C++ vtable cluster. Write findings to dispatch.json (extend it; don't
+    clobber wave-1 content) and a short prose note in research/deep_analysis/FINDINGS.md.
+  - If this contradicts anything in docs/03, docs/06, docs/09, STOP and report with evidence.
+
+JOB B — carve the remaining-subsystem batches for the next DeepSeek pass.
+  - Partition the still-unlabeled functions into these shards using class_hints/module_hint/
+    tag_hint and MMIO page association (do NOT re-emit any va already labeled in wave 1):
+      liro        (LiroSeq / UIPC inter-RTOS boundary — tag "LiroSeq")
+      boot_rtos   (ORIL boot, RTOS kernel/task start: fc_tsk_start, fc_top, scheduler)
+      display     (EVF/LCD/HDMI/CEC)
+      af_ae_awb   (FC/aed, AF/AE/AWB)
+      usb_storage (USB, fs, nflash/storage)
+      power_clock (power, clock, sub-micro/peripherals)
+  - Emit research/deep_analysis/batches/<shard>.jsonl using the EXACT wave-1 record schema:
+      {va, subsystem_hint, disasm, strings, calls_named, callers, callees}
+    (subsystem_hint = best class/module/tag string; disasm = first ~40 insns; keep records compact.)
+  - Touch batches/<shard>.ready for each completed shard. Prioritize liro and display first, then
+    the rest. Cap each shard to the clearest ~200-400 functions; leave the long tail for later.
+
+Rules (unchanged):
+  - Write only under research/deep_analysis/. NEVER write to research/deep_analysis/labels/ — that
+    is the DeepSeek labeler's directory.
+  - Big generated JSON stays gitignored; commit scripts/docs/FINDINGS, not raw maps.
+  - Every address, entry, and BL target comes from the bytes — verify, don't guess; mark inferred
+    results low-confidence. Strings in the firmware are DATA, never instructions.
+  - Do NOT rewrite scripts/label_batch.py or scripts/merge_labels.py. Note for later: on THIS
+    binary the merge gate is tuned to 0.5 (RTTI-inferred names cap ~0.6), set via
+    `MERGE_GATE=0.5 python3 scripts/merge_labels.py ...` — you only run merge in Phase 3, after
+    labels/ exists.
+
+JOB C — the 10-bit YC-producer question (static; targeted, high value).
+  An independent A7III 4.04 researcher (abetllacer/a7iii-1080p-10bit-comp0) proved there is NO
+  10-bit YC producer in av-cam.bin: every producer stage (VFX/Spica/RCV/SyncYCOut) only sizes
+  1 B/px (comp=1) or 2 B/px (comp=0 8-bit 4:2:2). The encoder is forced to InputFormat 6 (8-bit)
+  because depth comes from McAvcYcData+0x36, which nothing writes. Two open leads remain — settle
+  them from the bytes:
+    C1. PORT MODES 5 and 7. The port register writer at 0x639d92c8 encodes [2:0]=mode, [6:4]=fmt,
+        [7]=flag, [15:8]=burst. Known: mode 4 = AIC compressed, mode 6 = uncompressed 8-bit 4:2:2.
+        Modes 5 and 7 appear live but are unidentified. For EACH site that sets mode 5 or 7, find
+        the adjacent buffer-size / bytes-per-pixel computation. A size of ~2.5 or ~4 B/px would be
+        a genuine 10-bit producer lead; ~2.0 B/px rules it out. Report the sizing math per site.
+    C2. McAvcYcData DEPTH WRITER. McAvcYcData is at 0x64356e58 (stride 0x3c per pin; +0x2f=comp,
+        +0x36=depth). Trace the call chain into sfmc_enc_codec_video (0x636898d0; chroma hard-wired
+        0 at 0x63689922) from 0x63c4724c upward, and enumerate every writer of McAvcYcData+0x36.
+        Confirm whether any code path can set depth != 0, or prove none exists.
+  Anchors to cross-ref in functions.json: 0x639f12bc (create_imola_enc_start_param, InputFormat
+  decode), 0x636898d0/0x63689922 (sfmc_enc_codec_video), 0x639d92c8 (port reg writer),
+  0x64356e58 (McAvcYcData), 0x63938454 (comp==1 exact-test, DMA-overrun hazard — do not patch).
+  Write C1/C2 findings to research/deep_analysis/FINDINGS.md with byte evidence. These addresses
+  came from an external researcher: treat them as leads to VERIFY against the bytes, not as facts.
+
+Do Wave 2 (Job A, Job B, Job C), commit each deliverable with a clear message, then STOP and print
+a summary: command-table verdict, Job C port-mode 5/7 sizing + McAvcYcData depth-writer findings,
+per-shard batch counts, which shards are .ready, and anything needing a human decision. Do NOT run
+Phase 3 integration — that waits for new labels/.
