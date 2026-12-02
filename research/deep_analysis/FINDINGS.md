@@ -184,3 +184,83 @@ but is not a writer of the table depth byte. At `0x63938494`, bytes `33 6b` deco
 from `[r6,#0x30]`; at `0x63938498`, bytes `01 2b` decode to `cmp r3,#1`. The exact-equality branch
 is present, but the load begins at `+0x30`, so this alone does not prove a byte store to `+0x2f`.
 No patch was made.
+
+### Wave 2.5 — C2 close-out (2026-12-02)
+
+This pass used the pinned 18,449,784-byte image with SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, ARM Thumb little-endian at
+base `0x635c6000`. Reproduction driver: `research/deep_analysis/scripts/wave2_5.py`.
+
+**T1 — pointer producers.** The map marks `0x636b12e4` (`sfmc_enc_timing_setup`) as a method in
+vtable `0x646a8648`; that table's third word is `0x636b12e5`, the Thumb entry for this method. At
+`0x636b12ea`, bytes `05 46` move incoming `r0` (`this`) to `r5`. On the path to the helper,
+`0x636b175a`–`0x636b1760` contain bytes `28 46; 49 46; 5a 46; b2 f1 3b f5`, decoding to
+`mov r0,r5; mov r1,sb; mov r2,fp; bl 0x63c641da`. The map gives
+`0x636b12e4` no direct callers, consistent with virtual dispatch. At `0x63c641e2`, bytes `00 69`
+load `r0 = *(this+0x10)`, which is the runtime pointer `P` used by this helper. The next two
+instructions at `0x63c641e4`/`0x63c641e8` are bytes `02 a9` / `e4 f7 3a fe`, setting destination
+`sp+8` and calling `0x63c48e60`.
+
+No allocator, constructor, or store that initializes `this+0x10` is identified in the mapped direct
+call graph. The 17 mapped methods associated with this vtable also have no direct callers in
+`functions.json`. Thus the byte chain identifies the field load and the incoming object, but not
+who creates that object or supplies `P`. **Confidence:** high for the immediate register chain; low
+for any claim about the runtime producer because it remains unresolved.
+
+**T2 — alias verdict.** At `0x63c641e4`, the copy destination is `sp+8`; `0x63c48e60` adds 8 to
+its source before branching to `0x63c48faa` (bytes `08 30; 00 f0 a2 b8`). The helper checks bytes
+at effective source offsets `P+0x78` and `P+0xb8`: `0x63c48faa` has bytes `90 f8 70 20`, followed
+by `cbz` bytes `52 b1` at `0x63c48fb2`; `0x63c48fb4` has bytes `90 f8 b0 20`, followed by `cbz`
+bytes `4a b1` at `0x63c48fb8`. Its `r0` is `P+8`. If both are nonzero, bytes `d0 22` at
+`0x63c48fbc` set the byte count to `0xd0`, bytes `03 f1 70 01` at `0x63c48fbe` set source to
+`P+0x78`, and bytes `89 f6 4a ed` call the copy routine at `0x63ad2a58`. At `0x63c641fa`, bytes
+`03 ab` pass `sp+0xc` to `0x63c4724c`; this is four bytes into the copied buffer. That function
+passes the pointer in `r2` (`1a 46` at `0x63c47266`) to `0x6368b7f4`; the wrapper saves it in
+`r8` (`90 46` at `0x6368b800`) and sets it as codec `r1` (`41 46` at `0x6368b908`). Therefore
+codec input depth at `r1+0x36` corresponds to source byte `P+0xb2`. If this is a 0x3c-byte
+`McAvcYcData` row, its logical row base would be `P+0x7c`.
+
+The prior Wave 2 scan found four code formations of fixed table `0x64356e58`; their traced uses are
+reads/copy-out, with no direct store tied to that base. It did not connect this runtime `P` to the
+table. No bytes in this pass resolve
+`P+0x7c` to `0x64356e58 + n*0x3c`, or prove that it points elsewhere. **T2 remains unresolved:**
+alias versus distinct cannot be decided statically from the mapped pointers. **Confidence:** low for
+the alias status because the runtime pointer producer is missing.
+
+**T3 — writers and value reaching the codec.** On a successful copy, byte `P+0xb2` is copied
+unchanged to `sp+0x42` and then reaches the codec. The codec's `ldrb.w r3,[r1,#0x36]` at
+`0x63689918` (bytes `91 f8 36 30`) reads it and normalizes any nonzero value to 1 (`cbz` at
+`0x6368991c`, then `movs r3,#1` at `0x6368991e`). The caller at `0x63c641da` does not test the
+copy helper's return value. If either source check fails, the helper returns without copying; the
+local buffer byte `sp+0x42` has no explicit scalar `STR*` in this function overlapping it.
+
+There are two additional direct callers of the codec wrapper path:
+
+| Caller | Register/stack value supplied as codec input | Depth byte read |
+|---|---|---|
+| `0x636b17ac` at `0x636b1906`–`0x636b1908` | Bytes `23 1d` form `r3 = this+4`; `0x636af830` preserves `r3`, `0x63c47074` forwards it, and `0x6368bda8` saves it in `sb` (`99 46`) and supplies it as codec `r1` (`49 46` at `0x6368bdfe`) | `this+0x3a` |
+| `0x636b199c` at `0x636b1c4a`–`0x636b1c50` | Bytes `09 ab` form `r3 = sp+0x24`, forwarded through the same path | `sp+0x5a` |
+
+The mode-log function allocates `0x104` stack bytes but has no scalar `STR*` overlapping `sp+0x5a`,
+and no earlier helper in that path receives `sp+0x24`. The mapped direct-call
+closure of all 17 mapped `sfmc_enc_timing` vtable methods contains 203 exact-start function entries;
+a direct `STR* [reg,#offset]` scan found no stores at `+0x36`, `+0x3a`, `+0xaa`, or `+0xb2` in
+those entries. This is useful negative evidence for the mapped direct-call closure, but it does not
+cover indirect calls, call targets that `functions.json` does not map to exact function starts, or
+unknown pointer aliases. Wave 2 also lists offset-only byte and halfword stores whose bases were not
+tied to this object.
+
+**T3 result:** no confirmed explicit writer that sets this tracked depth byte nonzero was found in
+the mapped direct-call closure. A zero-only conclusion is not established: the successful copy
+preserves any nonzero `P+0xb2`, and the failed-copy and secondary paths read bytes with no explicit
+initialization in their local call paths. The source object and its alias remain unresolved, so the
+10-bit negative is still open. These bytes do not establish an intentional 10-bit producer either.
+**Confidence:** medium for the direct-call store scan; low for an all-path zero claim.
+
+To close the alias and value questions dynamically, capture `this` and `P=*(this+0x10)` at
+`0x636b12e4`/`0x63c641da`; compare `P+0x7c` against `0x64356e58+n*0x3c`; record `P+0xb2`,
+`P+0xb8`, the copy helper's return, and codec `r1` plus `*(r1+0x36)`. Also capture `this+0x3a` on
+the `0x636b1908` path and `sp+0x5a` on the `0x636b1c50` path. A trace of the first allocation and
+store to `this+0x10` is needed to name the missing producer.
+
+No firmware patch was made; the `0x63938454` `comp==1` hazard remains untouched.
