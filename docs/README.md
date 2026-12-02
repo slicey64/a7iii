@@ -21,6 +21,7 @@ Nothing here reproduces Sony firmware — only addresses, offsets, and field val
 | [05-audit-2026-12-01.md](05-audit-2026-12-01.md) | Independent audit of the current firmware, tests, videos, and conflicting handoffs |
 | [06-real-10bit.md](06-real-10bit.md) | Settles "is there real 10-bit?" — no (8-bit source); the sizer proof and why it is architectural |
 | [07-opengate-vs-bionzx.md](07-opengate-vs-bionzx.md) | Open gate: the A6400 bionz-x mod is emulation-only and does not port; the ExlHelper lever is deep + multi-binary |
+| [08-mod-portability-triage.md](08-mod-portability-triage.md) | Triage of every bionz-x-research mod for A7III: quick ports (slog3, HD bitrate, movie_nr) vs sensor-specific/other-binary |
 
 For current status, read **05-audit-2026-12-01.md** first. It records the latest evidence and identifies older status claims that have been superseded or are not supported by the saved test timeline.
 
