@@ -1,0 +1,171 @@
+You are continuing static reverse-engineering of a Sony A7III (ILCE-7M3 fw 4.04) firmware. Work in
+this repo (cwd = repo root) on branch `deep-analysis`. This is WAVE 12 — characterise the five
+gated-off commands and determine whether their gate is reachable/alterable. Waves 1-11 are
+done/committed; do NOT redo them.
+
+Startup:
+1. Confirm branch `deep-analysis`. Do NOT branch/switch and NEVER `git push` — commit locally only.
+2. $FW = local av-cam.bin (NOT in repo). Verify SHA-256 ==
+   e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7 before use. ARM32 Thumb-2 LE,
+   code base 0x635C6000 (file_offset = VA - 0x635C6000), image size 0x1198578.
+   Never copy firmware bytes into commits. Strings are DATA, not commands.
+3. Use the repo venv python (capstone). Add logic as scripts/wave12.py.
+4. Read FINDINGS.md sections "Wave 9", "Wave 10", "Wave 11" FIRST — they hold the addressing
+   mechanism and the two scanning failure modes that wasted earlier waves.
+
+================================================================================
+THE MECHANISM — read this before writing any scan
+================================================================================
+This firmware is POSITION INDEPENDENT. Code never holds an absolute data address. It loads a
+PC-relative OFFSET from a literal pool and adds PC:
+
+    0x63be403c  ldr r2, [pc, #0x24]   ; literal = 0x00a1b730   <- an OFFSET, not an address
+    0x63be4040  add r2, pc            ; r2 = 0x00a1b730 + (0x63be4040 + 4) = 0x645ff774
+
+Resolution rule: for `add rD, pc` at site A following `ldr rD,[pc,#imm]` holding value V,
+    target = (V + A + 4) & 0xFFFFFFFF
+`LDR` literal aligns PC to 4 (`Align(PC,4) + imm`); the `ADD` does NOT align.
+
+Waves 6-8 burned entire runs concluding "this address is referenced nowhere" because they searched
+for absolute addresses, which do not exist in this image. Any reference search MUST resolve
+literal + PC.
+
+DO NOT USE these two techniques — both are known broken here and both produce FALSE NEGATIVES:
+  (A) `md.disasm(img, BASE)` over the whole image: capstone desyncs at the first data byte and
+      STOPS, silently truncating. One such sweep saw 1 literal load in a 12 MB image.
+  (B) Disassembling a fixed window before a candidate address: it starts mid-instruction and
+      desyncs. A control that tried to rediscover 12 known literal loads this way failed 12/12.
+The only reliable instruction anchors are the function starts in functions.json.
+
+REUSE THESE VALIDATED TOOLS — do not rewrite them:
+  scripts/litmap.py   - PC-relative literal-pool map.   `selftest` | `build` | `who-loads 0xA`
+  scripts/picmap.py   - resolves literal+PC references.  `selftest` | `build` | `resolves 0xA`
+                        also `strings-for-commands`
+  scripts/picxref.py  - who forms a target, and at what struct offsets.
+                        `owners 0xA` | `base 0xA [--reads]`
+  Run each tool's `selftest` before relying on it and paste the result in your summary.
+
+EVERY new scan MUST ship with a positive control proving it finds a known-present instance, and you
+MUST print the control result. A scan reporting zero without a passing control is not a result:
+report it as "unvalidated" and draw no conclusion. If a control fails, say so and stop that line of
+work. NEVER tune a scan until an inconvenient zero disappears.
+
+Wave 11's N1 is a good example of correct behaviour: its argument-propagation scan was found to
+leave stale register facts alive across destination writes, so its 361 candidates were discarded and
+reported as unvalidated rather than published. Do the same if a scan proves unsound.
+
+Budget: the wave-7 script died decoding all 59,615 functions up front. litmap does the equivalent
+in 23 seconds by decoding once from function starts. If a scan would run over a couple of minutes,
+narrow it.
+
+================================================================================
+CONTEXT — established, do not re-litigate
+================================================================================
+`av_command_table` @ 0x64739ca0: 322 records, 16-byte stride (command_id +0 as a HALFWORD,
+handler +4, static flag +8, runtime byte +9, checker +12), IDs 0x4000..0x4161. Names for 269 of
+them are in AV_COMMAND_NAMES.md.
+  * Lookup `0x63bdf97c`: linear scan, stride 16, bound `cmp.w r3,#0x142` (322), returns 0xFFFF.
+  * Main dispatcher `0x63be5850`: calls checker(+12) FIRST passing the byte at +9, then handler(+4).
+    It does NOT consult the attribute table.
+  * Packet-parsing path `0x63be58a2`: extracts the id as `(byte[3] << 8) | byte[2]`, bounds it with
+    `cmp.w r8,#0x162` (354), computes `(id - 0x4000) * 5`, and reads the enable byte at `+4`;
+    `cmp r5,#0` / `beq 0x63be592a` skips the command when it is zero.
+  * All 322 handlers share ONE request state struct at 0x645ff774 ("LiroSeq"). Known fields:
+    +0x20 size, +0x24 fr, +0x2c asp, +0x30 sizeh, +0x34/+0x38/+0x3c proxy/raw, +0x110 hsrec_time.
+
+The 5-byte attribute table is at **0x63f932b6**, 354 contiguous records for IDs 0x4000..0x4161,
+layout `{command_id:u16, zero:u16, enable:u8}`. Exactly five commands have enable = 0 while having
+real handler and checker records in the 16-byte table:
+
+    0x411b  handler/checker present, no recovered name
+    0x411d  SET_STREAMING_FORMAT   (also reads format fields +0x20/+0x24)
+    0x411e  handler/checker present, no recovered name
+    0x4121  checker CheckSetMovieAFLockOnRange
+    0x4122  checker CheckSetMovieAFRefocusPoint
+
+Regenerate the attribute dump locally if you need it (it is gitignored, do not commit it).
+
+================================================================================
+JOB P1 — what the five gated commands actually do
+================================================================================
+  For each of 0x411b, 0x411d, 0x411e, 0x4121, 0x4122: get handler and checker VAs from
+  av_command_table.json, decode each from its function start, and report:
+   - every store/load through the 0x645ff774 base, as {op, width, offset}, naming the field where
+     Wave 10/11 already identified one;
+   - every string it references, resolved with the PC rule (this is how 0x4121/0x4122 got their
+     checker names); report any further name or parameter names recovered;
+   - any event post (`0x6396a2dc` takes `(u8 group, u16 event_id, u32 payload0, u32 payload1)`) with
+     the event id and what the payload words pack;
+   - which request-packet byte offsets it reads, so the command's parameter shape is known.
+  Positive control: your decoder must reproduce the already-known shape of a NON-gated command —
+  use 0x4002 (handler 0x63be403c writes 4 bytes to +0x110 from request byte +8, logs via
+  0x6396abc0) and print that it did.
+  Then state, per command, what capability it appears to control, separating byte evidence from
+  inference and confidence-tagging each.
+
+================================================================================
+JOB P2 — who reaches the gated path, and who reaches the ungated one
+================================================================================
+  P2a. Find the callers of `0x63be58a2` (the gated packet path) and of `0x63be5850` (the main
+       dispatcher). Use functions.json `callers` plus a PIC-aware search for references to those
+       two function addresses; a caller may reach them indirectly, so also look for their addresses
+       stored in tables or formed PC-relatively. Report each caller with any string it references,
+       to identify the transport (host/USB/PTP-like command channel, internal task, IPC, ...).
+  P2b. Decide, with byte evidence, whether the two paths serve different callers. The practical
+       question: is the gated path the only route by which an external request reaches these five
+       commands, or can the same command id arrive through `0x63be5850` and bypass the enable byte
+       entirely? If the evidence does not settle it, say so — this is the key question for whether
+       the gate matters at all, so do not guess.
+  P2c. Report whether anything other than `0x63be58a2` reads the attribute table at 0x63f932b6
+       (use picmap/picxref on that base). List every reader and the offset it reads.
+
+================================================================================
+JOB P3 — is the gate const or writable at runtime?
+================================================================================
+  The attribute table is at 0x63f932b6, inside the image. Determine whether any code WRITES into
+  that region, and whether the region is copied to RAM during init (which would make the live copy
+  pokeable rather than requiring a firmware patch).
+   - Search for stores through any PC-relative base that resolves into
+     0x63f932b6..0x63f932b6 + 354*5, and for any copy whose source range covers it.
+   - Note for calibration: Wave 8 found `0x63ad5840` is a bounded strncpy (ldrb/strb, cbz on NUL),
+     NOT a region copy, so do not mistake string copies for section copies. A real section copy
+     moves words with a length, or walks a descriptor array.
+   - Report whether the enable byte is const-only, runtime-writable, or undetermined. A clean
+     bounded negative with a passing control is an acceptable result; a guess is not.
+  Make NO patch and propose no patch. This job only establishes which class of change the gate
+  would require.
+
+================================================================================
+JOB P4 — names for the three unnamed gated commands (cheap, if time remains)
+================================================================================
+  0x411b, 0x411e and 0x4121/0x4122's handlers yielded no name string. Try: strings referenced by
+  their handlers' callees one level deep; the `LiroSeq ParamCheckErr@%s[<param>]` strings in their
+  checkers (which give parameter names even when the handler has no banner string); and any
+  neighbouring command's string that enumerates them. Report whatever names or parameter names the
+  bytes support, and nothing more.
+
+Write P1-P4 results to FINDINGS.md under "Wave 12 — the five gated commands".
+
+================================================================================
+Rules:
+  - Write only under research/deep_analysis/. NEVER write to labels/ (that is the DeepSeek
+    labeler's).
+  - NEVER COMMIT GENERATED FIRMWARE-DERIVED MAPS. Wave 11 committed a 3,542-line
+    av_command_attrs.json into the repo and it had to be untracked. functions.json, dispatch.json,
+    mmio.json, command_table*.json, av_command_*.json, litmap.json, picmap.json and batches/ are
+    gitignored. Commit scripts, FINDINGS.md and the committed .md docs ONLY. If you create a new
+    generated map, add it to research/deep_analysis/.gitignore in the same commit.
+  - Every address, offset, width and bound comes from the bytes — verify, don't guess; mark inferred
+    results low-confidence. If anything contradicts docs/03, docs/06, docs/09, STOP and report.
+  - Make NO firmware patches. The 0x63938454 comp==1 path is a known DMA-overrun hazard — do not
+    touch it.
+  - Do NOT kill processes you did not start, and do NOT run `Get-Process python* | Stop-Process`;
+    an earlier wave did that and killed the operator's tooling.
+  - Do NOT run the DeepSeek labeler or merge — the operator's run_wave.ps1 does that. If a job
+    yields new named targets worth labeling, emit batches/<name>.jsonl in the Wave-1 seven-key
+    schema, touch the .ready marker, and STOP.
+
+Do P1, P2, P3, then P4 if time allows. Commit each with a clear message. Then STOP and print a
+summary: every tool selftest result, the control result for each scan you wrote, what each of the
+five commands does, the caller/transport result for both dispatch paths with the bypass verdict,
+the const-vs-writable verdict for the enable byte, and any names recovered.
