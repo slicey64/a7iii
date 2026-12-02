@@ -1,0 +1,109 @@
+# A7III av-cam.bin Deep-Analysis — systematic RE plan & coverage tracker (started 2026-12-01)
+
+Goal: build the A7III (ILCE-7M3, FW 4.04) equivalent of the A6400 "AVCam Status" deep-analysis
+effort — a **coverage-tracked, whole-binary structural map**, not one-off mod hunting. The A6400
+crew is at ~96% maturity on their `av-cam.bin`; the A7III is under-served and harder to work with
+(fewer community artifacts, full-frame **IMX410** sensor vs the A6400's APS-C IMX284, different
+readout/ISP config). This doc is the living tracker; numbers are reproduced by
+`research/deep_analysis/recon.py <firmware>` (capstone venv).
+
+## Why the A6400 method ports directly
+
+The A6400 status board's "Candidate Functions" = **58,144**. Our A7III prologue scan = **59,425**.
+Same build generation, same toolchain, same architecture — so their KPI model and shard breakdown
+apply almost 1:1. We adopt their scoring: each unit is `SPEC_READY (1.0) / DECOMPILED (0.6) /
+LOCATED (0.25) / UNMAPPED (0)`, weighted per KPI.
+
+## A7III baseline (measured 2026-12-01)
+
+| metric | A7III value | A6400 (theirs) | notes |
+|---|---|---|---|
+| file size | 18.45 MB (~10 MB code) | — | raw Thumb-2 LE, base `0x635C6000` |
+| candidate functions | **59,425** prologues | 58,144 | `push{..,lr}` proxy |
+| ASCII strings (≥4) | 157,341 | — | |
+| `FC/*` source files (from asserts) | 116 | — | C++ module tree |
+| distinct TAG tokens | 1,379 | 748 classified | leading log-tags |
+| dispatch/vtable tables (≥6 ptrs) | **1,478** | — | 40,861 handler pointers total |
+| largest dispatch table | 3,457 entries @ `0x646d719c` | — | vtable/command cluster `0x646d–0x6472` |
+
+## Module tree (Sony `FC/` = firmware-camera root)
+
+`FC/Alg` (28 — CV/AF: face, blink, skin, object, distortion, beauty), `FC/Feature` (21),
+`FC/Seq` (17 — **mode/sequence engine**), `FC/Drv` (14 — drivers), `FC/Api` (10), `FC/Lib` (10),
+`FC/aed` (6 — AE/AF data?), `FC/Misc` (5), `FC/SaFuncDrv` (2), plus `fc_top` / `fc_tsk_start` /
+`fc_seq_controller` roots. (The asserts only name files that carry assertion strings — the real
+tree is larger; this is the located subset.)
+
+## TAG subsystems (the "[TAG]" KPI)
+
+Top log-tags map to the pipeline: **LiroSeq** (381 — the LIRO sequencer / inter-RTOS command
+boundary; = A6400 shards "Linux-LIRO boundary" + "Mode sequencer"), **AVIO** (AV I/O), **DCV**
+(the look/color engine — matches the A6400 `DcvSoft` mod), **Sens** (sensor), **Stage**,
+**Reg0/Reg1** (ISP register banks), **SHD** (shading), **DEC** (decode), **VATR**, **YAP**, **OLC**.
+`N7..mc` / `N15NS..` tokens are mangled C++ class names (vtable RTTI material).
+
+## Coverage scorecard (A7III, honest current state)
+
+| KPI | weight | A7III status | where |
+|---|---:|---|---|
+| ORIL ABI & Boot | 15% | ⬜ UNMAPPED | RTOS entry/boot not yet examined |
+| Command dispatch (`av_command_table` equiv) | 20% | 🟨 LOCATED (tables found, not decoded) | `0x646d–0x6472` cluster, 1,478 tables |
+| [TAG] Subsystems | 15% | 🟨 LOCATED (1,379 tags, unclassified) | `recon.py` |
+| Candidate Functions | 30% | 🟨 ~small % (video subset only) | 59,425 found; <1k analyzed |
+| MMIO 4 KiB Pages | 20% | ⬜ UNMAPPED | peripheral reg ranges not yet carved |
+
+**Already substantially done (video/encoder shard — ahead of a cold start):**
+- `config_start_param_avc` bitrate table — **fully mapped** ([09](09-bitrate-table-map.md))
+- Movie YC producer `FUN_63941720`, shared sizer `FUN_63d42b14` — decoded ([06](06-real-10bit.md))
+- IMOLA encoder / `hd_comp0` 4:2:2 path — working ([03-address-map](03-address-map.md))
+- 10-bit question — settled ([06](06-real-10bit.md))
+- Address map so far — [03](03-address-map.md)
+
+## Domain shards (adapted to A7III)
+
+| # | shard | A7III state |
+|---|---|---|
+| 1A | ORIL boot / RTOS kernel | unmapped |
+| 1B | Linux-LIRO boundary / UIPC (LiroSeq) | located (tag only) |
+| 1C | DMM memory map / cache | unmapped |
+| 2A | Mode sequencer / camera state (FC/Seq) | located |
+| 2B | **IMX410** sensor readout/timing | unmapped (A7III-specific — their IMX284 map won't transfer) |
+| 2C | ISP imaging pipeline (Reg0/1, SHD, DCV) | **partial** (YC producer decoded) |
+| 2D | Stillvideo encoders / RAW (IMOLA) | **partial** (bitrate table, 4:2:2 path done) |
+| 2E | Display EVF/LCD/HDMI/CEC | unmapped |
+| 2F | Peripherals / sub-micro | unmapped |
+| 9R | Residue: unclassified | n/a yet |
+
+## The systematic plan (order of attack)
+
+1. **Function inventory → real list.** Promote the 59k prologue proxy to a true function table
+   (entry, size, xrefs) via a linear-sweep + call-graph pass. Foundation for everything.
+2. **Classify the 1,478 dispatch tables.** These are vtables + command/message handler arrays —
+   the command surface the emulator mod menu hooks. Decode the big ones first; cross-ref to TAG
+   strings to name the owning subsystem.
+3. **Attribute TAG strings to functions.** Each log-string xref labels its caller for free →
+   turns thousands of `FUN_x` into named handlers. This is the cheapest coverage gain.
+4. **Carve MMIO.** Find pointer literals into peripheral register ranges (outside the code image)
+   → the "MMIO 4 KiB pages" KPI; names the hardware blocks (sensor IF, ISP, IMOLA, display).
+5. **Per-shard deep passes.** Sensor (IMX410), mode sequencer (FC/Seq/LiroSeq), ISP (Reg/SHD/DCV).
+
+## Tooling & how to run it at scale
+
+- **Ghidra** does the actual decompilation (free, correct). One-time: headless auto-analysis of
+  the raw image, export C + function list. Use the recon artifacts above to seed entry points.
+- **DeepSeek** = labeling/annotation layer over Ghidra C, **scoped per shard** (not whole-binary) —
+  feed it a subsystem's functions + their TAG/xref context, get named/explained handlers. ~$10–30
+  per shard sweep.
+- **xt-forge** has the right verbs (`re callgraph/xrefs/disasm`, `code graph`) but its native
+  runtime needs its hub MCP, which was **offline** when this was written — fix/enable before
+  relying on it; capstone covers recon meanwhile.
+- **Parallelism:** the shards are independent → natural fit for parallel sessions (one per shard),
+  each committing its map to this repo. That mirrors the A6400 board's "10 parallel shards".
+
+## Honest limits
+
+- The decompile/label pipeline is cheap and fast (days of compute, low $). The slow part is
+  **validation on hardware** — any behavioral claim still needs the camera test loop.
+- Some A7III targets are hardware-walled regardless of RE depth: real 10-bit (no), open-gate
+  (A7III reverts). Coverage ≠ capability.
+- A7III-specific shards (IMX410 sensor) must be done from scratch — the A6400 maps don't transfer.
