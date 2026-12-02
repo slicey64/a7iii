@@ -1,0 +1,137 @@
+You are continuing static reverse-engineering of a Sony A7III (ILCE-7M3 fw 4.04) firmware. Work in
+this repo (cwd = repo root) on branch `deep-analysis`. This is WAVE 14 — finish the interprocedural
+pointer tracker started in Wave 13, pass the CORRECTED controls, then run the stalled queries.
+Waves 1-13 are done/committed; do NOT redo them.
+
+Startup:
+1. Confirm branch `deep-analysis`. Do NOT branch/switch and NEVER `git push` — commit locally only.
+2. $FW = local av-cam.bin (NOT in repo). Verify SHA-256 ==
+   e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7 before use. ARM32 Thumb-2 LE,
+   code base 0x635C6000, image size 0x1198578.
+3. **READ `research/deep_analysis/handoffs/codex-kickoff-wave13.txt` IN FULL.** Its "THE MECHANISM"
+   (PC-relative addressing), "WHY PREVIOUS ATTEMPTS FAILED", and the Job Q1 engine specification
+   (abstract domain, transfer functions, call clobbers, CFG merge, interprocedural worklist, global
+   store/reload, table registry, CLI) all still stand verbatim and are NOT repeated here. Build to
+   that spec. Also read FINDINGS.md sections "Wave 9" through "Wave 13".
+4. Existing work to continue, not restart: `scripts/ptrtrack.py` (prototype) and
+   `ptrtrack_registry.json`. Reuse the validated scripts/litmap.py, picmap.py, picxref.py.
+
+================================================================================
+FIRST — two Wave 13 control FAILs were MY SPEC ERRORS, not engine bugs
+================================================================================
+Wave 13 correctly refused to proceed to Q3 because controls failed. That was the right call. But two
+of the failing controls were written wrong in the Wave 13 brief: they confused ACCESS SITE addresses
+with FUNCTION addresses, and attributed a `+0x20` read to the wrong function. Your scanner's output
+was right and the brief was wrong. Do not "fix" the scanner to match the old controls.
+
+The corrected, independently re-verified control facts (from `picxref.py base 0x645ff774`), given as
+explicit function/site pairs:
+
+  `+0x110`  write w4  func 0x63be403c  site 0x63be4046
+  `+0x20`   read  w4  func 0x63be4afc  site 0x63be4b2e
+  `+0x24`   read  w4  func 0x63be4afc  site 0x63be4b36
+  `+0x20`   read  w4  func 0x63be4c70  sites 0x63be4c96 and 0x63be4dc4
+  `+0x24`   read  w4  func 0x63be4c70  sites 0x63be4c9e and 0x63be4dcc
+  `+0x20`   write w4  func 0x63be4c70  site 0x63be4e1a
+  `+0x24`   write w4  func 0x63be4c70  site 0x63be4e20
+  `+0x24`   read  w4  func 0x63be50bc  site 0x63be516e
+  `+0x48`   read  w4  func 0x63be50bc  sites 0x63be50c6 and 0x63be5140
+  `+0x4c`   read  w4  func 0x63be50bc  sites 0x63be50d4 and 0x63be5146
+  `+0x50`   read  w4  func 0x63be50bc  sites 0x63be50dc and 0x63be514c
+  `+0x48`   read  w1  func 0x63be234c  site 0x63be243a
+
+Note that `0x63be50bc` does NOT read `+0x20` — that was the brief's error. Note also that
+`0x63be4c70` (SET_MOVIE_FORMAT) both reads AND writes `+0x20`/`+0x24`, the writes being late in the
+function; this supersedes the Wave 10 implication that it only compares them.
+
+Beware: `functions.json` contains some spurious duplicate entries offset by +2 from a real function
+start (e.g. `0x63be50be` alongside `0x63be50bc`, and `0x63be403e` alongside `0x63be403c`). They
+produce duplicate access records. Deduplicate by preferring the lower start whose extent covers the
+site, and say in your summary how many duplicates you collapsed.
+
+================================================================================
+JOB R1 — complete the engine to the Wave 13 Q1 spec
+================================================================================
+Wave 13's own status note says the prototype does not yet build a CFG/fixpoint, does not track stack
+slots, and does not propagate argument abstractions across calls, so its `consumers` and `callers`
+commands are not valid interprocedural queries. Finish exactly those parts:
+  R1a. Intra-function CFG from branch targets within the function extent, abstract state merged at
+       join points (meet to TOP on disagreement), iterated to a fixpoint with a pass cap that is
+       REPORTED when hit.
+  R1b. Stack-slot tracking for `Ptr` values spilled via `str [sp,#imm]` / `push` and reloaded, since
+       a pointer held across a call is usually spilled. TOP anything you cannot model.
+  R1c. Interprocedural argument propagation: memoized worklist over (callee, incoming arg
+       abstraction), depth cap default 4, and an explicit record of WHICH call chains the cap cut.
+       Each reported access carries its full call chain.
+  R1d. Global store/reload and the data-driven table registry for indirect calls, per the Wave 13
+       spec. Keep `ptrtrack_registry.json` data-driven.
+  Keep `ptrtrack.json` keyed by the firmware SHA and refuse a stale cache.
+
+================================================================================
+JOB R2 — controls (gate; do not start R3 until these pass)
+================================================================================
+  Reproduce every function/site pair in the corrected table above, exactly, and print a PASS/FAIL
+  row for each. Plus:
+  R2a. PIC rule: `0x63be4040` resolves to `0x645ff774`.
+  R2b. Attribute gate: `0x63f932b6` read by `ldrb` w1 at site `0x63be58ca` in func `0x63be58a2`,
+       offset `+4`, and that this is the ONLY access to that table base.
+  R2c. Direct calls: `0x63be5850` called repeatedly from within `0x63dc578c` (Wave 13 saw 163).
+  R2d. Lookup bound: `Const(0x142)` reaches the compare at `0x63bdf98e` in `0x63bdf97c`.
+  R2e. INDIRECT REACHABILITY — this is the control Wave 13 could only partially satisfy. It is not
+       enough to extract the table's 322 handler/checker words. You must show that the engine, while
+       analysing dispatcher `0x63be5850`, resolves `blx r3` at `0x63be5872` to the CHECKER set and
+       `blx r3` at `0x63be5878` to the HANDLER set, because `r3` was loaded from `[record+0xc]` and
+       `[record+4]` where the record is `table + index*16`. Report the resolved target counts and
+       confirm the engine then CONTINUES into those callees (i.e. that an access inside a handler is
+       reachable from a query starting at the dispatcher). If the index is unknown, resolving to the
+       full set of 322 is the correct answer — say so rather than failing.
+  R2f. Negative control: an invented base (e.g. `0x12345678`) returns zero accesses.
+  If a control fails and you believe the CONTROL is wrong rather than the engine, say so explicitly
+  with the byte evidence, as Wave 13 did — that is correct behaviour and it is how the two errors
+  above were caught. Never silently adjust the engine to satisfy a suspect control.
+
+================================================================================
+JOB R3 — the stalled queries (in this order)
+================================================================================
+These are specified in Wave 13's Job Q3 (a-g); that text stands and is not repeated. Priority order
+for this wave, since budget will not cover all seven:
+  1. Q3a `hsrec_time` at `0x645ff774 + 0x110` — the ~29-minute record-limit question.
+  2. Q3c `callers 0x63be58a2` and the enable-byte bypass verdict.
+  3. Q3b the movie-AF fields `+0x67c`, `+0x680`, `+0x682`, `+0x684`.
+  4. Q3e the event system's consumer side (`0x6396a2dc` -> 12-byte record -> who dequeues and
+     switches on event ids `0x2044`, `0x2042`, `0x2049`).
+  5. Q3g the 10-bit depth byte `McAvcYcData+0x36` (read at `0x63689918` in `0x636898d0`).
+  6. Q3d the full format/streaming consumer set.
+  7. Q3f the `sfmc_enc` array at `0x646d719c`.
+Report each with call chains, confidence, and what the depth cap hid. Stop and report cleanly when
+budget runs short rather than rushing the remainder — a validated engine plus two solid answers is a
+better outcome than seven rushed ones. If a result contradicts an earlier wave, say so and name the
+superseded claim.
+
+================================================================================
+JOB R4 — future-proofing (required)
+================================================================================
+Per Wave 13 Job Q4, which stands: module docstring covering the PIC rule, the two broken scanning
+techniques, the abstract domain, the CLI, the cache format and a CURRENT BLIND SPOTS list; the
+registry kept data-driven; `selftest` running the full R2 set and exiting nonzero on failure; and a
+FINDINGS section "Tooling — validated scanners" covering litmap, picmap, picxref and ptrtrack with,
+for each, what it sees, what it does NOT see, its selftest command, and why it exists.
+
+================================================================================
+Rules:
+  - Write only under research/deep_analysis/. NEVER write to labels/.
+  - NEVER COMMIT GENERATED FIRMWARE-DERIVED MAPS. functions.json, dispatch.json, mmio.json,
+    command_table*.json, av_command_*.json, litmap.json, picmap.json, ptrtrack.json and batches/ are
+    gitignored. Commit scripts, FINDINGS.md and committed .md docs ONLY. A new generated map goes
+    into research/deep_analysis/.gitignore in the same commit.
+  - Every address, offset, width and bound comes from the bytes — verify, don't guess; mark inferred
+    results low-confidence. If anything contradicts docs/03, docs/06, docs/09, STOP and report.
+  - Make NO firmware patches and propose none. The 0x63938454 comp==1 path is a known DMA-overrun
+    hazard — do not touch it.
+  - Do NOT kill processes you did not start, and do NOT run `Get-Process python* | Stop-Process`.
+  - Do NOT run the DeepSeek labeler or merge — the operator's run_wave.ps1 does that.
+
+Do R1, then R2, and do not start R3 until R2 passes. Then R3 in priority order as budget allows,
+then R4. Commit each with a clear message. Then STOP and print: the R2 PASS/FAIL table, how many
+duplicate function entries you collapsed, each R3 answer reached with its confidence and call
+chains, which R3 items you did not reach, and the blind-spots list.
