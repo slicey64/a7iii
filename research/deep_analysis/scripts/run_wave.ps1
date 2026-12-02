@@ -7,7 +7,7 @@ Runs end-to-end so it survives you being away: verify firmware -> Codex trace/ba
 USAGE (from the repo root):
     $env:DEEPSEEK_API_KEY = "sk-..."                     # required
     $env:FW = "C:\path\to\av-cam.bin"                    # the 4.04 image (verified below)
-    .\research\deep_analysis\scripts\run_wave.ps1 -Kickoff research\deep_analysis\handoffs\codex-kickoff-wave6.txt
+    .\research\deep_analysis\scripts\run_wave.ps1 -Kickoff research\deep_analysis\handoffs\codex-kickoff-wave6.txt -Py .\.venv\Scripts\python.exe
 
 Review the merged result with me (or read the Codex summary + FINDINGS.md) before launching the next wave.
 #>
@@ -18,21 +18,26 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-# repo root = three levels up from this script (scripts -> deep_analysis -> research -> root)
-$repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
+# repo root = three levels up from this script's dir (scripts -> deep_analysis -> research -> ROOT)
+$repo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 Set-Location $repo
 $da    = Join-Path $repo "research\deep_analysis"
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $log   = Join-Path $da "run-$stamp.log"
 function Log($m){ $t = Get-Date -Format "HH:mm:ss"; ("$t  $m") | Tee-Object -FilePath $log -Append }
 
-# keep Windows awake for the whole run (released at the end)
-$sig = '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
-$Power = Add-Type -MemberDefinition $sig -Name Pwr -Namespace W32 -PassThru
-[void]$Power::SetThreadExecutionState(0x80000001)   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+# keep Windows awake for the whole run (best-effort; never fatal).
+# 0x80000001 (ES_CONTINUOUS|ES_SYSTEM_REQUIRED) overflows Int32, so pass the UInt32 decimal explicitly.
+$keepAwake = $false; $Power = $null
+try {
+  $sig = '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'
+  $Power = Add-Type -MemberDefinition $sig -Name Pwr -Namespace W32 -PassThru
+  [void]$Power::SetThreadExecutionState([uint32]2147483649)   # 0x80000000 | 0x00000001
+  $keepAwake = $true
+} catch { Write-Host "note: wake-lock unavailable ($($_.Exception.Message)); rely on the power plan" }
 
 try {
-  Log "=== wave run start; kickoff=$Kickoff ==="
+  Log "=== wave run start; repo=$repo; kickoff=$Kickoff ==="
 
   # 0) preconditions
   if (-not $env:DEEPSEEK_API_KEY) { Log "FATAL: set `$env:DEEPSEEK_API_KEY"; exit 2 }
@@ -53,29 +58,29 @@ try {
   codex exec $prompt 2>&1 | Tee-Object -FilePath $log -Append
   Log "codex finished (exit $LASTEXITCODE)"
 
-  # 3) label every batch that has a .ready newer than its label output (or no output yet)
+  # 3) label every batch whose .ready is newer than its label output (or has no output yet)
   Push-Location $da
-  New-Item -ItemType Directory -Force labels | Out-Null
-  Get-ChildItem batches\*.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
-    $name  = $_.BaseName
-    $ready = "batches\$name.ready"
-    $out   = "labels\$name.jsonl"
-    if ((Test-Path $ready) -and (-not (Test-Path $out) -or (Get-Item $ready).LastWriteTime -gt (Get-Item $out).LastWriteTime)) {
-      Log "labeling $name ..."
-      & $Py scripts\label_batch.py "batches\$name.jsonl" "labels\$name.jsonl" 2>&1 | Tee-Object -FilePath $log -Append
-      if ($LASTEXITCODE -eq 0) { New-Item -ItemType File -Force "labels\$name.done" | Out-Null; Log "  $name labeled" }
-      else { Log "  $name FAILED (exit $LASTEXITCODE) - left for retry" }
+  try {
+    New-Item -ItemType Directory -Force labels | Out-Null
+    Get-ChildItem batches\*.jsonl -ErrorAction SilentlyContinue | ForEach-Object {
+      $name  = $_.BaseName
+      $ready = "batches\$name.ready"
+      $out   = "labels\$name.jsonl"
+      if ((Test-Path $ready) -and (-not (Test-Path $out) -or (Get-Item $ready).LastWriteTime -gt (Get-Item $out).LastWriteTime)) {
+        Log "labeling $name ..."
+        & $Py scripts\label_batch.py "batches\$name.jsonl" "labels\$name.jsonl" 2>&1 | Tee-Object -FilePath $log -Append
+        if ($LASTEXITCODE -eq 0) { New-Item -ItemType File -Force "labels\$name.done" | Out-Null; Log "  $name labeled" }
+        else { Log "  $name FAILED (exit $LASTEXITCODE) - left for retry" }
+      }
     }
-  }
-
-  # 4) merge at the 0.5 gate this binary needs (RTTI names cap ~0.6)
-  Log "merging at gate 0.5 ..."
-  $env:MERGE_GATE = "0.5"
-  & $Py scripts\merge_labels.py functions.json labels 2>&1 | Tee-Object -FilePath $log -Append
-  Pop-Location
+    # 4) merge at the 0.5 gate this binary needs (RTTI names cap ~0.6)
+    Log "merging at gate 0.5 ..."
+    $env:MERGE_GATE = "0.5"
+    & $Py scripts\merge_labels.py functions.json labels 2>&1 | Tee-Object -FilePath $log -Append
+  } finally { Pop-Location }
 
   Log "=== wave run complete; log: $log ==="
 }
 finally {
-  [void]$Power::SetThreadExecutionState(0x80000000)   # ES_CONTINUOUS (release sleep lock)
+  if ($keepAwake -and $Power) { try { [void]$Power::SetThreadExecutionState([uint32]2147483648) } catch {} }  # ES_CONTINUOUS release
 }
