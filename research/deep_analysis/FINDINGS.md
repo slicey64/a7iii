@@ -346,3 +346,17 @@ Seed basis: `liro` uses `category=liro` plus `LiroSeq`/`UIPC` class, module, nam
 The three batch files use the seven-key Wave 1 schema, at most 40 disassembly instructions, and have `.ready` markers.
 
 `usb_storage` remains below 20 candidates; it was left small. A future pass needs stronger class/module hints, string references, or a newly labeled caller/callee bridge.
+
+## Wave 3 — Job F
+
+Candidates were drawn from still-unlabeled anchors (`confidence` is null) using class/module hints, names/summaries, label tags, and decoded `string_xrefs`. Functions with existing confidence were skipped; candidates were assigned to one shard by strongest token evidence and capped at 300. Hint tokens are listed with their record counts. Empty shards have an empty JSONL and a `.ready` marker.
+
+| Shard | Records | Matched hint tokens | `.ready` |
+|---|---:|---|---|
+| `raw_still` | 2 | JPEG (2) | yes |
+| `fs_storage` | 0 | no evidence | yes |
+| `network` | 0 | no evidence | yes |
+| `audio` | 0 | no evidence | yes |
+| `lens_mount` | 0 | no evidence | yes |
+| `dma_irq` | 27 | interrupt/IRQ (27) | yes |
+| `menu_ui` | 0 | no evidence | yes |
