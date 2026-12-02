@@ -7,16 +7,52 @@ image addresses all data (see FINDINGS "Wave 9"). This tool closes that gap: it 
 `ldr rD,[pc,#imm]` + `add rD,pc` pairs per function and reports, for a chosen target address,
 every function that forms it and every load/store offset applied to the register that holds it.
 
+Rewritten after the wave-15 independent audit, which found that the wave-14 "invalidate on write"
+fix had introduced a read-HIDING bug: registers were killed before the access was recorded, so
+every `ldr rD,[rD,#imm]` (same register as base and destination) was silently dropped. 17 real
+accesses were missing, including the `+0x50` read at 0x63be50dc whose absence wave 14 cited to
+withdraw a wave-12 conclusion. The per-instruction order is now fixed and explicit:
+
+    1. record memory accesses, reading the PRE-instruction register state
+    2. compute the new binding this instruction creates, also from the pre-state
+    3. invalidate every register the instruction writes
+    4. apply the new binding
+
+That ordering removes the whole class of bug rather than the one instance: pre/post-indexed
+writeback, `ldm` with the base in the register list, and same-register loads are all correct by
+construction. Bases now carry an accumulated displacement, so `add rD,rS,#imm` no longer
+misattributes later offsets, and `bl` to an auto-detected getter thunk binds its return value --
+the channel that hid the real `+0x110` reader from every earlier wave.
+
 Usage ($FW = verified av-cam.bin):
+    python picxref.py selftest                   # known-answer gates; run before trusting output
     python picxref.py owners 0x63f8d2c2          # who references this address (e.g. a string)
     python picxref.py base 0x645ff774            # who forms this base, and at which offsets
     python picxref.py base 0x645ff774 --reads    # only loads (consumers), not stores
+    python picxref.py getters                    # list detected PIC getter thunks
+    python picxref.py base 0x645ff774 --cap 0x10000   # raise the per-function decode cap
+    python picxref.py base 0x645ff774 --no-getters     # old behaviour, for comparison
 """
-import sys, json, os, struct, bisect
+import sys, json, os, struct
 from collections import defaultdict
 
 BASE = 0x635C6000
 R = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+# access width by mnemonic stem (the part before any `.w`); everything else is a word
+WIDTH = {"ldrb": 1, "strb": 1, "ldrsb": 1,
+         "ldrh": 2, "strh": 2, "ldrsh": 2,
+         "ldrd": 8, "strd": 8}
+
+CALLER_SAVED = ("r0", "r1", "r2", "r3", "r12", "ip")
+
+# Per-function decode cap. structural_map.py mis-sizes some entries badly (one claims 6.6 MB),
+# so an unbounded decode would grind through data; but the cap also hides the tail of genuinely
+# large functions -- 0x639526ac is 11,206 bytes, of which 3,014 were never decoded before this
+# became visible. 70 entries exceed the old 8,192 default. Override with --cap to measure the
+# exposure rather than assume it; a conclusion drawn at one cap should be re-checked at a higher
+# one before it is called a negative.
+CAP = 8192
 
 
 def load():
@@ -30,152 +66,339 @@ def hx(v):
     return "0x%08x" % v
 
 
-def funcs_index():
-    fl = json.load(open(os.path.join(R, "functions.json")))
-    starts = sorted(int(f["va"], 16) for f in fl)
-    byva = {int(f["va"], 16): f for f in fl}
-    return fl, starts, byva
-
-
-def analyse(img, f, want=None):
-    """Resolve PC-relative targets in one function; report offsets applied to the holding reg.
-
-    Returns list of dicts: {target, add_site, accesses:[{op,width,offset,site}]}.
-    """
+def md_thumb():
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
-    from capstone.arm import ARM_OP_MEM, ARM_OP_REG
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
     md.detail = True
-    va, sz = int(f["va"], 16), min(f.get("size") or 0, 8192)
+    return md
+
+
+def funcs_index():
+    """Function list, collapsing the spurious +2 duplicate entries in functions.json.
+
+    structural_map.py anchors on `push {...,lr}`, so a function whose prologue loads a literal
+    before the push is recorded twice: once at the true start and once 2-6 bytes later. Scanning
+    both double-counts formations and, worse, the later anchor misses the `ldr`/`add pc` pair that
+    establishes the base. Keep the lowest start of each cluster.
+    """
+    fl = json.load(open(os.path.join(R, "functions.json")))
+    byva = {}
+    for f in fl:
+        byva[int(f["va"], 16)] = f
+    keep, dropped = [], 0
+    for va in sorted(byva):
+        if any(va - d in byva for d in (2, 4, 6)):
+            dropped += 1
+            continue
+        keep.append(byva[va])
+    return keep, byva, dropped
+
+
+def find_getters(img, fl, md):
+    """Detect `ldr r0,[pc,#imm]; add r0,pc; bx lr` thunks: va -> target address.
+
+    The audit found that 268 callers reach 0x645ff774 through 0x63be5844 alone, a channel this
+    tool was wholly blind to because the base arrives as a return value rather than from an
+    in-function `add pc`. Detecting the shape instead of hardcoding the two known thunks means
+    any further ones are picked up automatically.
+
+    This scans the raw image rather than functions.json, because these thunks are leaves with no
+    `push {...,lr}` and so structural_map.py never recorded them -- the first version of this
+    function iterated functions.json and found zero getters, including the one the audit named.
+    Byte pattern, little-endian halfwords: 0x48xx (`ldr r0,[pc,#imm]`, T1, Rt=r0), 0x4478
+    (`add r0,pc`), 0x4770 (`bx lr`). Every hit is confirmed by disassembly before it is accepted.
+    """
+    from capstone.arm import ARM_OP_MEM, ARM_OP_REG
+    out = {}
+    tail = b"\x78\x44\x70\x47"          # add r0,pc ; bx lr
+    i = img.find(tail)
+    while i != -1:
+        va_ldr = BASE + i - 2
+        if i >= 2 and (i - 2) % 2 == 0 and img[i - 1] == 0x48:
+            ins = list(md.disasm(img[i - 2:i + 4], va_ldr))[:3]
+            if len(ins) == 3:
+                a, b, c = ins
+                ok = (a.mnemonic.startswith("ldr") and len(a.operands) > 1
+                      and a.operands[1].type == ARM_OP_MEM
+                      and md.reg_name(a.operands[1].mem.base) == "pc"
+                      and md.reg_name(a.operands[0].reg) == "r0"
+                      and b.mnemonic.startswith("add")
+                      and md.reg_name(b.operands[0].reg) == "r0"
+                      and any(o.type == ARM_OP_REG and md.reg_name(o.reg) == "pc"
+                              for o in b.operands)
+                      and c.mnemonic == "bx" and c.operands
+                      and md.reg_name(c.operands[0].reg) == "lr")
+                if ok:
+                    lit = ((a.address + 4) & ~3) + a.operands[1].mem.disp
+                    o2 = lit - BASE
+                    if 0 <= o2 <= len(img) - 4:
+                        out[va_ldr] = (struct.unpack_from("<I", img, o2)[0]
+                                       + b.address + 4) & 0xFFFFFFFF
+        i = img.find(tail, i + 2)
+    return out
+
+
+def stem(m):
+    return m.split(".")[0]
+
+
+def analyse(img, f, md, want=None, getters=None):
+    """Resolve PC-relative targets in one function; report offsets applied to the holding reg.
+
+    Returns list of dicts: {target, add_site, accesses:[{op,width,offset,site}]}. An offset of
+    None means the displacement is register-indexed or otherwise not statically known; such an
+    access proves the base is dereferenced but says nothing about which field.
+    """
+    from capstone.arm import ARM_OP_MEM, ARM_OP_REG, ARM_OP_IMM
+    va, sz = int(f["va"], 16), min(f.get("size") or 0, CAP)
     off = va - BASE
     if sz <= 0 or off < 0 or off + sz > len(img):
         return []
+    # holds: reg -> (record, accumulated displacement);  pend: reg -> literal value
     pend, holds, out = {}, {}, []
-    WIDTH = {"b": 1, "h": 2}
+    getters = getters or {}
+
+    def record(rec, disp, op, width, offset, site):
+        rec["accesses"].append({"op": op, "width": width, "site": site,
+                                "offset": None if offset is None else disp + offset})
+
     for x in md.disasm(img[off:off + sz], va):
         m, ops = x.mnemonic.lower(), x.operands
-        # Invalidate every register this instruction writes BEFORE interpreting it. Without this,
-        # a tracked base survives its own redefinition (e.g. `ldr r2,[r0,#0x2c]` after r2 held the
-        # PIC base) and later `[r2,#imm]` accesses are misattributed to that base. Wave 14 caught
-        # exactly this at 0x63be243a; it is the same stale-fact bug that invalidated wave 11's N1.
+        st = stem(m)
         try:
             written = {md.reg_name(r) for r in x.regs_access()[1]}
         except Exception:
             written = set()
-        keep = None
-        if m.startswith("add") and ops and any(
-                o.type == ARM_OP_REG and md.reg_name(o.reg) == "pc" for o in ops):
-            keep = md.reg_name(ops[0].reg)          # the add-pc that establishes a base
-        elif m in ("mov", "mov.w") and len(ops) == 2 and ops[1].type == ARM_OP_REG \
-                and md.reg_name(ops[1].reg) in holds:
-            keep = md.reg_name(ops[0].reg)          # a copy that propagates a base
-        elif m.startswith("add") and len(ops) == 3 and ops[1].type == ARM_OP_REG \
-                and md.reg_name(ops[1].reg) in holds:
-            keep = md.reg_name(ops[0].reg)          # base + displacement into another register
-        elif m.startswith("ldr") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
-                and md.reg_name(ops[1].mem.base) == "pc":
-            keep = md.reg_name(ops[0].reg)          # the literal load feeding an add-pc
-        for w in written - ({keep} if keep else set()):
-            holds.pop(w, None)
-            pend.pop(w, None)
-        # a call clobbers the AAPCS caller-saved registers
-        if m.startswith(("bl", "blx")):
-            for w in ("r0", "r1", "r2", "r3", "r12", "ip"):
-                holds.pop(w, None)
-                pend.pop(w, None)
-        if m.startswith("ldr") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
+
+        # ---- 1. record memory accesses against the PRE-instruction state ----
+        if (st.startswith("ldr") or st.startswith("str")) and len(ops) > 1 \
+                and ops[1].type == ARM_OP_MEM:
+            b = md.reg_name(ops[1].mem.base)
+            if b in holds:
+                rec, disp = holds[b]
+                # a register-indexed access has no statically known field offset
+                idx = ops[1].mem.index
+                record(rec, disp, m, WIDTH.get(st, 4),
+                       None if idx else ops[1].mem.disp, x.address)
+                if st in ("ldrd", "strd"):
+                    record(rec, disp, m, 4,
+                           None if idx else ops[1].mem.disp + 4, x.address)
+        elif st in ("ldm", "ldmia", "ldmdb", "stm", "stmia", "stmdb", "push", "pop") \
+                and ops and ops[0].type == ARM_OP_REG:
+            b = md.reg_name(ops[0].reg)
+            if b in holds and b not in ("sp",):
+                rec, disp = holds[b]
+                for i in range(1, len(ops)):
+                    record(rec, disp, m, 4, 4 * (i - 1), x.address)
+
+        # ---- 2. compute the binding this instruction creates, from the pre-state ----
+        new_hold = new_pend = None
+        if st.startswith("ldr") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
                 and md.reg_name(ops[1].mem.base) == "pc":
             t = ((x.address + 4) & ~3) + ops[1].mem.disp
             o2 = t - BASE
             if 0 <= o2 <= len(img) - 4:
-                pend[md.reg_name(ops[0].reg)] = struct.unpack_from("<I", img, o2)[0]
-            continue
-        if m.startswith("add") and ops and len(ops) >= 2 \
+                new_pend = (md.reg_name(ops[0].reg), struct.unpack_from("<I", img, o2)[0])
+        elif st.startswith("add") and ops and len(ops) >= 2 \
                 and any(o.type == ARM_OP_REG and md.reg_name(o.reg) == "pc" for o in ops):
             rd = md.reg_name(ops[0].reg)
             if rd in pend:
-                tgt = (pend.pop(rd) + x.address + 4) & 0xFFFFFFFF
+                tgt = (pend[rd] + x.address + 4) & 0xFFFFFFFF
                 rec = {"target": tgt, "add_site": x.address, "accesses": []}
                 out.append(rec)
-                holds[rd] = rec
-            continue
-        # a copy of the holding register keeps tracking it
-        if m in ("mov", "mov.w") and len(ops) == 2 and ops[1].type == ARM_OP_REG:
-            s, dst = md.reg_name(ops[1].reg), md.reg_name(ops[0].reg)
-            if s in holds:
-                holds[dst] = holds[s]
-            continue
-        if (m.startswith("ldr") or m.startswith("str")) and len(ops) > 1 \
-                and ops[1].type == ARM_OP_MEM:
-            b = md.reg_name(ops[1].mem.base)
-            if b in holds:
-                w = 4
-                for k, v in WIDTH.items():
-                    if m.startswith(("ldr" + k, "str" + k)):
-                        w = v
-                holds[b]["accesses"].append(
-                    {"op": m, "width": w, "offset": ops[1].mem.disp, "site": x.address})
-            # an add of the holding reg into another reg propagates with a displacement
-        if m.startswith("add") and len(ops) == 3 and ops[1].type == ARM_OP_REG:
+                new_hold = (rd, (rec, 0))
+        elif st in ("mov", "movs") and len(ops) == 2 and ops[1].type == ARM_OP_REG:
             s = md.reg_name(ops[1].reg)
             if s in holds:
-                holds[md.reg_name(ops[0].reg)] = holds[s]
+                new_hold = (md.reg_name(ops[0].reg), holds[s])
+        elif st in ("add", "adds", "sub", "subs") and len(ops) == 3 \
+                and ops[1].type == ARM_OP_REG and ops[2].type == ARM_OP_IMM:
+            s = md.reg_name(ops[1].reg)
+            if s in holds:
+                rec, disp = holds[s]
+                sign = -1 if st.startswith("sub") else 1
+                new_hold = (md.reg_name(ops[0].reg), (rec, disp + sign * ops[2].imm))
+        elif st in ("add", "adds", "sub", "subs") and len(ops) == 2 \
+                and ops[1].type == ARM_OP_IMM:
+            rd = md.reg_name(ops[0].reg)
+            if rd in holds:
+                rec, disp = holds[rd]
+                sign = -1 if st.startswith("sub") else 1
+                new_hold = (rd, (rec, disp + sign * ops[1].imm))
+
+        # ---- 3. invalidate every register this instruction writes ----
+        for w in written:
+            holds.pop(w, None)
+            pend.pop(w, None)
+        if st.startswith(("bl", "blx")):
+            for w in CALLER_SAVED:
+                holds.pop(w, None)
+                pend.pop(w, None)
+            # a getter thunk returns a PIC base in r0
+            if ops and ops[0].type == ARM_OP_IMM and ops[0].imm in getters:
+                rec = {"target": getters[ops[0].imm], "add_site": x.address,
+                       "via_getter": ops[0].imm, "accesses": []}
+                out.append(rec)
+                holds["r0"] = (rec, 0)
+
+        # ---- 4. apply the new binding ----
+        if new_hold:
+            holds[new_hold[0]] = new_hold[1]
+        if new_pend:
+            pend[new_pend[0]] = new_pend[1]
+
     return [r for r in out if want is None or r["target"] == want]
 
 
-def cmd_owners(val):
+def setup(want_getters=True):
     img = load()
-    fl, starts, byva = funcs_index()
+    md = md_thumb()
+    fl, byva, dropped = funcs_index()
+    getters = find_getters(img, fl, md) if want_getters else {}
+    return img, md, fl, byva, dropped, getters
+
+
+def cmd_getters():
+    img, md, fl, byva, dropped, getters = setup()
+    print(f"{len(getters)} PIC getter thunk(s) detected "
+          f"({dropped} duplicate function entries collapsed):")
+    for va in sorted(getters):
+        print(f"  {hx(va)} -> {hx(getters[va])}")
+
+
+def cmd_owners(val):
+    img, md, fl, byva, dropped, getters = setup()
     v = int(val, 0)
     hits = []
     for f in fl:
-        for r in analyse(img, f, want=v):
-            hits.append((int(f["va"], 16), r["add_site"]))
+        for r in analyse(img, f, md, want=v, getters=getters):
+            hits.append((int(f["va"], 16), r["add_site"], r.get("via_getter")))
     print(f"target {hx(v)}: referenced by {len(hits)} site(s)")
-    for fn, site in hits:
+    for fn, site, via in hits:
         f = byva[fn]
-        print(f"  function {hx(fn)} (size {f.get('size')}, name {f.get('name')}) at {hx(site)}")
+        tag = f" via getter {hx(via)}" if via else ""
+        print(f"  function {hx(fn)} (size {f.get('size')}, name {f.get('name')}) "
+              f"at {hx(site)}{tag}")
         if f.get("summary"):
             print(f"      {f['summary']}")
 
 
-def cmd_base(val, reads_only=False):
-    img = load()
-    fl, starts, byva = funcs_index()
+def cmd_base(val, reads_only=False, no_getters=False):
+    img, md, fl, byva, dropped, getters = setup(not no_getters)
     v = int(val, 0)
     rows = []
     for f in fl:
-        for r in analyse(img, f, want=v):
-            acc = [a for a in r["accesses"]
-                   if not reads_only or a["op"].startswith("ldr")]
-            if acc or not reads_only:
-                rows.append((int(f["va"], 16), r["add_site"], acc))
-    print(f"base {hx(v)}: formed in {len(rows)} function instance(s)"
-          f"{' (loads only)' if reads_only else ''}\n")
+        for r in analyse(img, f, md, want=v, getters=getters):
+            acc = [a for a in r["accesses"] if not reads_only or a["op"].startswith("ldr")]
+            rows.append((int(f["va"], 16), r["add_site"], r.get("via_getter"), acc))
+    nacc = sum(len(a) for _, _, _, a in rows)
+    print(f"base {hx(v)}: formed in {len(rows)} instance(s), {nacc} access(es)"
+          f"{' (loads only)' if reads_only else ''}; "
+          f"{len(getters)} getter(s), {dropped} dup entries collapsed\n")
     off_use = defaultdict(list)
-    for fn, site, acc in rows:
+    for fn, site, via, acc in rows:
         f = byva[fn]
         if acc:
-            print(f"  {hx(fn)} name={f.get('name')} summary={(f.get('summary') or '')[:60]}")
+            tag = f" [via getter {hx(via)}]" if via else ""
+            print(f"  {hx(fn)} name={f.get('name')}{tag} "
+                  f"summary={(f.get('summary') or '')[:60]}")
         for a in acc:
             kind = "read " if a["op"].startswith("ldr") else "write"
-            print(f"      {kind} w{a['width']} +{hex(a['offset'])}  at {hx(a['site'])}  ({a['op']})")
-            off_use[a["offset"]].append((kind.strip(), hx(fn)))
-    print("\noffset summary (offset -> readers/writers):")
-    for o in sorted(off_use):
+            o = "?" if a["offset"] is None else hex(a["offset"])
+            print(f"      {kind} w{a['width']} +{o}  at {hx(a['site'])}  ({a['op']})")
+            off_use[a["offset"]].append((kind.strip(), hx(fn), bool(via)))
+    print("\noffset summary (offset -> readers/writers; 'g' = reached via getter):")
+    for o in sorted(off_use, key=lambda k: (k is None, k)):
         ks = off_use[o]
-        rd = sum(1 for k, _ in ks if k == "read")
-        wr = len(ks) - rd
-        print(f"  +{hex(o):>8}  reads {rd}  writes {wr}   {sorted({f for _, f in ks})[:6]}")
+        rd = sum(1 for k, _, _ in ks if k == "read")
+        g = sum(1 for _, _, v in ks if v)
+        label = "?" if o is None else hex(o)
+        print(f"  +{label:>8}  reads {rd}  writes {len(ks) - rd}  g{g}   "
+              f"{sorted({f for _, f, _ in ks})[:6]}")
+
+
+def cmd_selftest():
+    """Known-answer gates. Every one is a site hand-disassembled from the image bytes.
+
+    Gate 3 is the regression the audit found: before the rewrite this read was silently dropped
+    because r3 is both base and destination, and wave 14 cited its absence to withdraw a
+    conclusion. A zero result from this tool means nothing unless this test passes.
+    """
+    img, md, fl, byva, dropped, getters = setup()
+    S = 0x645ff774
+    fails = []
+
+    def fn(va):
+        return byva[va]
+
+    def accesses(func_va, target=S):
+        res = []
+        for r in analyse(img, fn(func_va), md, want=target, getters=getters):
+            for a in r["accesses"]:
+                res.append((a["site"], a["offset"], a["op"], a["width"], r.get("via_getter")))
+        return res
+
+    def gate(name, ok, detail=""):
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name}{'  ' + detail if detail else ''}")
+        if not ok:
+            fails.append(name)
+
+    print("picxref selftest")
+    # 1. the PIC arithmetic itself, recomputed by hand digit by digit:
+    #    literal 0xa1b730 at 0x63be4040 (add site 0x63be4040, pc+4 = 0x63be4044)
+    #    0x4044 + 0xb730 = 0xf774 ; 0x63be + 0xa1 = 0x645f  ->  0x645ff774
+    r = analyse(img, fn(0x63be403c), md, want=S, getters=getters)
+    gate("0x63be403c forms 0x645ff774", bool(r),
+         hx(r[0]["add_site"]) if r else "no formation")
+    # 2. the hsrec_time write
+    a2 = accesses(0x63be403c)
+    gate("0x63be4046 writes +0x110",
+         any(s == 0x63be4046 and o == 0x110 and p.startswith("str") for s, o, p, _, _ in a2))
+    # 3. REGRESSION: ldr rD,[rD,#imm] must be recorded (0x63be50dc: ldr r3,[r3,#0x50])
+    a3 = accesses(0x63be50bc)
+    gate("0x63be50dc reads +0x50 (same-register load)",
+         any(s == 0x63be50dc and o == 0x50 for s, o, _, _, _ in a3))
+    gate("0x63be512a reads +0x34 (same-register load)",
+         any(s == 0x63be512a and o == 0x34 for s, o, _, _, _ in a3))
+    gate("0x63be50c6 reads +0x48 (distinct-register load, must not regress)",
+         any(s == 0x63be50c6 and o == 0x48 for s, o, _, _, _ in a3))
+    # 4. getter detection and the reader it uncovers
+    gate("getter 0x63be5844 -> 0x645ff774", getters.get(0x63be5844) == S,
+         hx(getters.get(0x63be5844, 0)))
+    a4 = accesses(0x63be61c0)
+    gate("0x63be61ce reads +0x110 via getter",
+         any(s == 0x63be61ce and o == 0x110 and v == 0x63be5844 for s, o, _, _, v in a4))
+    # 5. width: ldrsb must be 1, not 4 (0x63be0a02: ldrsb.w r1,[r3,#0x2eb])
+    a5 = accesses(0x63be09b4)
+    w5 = [w for s, _, _, w, _ in a5 if s == 0x63be0a02]
+    gate("0x63be0a02 ldrsb width 1", w5 == [1], str(w5))
+    # 6. ldm: 0x63be450a add.w r1,r4,#0x228 ; 0x63be4514 ldm r1,{r1,r2,r3}
+    a6 = accesses(0x63be44c8)
+    o6 = sorted(o for s, o, _, _, _ in a6 if s == 0x63be4514)
+    gate("0x63be4514 ldm reads +0x228/+0x22c/+0x230",
+         o6 == [0x228, 0x22c, 0x230], str([hex(x) for x in o6]))
+    # 7. the duplicate-entry collapse actually fired
+    gate("functions.json +2 duplicates collapsed", dropped > 0, f"{dropped} dropped")
+
+    print(f"\n{'SELFTEST PASS' if not fails else 'SELFTEST FAIL: ' + ', '.join(fails)}")
+    return 1 if fails else 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
+    if len(sys.argv) < 2:
         sys.exit(__doc__)
-    c, a = sys.argv[1], sys.argv[2]
-    if c == "owners":
-        cmd_owners(a)
+    if "--cap" in sys.argv:
+        CAP = int(sys.argv[sys.argv.index("--cap") + 1], 0)
+    c = sys.argv[1]
+    if c == "selftest":
+        sys.exit(cmd_selftest())
+    elif c == "getters":
+        cmd_getters()
+    elif len(sys.argv) < 3:
+        sys.exit(__doc__)
+    elif c == "owners":
+        cmd_owners(sys.argv[2])
     elif c == "base":
-        cmd_base(a, "--reads" in sys.argv)
+        cmd_base(sys.argv[2], "--reads" in sys.argv, "--no-getters" in sys.argv)
     else:
         sys.exit(__doc__)

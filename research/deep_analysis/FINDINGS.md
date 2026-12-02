@@ -1342,6 +1342,12 @@ No generated firmware map was committed. The generated cache remains gitignored.
 
 ### Wave 14 follow-up â€” `picxref.py` had the same stale-fact bug, now fixed
 
+> **PARTLY RETRACTED — see "Wave 15" below.** The defect described here was real and the fix
+> was necessary, but the fix introduced the opposite bug (reads hidden instead of added), and the
+> "could only add, never hide" argument in this section is **wrong**. Two specific statements
+> below are retracted: that `+0x50` has no recorded access, and that every "no reader" negative
+> survives unchanged. Do not cite this section's conclusions without reading Wave 15 R1–R4.
+
 Wave 14's control discrepancy was correct and it found a real defect in `picxref.py`, which
 produced parts of the Wave 10, 11 and 12 access maps. At `0x63be234c` the bytes are:
 
@@ -1385,3 +1391,216 @@ Unaffected: `hsrec_time` at `+0x110` still shows one write and zero reads, so Ve
 CONNECTED" is undisturbed. The movie-AF fields `+0x67c`, `+0x680`, `+0x682` likewise still show
 writes with no outside reader, and `+0x684` is still read only by its own handler.
 
+
+## Wave 15 — independent audit results, and the corrections they force
+
+An external reviewer (Antigravity) was given `AUDIT_REQUEST.md` and the image, and returned
+`AUDIT_RESPONSE.md`. It is the most productive wave so far, because it found a defect I had
+introduced one wave earlier and had explicitly reasoned my way into trusting.
+
+Everything below marked **verified here** was re-derived from the image bytes in this session
+rather than accepted from the audit. The audit's remaining claims are marked as its own.
+
+### R1 — the wave-14 "directional" argument was wrong, and it was wrong about my own fix
+
+Wave 14 stated: *"The bug could only ever ADD accesses that do not exist; it could not hide a
+real one. Every conclusion of the form 'offset X has no reader' therefore survives unchanged."*
+
+That was true of the bug being fixed and false of the fix. The fix invalidated every written
+register **before** the instruction's memory access was recorded, so `picxref.py` silently
+dropped every `ldr rD,[rD,#imm]` — the very common case where a load's destination is also its
+base. 17 real accesses disappeared.
+
+**Verified here.** `0x63be50dc: ldr r3, [r3, #0x50]` is present in the bytes:
+
+```
+0x63be50da  ldrb   r2, [r4, #0xa]
+0x63be50dc  ldr    r3, [r3, #0x50]
+0x63be50de  cmp    r2, r3
+```
+
+So the wave-14 sentence *"`+0x50` has no recorded access at all — the former `0x63be50dc` read
+was also an artifact"* is **retracted**. The read is real; my tool had stopped being able to see
+it. The lesson is narrower and more uncomfortable than "tools have blind spots": I reasoned about
+the direction of a bug's effect, concluded my negatives were safe, and did not test the claim.
+A directional argument about a tool is not a substitute for a known-answer test on that tool.
+
+### R2 — `picxref.py` rewritten, with a selftest that gates on the regression
+
+The per-instruction order is now explicit and the class of bug is gone, not the instance:
+
+1. record memory accesses against the **pre**-instruction register state
+2. compute the binding this instruction creates, also from the pre-state
+3. invalidate every register the instruction writes
+4. apply the new binding
+
+Pre/post-indexed writeback, `ldm` with its base in the register list, and same-register loads are
+now correct by construction. Also fixed, all found by the audit: bases carry an accumulated
+displacement so `add rD,rS,#imm` no longer misattributes later offsets (`sub` too); `ldrsb`/
+`ldrsh` report width 1/2 instead of 4; `ldm`/`stm`/`ldrd`/`strd` are decoded; register-indexed
+`[rB,rI]` accesses record `offset=None` instead of a false `0`; the 837 spurious `+2` duplicate
+entries in `functions.json` are collapsed.
+
+`picxref.py selftest` now has 10 known-answer gates, including the dropped `+0x50` and `+0x34`
+reads as explicit regression gates. **A zero result from this tool means nothing unless it
+passes.** The old version had no selftest at all — that is how this survived two waves.
+
+The access map for `0x645ff774` went from 912 accesses to **1,392**.
+
+### R3 — the getter channel, which every earlier wave was blind to
+
+`0x63be5844` is a three-instruction thunk (**verified here**):
+
+```
+0x63be5844  ldr    r0, [pc, #4]
+0x63be5846  add    r0, pc          -> r0 = 0x645ff774
+0x63be5848  bx     lr
+```
+
+Callers obtain the struct base as a **return value**, so no `add pc` appears in their own body
+and `picxref` saw nothing. This was not a small gap: **1,611** such thunks exist image-wide
+(detected by byte pattern `0x48xx / 0x4478 / 0x4770`, each confirmed by disassembly). They are
+invisible to `functions.json` as well, because they are leaves with no `push {...,lr}` — the
+first version of the detector iterated `functions.json` and found **zero** getters, including the
+one the audit had just named. `picxref` now binds `r0` after a `bl` to a detected getter.
+
+Consequence: the "no outside reader" negatives of waves 10–12 were **unvalidated**, not merely
+imprecise. They had been drawn with a tool blind to the dominant access channel.
+
+### R4 — Verdict B survives, on a corrected and much stronger basis
+
+`hsrec_time` at `0x645ff774+0x110` **does have a reader**. Wave 5's and wave 14's "one write,
+zero reads" is retracted. **Verified here**, the reader in full:
+
+```
+0x63be61c0  push   {r4, r5, r6, lr}      <- 0x4002 checker, CheckSetHSmovieRecTime
+0x63be61c6  bl     #0x63be5844           <- r0 = 0x645ff774
+0x63be61ce  ldr.w  r2, [r0, #0x110]      <- the stored value
+0x63be61d2  ldrb   r3, [r4, #8]          <- the value in the request packet
+0x63be61d4  cmp    r2, r3
+0x63be61d6  beq    #0x63be61e8           <- equal: return, do nothing
+0x63be61e4  b.w    #0x6396abc0           <- differs: tail-call the logger
+```
+
+The only consumer of the field reads it to compare it against the request and complain to the
+log when they disagree. It is an echo check inside the setter's own validation path; nothing acts
+on the value. **Verdict B's substance — nothing in this image consumes `hsrec_time` — holds.**
+
+The audit flagged one remaining channel, and it was a real hole. `0x63be5770` does
+`memcpy(dst=r0, src=0x645ff774, 0x9dc)` (**verified here**: `movw r2,#0x9dc`,
+`blx #0x63ad2a58`, src base recomputed to `0x645ff774`), so the whole struct including `+0x110`
+is replicated. Its one caller `0x63952c52` passes `r0 = 0x640e0998` (**verified here**). So the
+decisive question became whether `0x640e0998+0x110` is read.
+
+It is not. `picxref base 0x640e0998` reports 119 instances and **421 accesses, none at
+`+0x110`** — the snapshot is consumed at `+0x0..+0x16`, `+0x280`, and a large cluster from
+`+0x9e4` up. The copy channel is closed.
+
+Both results are **cap-insensitive**: identical at `--cap 0x10000` as at the 8,192 default.
+70 `functions.json` entries exceed the old cap, so this is now a flag and a measured exposure
+rather than an unexamined constant.
+
+The same structure holds for the movie-AF fields: `+0x67c` (`0x4121`) and `+0x680`/`+0x682`
+(`0x4122`) each have exactly one write by their handler and one read by their own checker via the
+getter (**verified here** at `0x63be92de` and `0x63be9318`). Uniform with `hsrec_time`.
+
+### R5 — `0x63be5850` is not the dispatcher; the gate-bypass question is settled
+
+Wave 9 called `0x63be5850` "the dispatcher". The audit refutes this: all 163 direct calls to it
+sit inside `0x63dc578c`, itself reached only from `0x63be41b8` — which is command `0x4074`'s
+handler. It is that one command's internal bulk-replay helper, and none of the five gated IDs
+appears among its 163 hardcoded calls (the audit's claim; the 163 count was previously confirmed).
+
+The real external packet dispatcher is `0x63be589c`. Wave 12 found "0 callers" because
+`structural_map.py` anchors on `push {...,lr}` and so recorded the function 6 bytes late, at
+`0x63be58a2`, past the `ldr`/`ldr`/`add pc` that opens it. **Verified here**:
+
+```
+0x63be589c  ldr    r3, [pc, #0xd8]       <- true prologue
+0x63be58a0  add    r3, pc
+0x63be58a2  push.w {r4, r5, r6, r7, r8, lr}   <- what functions.json recorded as the start
+0x63be58b4  sub.w  r8, r1, #0x4000       <- id - 0x4000
+0x63be58b8  cmp.w  r8, #0x162            <- bound 354: the ATTRIBUTE table, not the 322 cmd table
+0x63be58c0  add.w  r8, r8, r8, lsl #2    <- x5: the 5-byte record stride
+0x63be58ca  ldrb   r5, [r6, #4]          <- the enable byte
+0x63be58cc  cmp    r5, #0
+0x63be58ce  beq    #0x63be592a           <- disabled: refuse
+```
+
+and its caller (**verified here**):
+
+```
+0x6392655e  mov    r0, r4
+0x63926562  bl     #0x63be589c           <- in 0x6392651c, the RTOS queue task, on msg[0] == 5
+```
+
+**The gate-bypass question of waves 11–12 is answered: no.** External packet requests enter
+through `0x63be589c` and are gated by `0x63f932b6` before dispatch; `0x63be5850` is not an
+alternative entry an external request can reach. The five zero-enable IDs are unreachable from
+outside without changing the table.
+
+The audit also reports that `0x63be589c` reads the long-unexplained static flag at command-table
+`+8` (`0x63be58fc: ldrb r3,[r5,#8]`), calling `0x637edfb0` when it is zero — the consumer waves
+6, 7 and 11 looked for and could not find. Not independently re-derived here.
+
+### R6 — waves 1–5 contain real false negatives from PIC blindness
+
+This was the largest unaudited surface and it did not survive. `structural_map.py` indexed only
+literal-pool values and `MOVW`/`MOVT` pairs, never `ldr` + `add pc`, so every wave-1–5 negative
+resting on `string_xrefs`, `dispatch.json` referrers or `mmio.json` is unreliable.
+
+**Wave 4 H2 (thermal) is refuted. Verified here** — the claim was zero code references to the
+thermal strings and no identifiable threshold compares:
+
+```
+0x63bed58e  subs    r5, r5, r4
+0x63bed592  ldrsh.w r3, [r3]
+0x63bed596  cmp     r5, r3           <- the threshold compare
+0x63bed598  ble     #0x63bed5ae
+0x63bed5a2  add     r0, pc           -> 0x63f950db  "Env:THERMAL_SHUTDOWN:(%d - %d) > %d"
+0x63bed5a8  bl      #0x6396abc0
+```
+
+Threshold compares, warning/stop branches and the string references all exist. The audit lists
+five further thermal sites and resolves `clipDurationPtm64_low/high` (wave 4/5 "no mapped
+owners") to `0x6366fc2e` and `0x6366fc62`.
+
+### R7 — `functions.json` is the root defect, and it is upstream of everything
+
+Three distinct faults, all with confirmed consequences:
+
+- **Anchors on `push {...,lr}`** → functions whose prologue loads a literal first are recorded
+  late (`0x63be589c`→`0x63be58a2`, `0x63be50bc`→`0x63be50be`), which both hides their callers and
+  loses the `add pc` that establishes their base. Leaf functions with no `push` — all 1,611
+  getter thunks — are absent entirely.
+- **Sizes stop at the first `bx lr`/`pop {pc}`** → reachable code past an early return is cut
+  off. **Verified here**: `0x63be4c70` (`SET_MOVIE_FORMAT`) is truncated at the `pop` at
+  `0x63be4e56`, discarding a tail that writes nine `0x645ff774` fields:
+  `0x63be4e68 str.w lr,[r3,#0x20]` … `0x63be4e8a str r2,[r3,#0x44]`.
+- **837 spurious `+2` duplicate entries**, now collapsed in `picxref`.
+
+### R8 — two smaller admissions
+
+- **`litmap.py selftest` is tautological.** Its "second pass" re-calls the same deterministic
+  function on the same 400 functions, and its known-answer check compares `sample[0][2]` against
+  `sample`. It cannot fail. `SELFTEST PASS` from it has never meant anything.
+- **The prose claim that this image never materializes absolute data addresses is wrong.**
+  Function-anchored `MOVW`/`MOVT` pairs account for **315** `flash_VA_range` constructions
+  against `litmap`'s 253. PIC is the dominant idiom, not the only one.
+
+### Status after the audit
+
+| Question | Before | Now |
+|---|---|---|
+| Gate bypass (waves 11–12) | unresolved after two waves | **settled: no external bypass** |
+| Verdict B, `hsrec_time` | NOT CONNECTED, "zero reads" | **NOT CONNECTED, corrected basis; copy channel closed** |
+| Movie-AF `+0x67c/+0x680/+0x682` | no outside reader (unvalidated) | checker-only reader, uniform with `hsrec_time` |
+| `0x63be5850` = dispatcher | asserted | **refuted**; real dispatcher `0x63be589c` |
+| Wave 4 H2 thermal | closed, no references | **refuted**; compares and strings found |
+| Waves 1–5 generally | unaudited | **unreliable where they rest on wave-1 maps** |
+| 10-bit `McAvcYcData+0x36` | open | still open, and its wave-2.5 negative was PIC-blind |
+
+The two original research questions are now in different states than I reported. The record limit
+(Verdict B) is confirmed static-dead on better evidence. The 10-bit negative is **not** safe: it
+was reached with the same blind tooling that produced the thermal false negative, so
+"HARDWARE-WALLED (closed)" is downgraded to open pending a re-derivation with `picmap`/`picxref`.
