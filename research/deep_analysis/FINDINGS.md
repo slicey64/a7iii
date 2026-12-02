@@ -568,3 +568,49 @@ higher-level semantics remain low confidence. These sites are not evidence of a 
 **Cadence is unresolved.** No proven poster feeds the handler path, so the 1,800 and 900 values
 cannot be converted to seconds or frames. The incoming callback slot is unowned, and there is no
 verified timer period, frame/vsync source, or recording-state string xref on the candidate senders.
+
+### T2 — threshold, flags, and stop path
+
+The previously reported compare bytes recheck at `0x63b616c8`: `b3 f5 e1 6f` is
+`cmp.w r3,#0x708`. `bls.w` at `0x63b616cc` (`40 f2 92 80`) returns to `0x63b617f4` for counts
+`<=1800`; above 1800 falls through to byte stores of 1 at `0x63b616d4` and `0x63b616d8`
+(`+0x5f3` and `+0x5f4`). `0x63b617f4` is outside the mapped extent of `0x63b61618` (size 362,
+ending at `0x63b61782`); its bytes `bd e8 f0 81` decode as `pop.w {r4,r5,r6,r7,r8,pc}`. The
+owner is therefore **unmapped/unresolved**, not a proven second handler. The `>1800` continuation
+stays in `0x63b61618`: it calls `0x63b615a8` at `0x63b61754`, calls `0x63b63ac4` at
+`0x63b6175e`, sets `[r4+0x80]`, clears the halfword at `+0x5f6` at `0x63b6177a`, and returns at
+`0x63b6177e`. Those two helpers have no mapped callees or string xrefs. No stop command or encoder
+stop routine is reached in this byte-visible path. **Confidence: high** for both direct call edges
+and the local stores/return; helper semantics beyond their mapped bodies remain unproven.
+
+The direct-offset scan finds one potentially relevant `+0x5f3` read at `0x63bb63c0`:
+`97 f8 f3 35` loads a byte from `[r7+0x5f3]`, then `84 f8 66 30` copies it to an output record's
+`+0x66`. It does not branch on the value. Its mapped caller is `0x63bd5f40`, which next calls
+`0x63bb6554` and unanchored `0x63dc09d0`; the source pointer passed in `r1` is global-derived in
+that caller, and aliasing it to H1's `r4` state pointer is not proven. **Confidence: high** for the
+direct calls at `0x63bd5f9a`, `0x63bd5fa4`, and `0x63bd5fae`; **low** for any behavior behind the
+unmapped `0x63dc09d0` target. The generic accessor at
+`0x63c1b898` reads and writes offsets `+0x5f3`, `+0x5f4`, and `+0x5f6` as alternating byte/key
+pairs; it does not establish those offsets as stop flags. The direct-offset scan also finds
+`+0x5f4` reads in `0x635d6230`, `0x6361a3ec`, `0x6361a46c`, `0x63740220`, `0x63740b04`,
+`0x6374d73c`, `0x637d15d8`, `0x6383dcbe`, `0x639345d8`, `0x6398c32a`, `0x639b8f98`,
+`0x63a53978`, `0x63ba65fc`, `0x63bbcc34`, `0x63be6f0c`, `0x63c1b898`, `0x63cb1086`, and
+`0x63d2b150`. Those are raw offset matches; their base-pointer identity with the H1 object is not
+established. No reader-to-recording-stop edge is proved.
+
+The `+0x5f6` field is not exclusively the H1 counter. In addition to its halfword increment and
+two zero stores in `0x63b61618`, direct accesses occur in ten other mapped functions; some use
+byte width. `0x6361e5ac` initializes a run of bytes including `+0x5f6` to `0xff` (`ff 23`,
+`movs r3,#0xff` at `0x6361e688`, followed by byte stores through `0x6361e6c0`), not zero. The
+other ten mapped functions are `0x6361e5ac`, `0x6398bf42`, `0x639a9978`, `0x639b3740`,
+`0x639b3e84`, `0x639b8f98`, `0x63ba2dde`, `0x63ba65fc`, `0x63c1b898`, and `0x63d978ee`.
+`0x639a9978`
+copies a byte from its stack frame into `+0x5f6`; `0x639b3740` / `0x639b3e84` copy halfwords;
+`0x63d978ee` copies a byte field. `0x63ba2dde` writes byte 0 or 1 depending on a branch after
+reading `[r4+0x1b5]`
+(`0x63ba2e54` / `0x63ba2e5e`), without a byte-proven record-start label. The in-handler zero at
+`0x63b6169c` is also guarded by state bytes, not a named start/open event. **No reset at a proven
+record-start event was found**, and the mixed-width writes weaken a single global field meaning.
+
+`0x63938454` is absent from the mapped direct-call closure of the counter handlers and candidate
+senders. It was not modified.
