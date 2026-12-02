@@ -3,6 +3,7 @@
 functions.json
 dispatch.json
 mmio.json
+structural_metrics.json
 batches/
 labels/
 *.ready

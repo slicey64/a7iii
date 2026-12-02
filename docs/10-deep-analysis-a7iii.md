@@ -47,10 +47,35 @@ boundary; = A6400 shards "Linux-LIRO boundary" + "Mode sequencer"), **AVIO** (AV
 | KPI | weight | A7III status | where |
 |---|---:|---|---|
 | ORIL ABI & Boot | 15% | ⬜ UNMAPPED | RTOS entry/boot not yet examined |
-| Command dispatch (`av_command_table` equiv) | 20% | 🟨 LOCATED (tables found, not decoded) | `0x646d–0x6472` cluster, 1,478 tables |
-| [TAG] Subsystems | 15% | 🟨 LOCATED (1,379 tags, unclassified) | `recon.py` |
-| Candidate Functions | 30% | 🟨 ~small % (video subset only) | 59,425 found; <1k analyzed |
-| MMIO 4 KiB Pages | 20% | ⬜ UNMAPPED | peripheral reg ranges not yet carved |
+| Command dispatch (`av_command_table` equiv) | 20% | 🟨 PARTIAL (954 RTTI-backed vtables; 524 tables unclassified) | `dispatch.json`; no command array confirmed yet |
+| [TAG] Subsystems | 15% | 🟨 LOCATED (1,379 raw tags; no useful direct tag assignments yet) | `recon.py`; RTTI class context covers 3,469 functions |
+| Candidate Functions | 30% | 🟨 STRUCTURAL MAP (59,400 decoded anchors; 22.42% reachable from table roots) | `functions.json`; 46,085 candidates unreachable from those roots |
+| MMIO 4 KiB Pages | 20% | 🟨 PARTIAL (436 external-address page candidates; 420 unnamed) | `mmio.json`; 15 ISP and 1 display guess from class context |
+
+### Structural pass (2026-12-01)
+
+`research/deep_analysis/structural_map.py` verifies the firmware size and SHA-256 before analysis.
+It decoded instructions at 59,400 of the 59,425 prologue anchors and checked 275,144 direct
+`BL`/immediate `BLX` targets against the raw Thumb-2 encoding; there were no target mismatches.
+Function extents stop at the first `pop {...,pc}` / `bx lr`, or the next prologue. The 46,085
+“orphans” are candidates unreachable from pointer-table entries through the decoded direct-call
+graph; this does not establish that they are dead code.
+
+The dispatch scan reproduced all 1,478 pointer runs and 40,861 entries. It found Itanium RTTI
+headers for 954 vtables and constructor/code-reference evidence for 14 tables. The remaining 524
+tables have no verified kind. No command array or index-to-handler mapping has been confirmed; the
+3,457-entry table at `0x646d719c` remains unclassified. Direct C-string xrefs are sparse (17
+functions), and none currently provide a reliable subsystem TAG assignment, so the raw TAG counts
+are not yet a broad function-label map.
+
+The MMIO pass grouped 3,837 code references to external 32-bit addresses (LDR literals and
+MOVW/MOVT pairs) into 436 reported 4 KiB pages. It made 15 ISP and 1 display guesses from associated
+class names; the other 420 pages remain unnamed candidates. Treat these as address candidates, not
+confirmed hardware blocks.
+
+The first local labeling batches contain 342 functions: video 78, sequencer 46, sensor 28, and ISP
+190. Their `.ready` markers follow the handoff protocol. Label integration is pending DeepSeek's
+returned `labels/*.jsonl` files. Generated maps and batches remain ignored by Git.
 
 **Already substantially done (video/encoder shard — ahead of a cold start):**
 - `config_start_param_avc` bitrate table — **fully mapped** ([09](09-bitrate-table-map.md))
@@ -94,9 +119,10 @@ boundary; = A6400 shards "Linux-LIRO boundary" + "Mode sequencer"), **AVIO** (AV
 - **DeepSeek** = labeling/annotation layer over Ghidra C, **scoped per shard** (not whole-binary) —
   feed it a subsystem's functions + their TAG/xref context, get named/explained handlers. ~$10–30
   per shard sweep.
-- **xt-forge** has the right verbs (`re callgraph/xrefs/disasm`, `code graph`) but its native
-  runtime needs its hub MCP, which was **offline** when this was written — fix/enable before
-  relying on it; capstone covers recon meanwhile.
+- **xt-forge** recognized the raw ORIL image and extracted strings, but its function/disassembly
+  and overview verbs require a configured hub MCP; `xt-forge mcp status` currently reports no
+  declared MCP servers. Capstone provides the local Thumb-2 decode path until that runtime is
+  configured.
 - **Parallelism:** the shards are independent → natural fit for parallel sessions (one per shard),
   each committing its map to this repo. That mirrors the A6400 board's "10 parallel shards".
 
