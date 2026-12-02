@@ -1,0 +1,9 @@
+# Large, firmware-derived generated maps — keep local, don't push to the public repo.
+# Commit the docs, scorecard, scripts, handoffs and FINDINGS.md only.
+functions.json
+dispatch.json
+mmio.json
+batches/
+labels/
+*.ready
+*.done
