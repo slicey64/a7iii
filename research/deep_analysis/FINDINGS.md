@@ -330,3 +330,19 @@ The bytes at `0x646d7194` and `0x646d7198` are `0x63ecc350` and `0x646d7020`. Th
 **Confidence: high** for the two preheader words and their strings; **medium** for the no-sibling conclusion, bounded by dispatch-map coverage.
 
 **XTF cross-check:** `xt-forge re xrefs` against the pinned raw image returned zero direct cross-references to `0x646d719c`. Its raw-image disassembly verb returned zero instructions, so the instruction-level scan above used the repository Capstone driver.
+
+## Wave 3 — Job E
+
+Candidate seeds were existing category/class/module/name/string evidence; expansion followed the undirected union of `callers` and `callees` for at most two hops. All output functions with non-null confidence were excluded. `boot_rtos` RTOS-category seeds that are already MMIO-page accessors were excluded to avoid carrying forward page-padding candidates. Candidates require a direct seed edge, two distinct seed paths, or a two-hop path plus a matching text hint. Counts below include only those solid candidates, capped at 300.
+
+| Shard | Records | Seeds | Selected 1-hop | Selected 2-hop | Solid before cap | `.ready` |
+|---|---:|---:|---:|---:|---:|---|
+| `liro` | 300 | 14 | 38 | 262 | 570 | yes |
+| `boot_rtos` | 126 | 176 | 49 | 77 | 126 | yes |
+| `usb_storage` | 0 | 2 | 0 | 0 | 0 | yes |
+
+Seed basis: `liro` uses `category=liro` plus `LiroSeq`/`UIPC` class, module, name, summary, and decoded-string hints; `boot_rtos` uses RTOS-category labels outside MMIO accessors (including the earliest-VA cluster) plus `fc_tsk_start`, `fc_top`, scheduler, kernel, and `BootSeq` hints; `usb_storage` uses USB/UVC/MassStorage/nflash/storage/filesystem/file-system hints from the same text and string sources.
+
+The three batch files use the seven-key Wave 1 schema, at most 40 disassembly instructions, and have `.ready` markers.
+
+`usb_storage` remains below 20 candidates; it was left small. A future pass needs stronger class/module hints, string references, or a newly labeled caller/callee bridge.
