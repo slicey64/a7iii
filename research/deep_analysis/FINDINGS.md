@@ -2963,3 +2963,115 @@ answering it either way would not change those three results.
 | `recscan stores` reports only resolved-address destinations | **known limit, newly documented** — its zeros are meaningless for heap/stack-rooted structures (S5) |
 | `recscan pair --exact` is width-1 only | **known limit, newly documented** — unusable for word-sized fields (S5) |
 | `recscan copies` misses inline `ldm`/`stm` copies | known limit (Wave 19); also bounds Wave 17 S3 |
+
+(Superseded by "Open after Wave 23" at the end of this file.)
+
+---
+
+## Wave 23 — the last link is **not** closed, and why: a fifth addressing channel
+
+Wave 22 left one open item: the writer of the `fileformat` byte `msg+0x14`. This wave ran the
+slice Wave 22 prescribed and then four further attempts to cross the virtual-dispatch boundary.
+
+**Outcome: the link is not closed.** `ptrslice` reaches the boundary and labels it correctly;
+every attempt to cross it either failed its own control or was defeated by one. What the wave does
+produce is the *reason* the wall is there, and it is a structural finding about the image rather
+than a tooling gap: **this vtable is reached through the GOT**, a fifth addressing channel that no
+tool in this project models.
+
+Nothing in Waves 20–22 changes. The verdict on `st=5` stands exactly as Wave 22 S6 left it: not
+excluded by any static gate, not demonstrated either.
+
+### S1 — `ptrslice` reaches the boundary and labels it (selftest-backed)
+
+`ptrslice.py selftest` passes 5/5 in this session, including its own `depth_exceeded` gate. Run on
+Wave 22's sink:
+
+```
+ptrslice slice 0x636b12e4 0x636b1436 sb --offset 0x14 --depth 6
+[ { "status": "vtable_entry",
+    "func": "0x636b12e4", "arg_reg": "r1", "disp": 20, "depth": 0,
+    "vtables": [ { "table_va": "0x646a8648",
+                   "owner": "N8sfmc_enc15sfmc_enc_timingE" } ],
+    "local_chain": [ { "site": "0x636b12ec", "op": "mov sb, r1" } ] } ]
+```
+
+This independently reproduces Wave 22 S2's hand-traced chain (`sb <- r1` at `0x636b12ec`, argument
+2, displacement `0x14`) and then stops at the documented limit, reporting `vtable_entry` rather
+than a misleading `no_producer_found`. The tool behaved correctly; the design choice Wave 16 made
+to distinguish these outcomes is what makes this wave's negative honest rather than silent.
+
+### S2 — four attempts to cross the boundary, and why each is discarded
+
+Recorded in full, because a reader who does not know these were tried will try them again.
+
+| # | Attempt | Result | Why it is discarded |
+|---|---|---|---|
+| 1 | `recscan stores --off 0x14 --value {5,6,15}` | `0, 0, 0` | **Control failed.** Value 5 selects `XAVCS_MP4`, which the camera demonstrably records, so a writer must exist; it also returned 0. The subcommand reports only *resolved-address* destinations, and the message is a heap/stack object. Structurally incapable (Wave 22 S5) |
+| 2 | Tabulate every constant stored to a `+0x14` byte image-wide (276 of 800 stores have a recoverable immediate) | 3 sites store `5`, **0 store `6`**, 1 stores `15` | **Control is illusory.** The three sites storing 5 are `0x638b6a4c`, `0x638d8ecc`, `0x638dbc94` — all in the lens-control/other subsystems, none on the enc path. Finding *a* store of 5 to *some* `+0x14` does not show the method can find *this* message's writer. Also 524 of 800 values are non-constant, so the field is normally **copied**, not assigned a literal |
+| 3 | Scan for vtable-slot indirect calls (`ldr rT,[rObj]` → `ldr rF,[rT,#imm]` → `blx rF`), filter slot 2 | 1,169 dispatches, 113 at slot 2 | **Control failed.** Slot 0 dispatches found: **0**, though Wave 16 established slot 0 (`0x636515a0`) has callers. `disp == 0` is ambiguous between "load vtable pointer from object" and "load slot 0 from vtable", so the scanner is wrong and its slot-2 count is not trustworthy |
+| 4 | Filter by message *shape*: a word store at `+0x4` and a byte store at `+0x14` through the same base | 127 image-wide, 2 in the enc region | **Control passed but was satisfiable by noise.** Both enc-region candidates are unrelated: `0x636935d4`'s `+0x14` store is a boolean inversion (`r3 = (r3==0) ? 1 : 0`) into a `0x2c`-stride array element, not a fileformat. A control that noise can satisfy establishes nothing — a weaker failure mode than R10's, and worth naming separately |
+
+Four methods, four discards, and in three of the four the control is what prevented a false
+negative from being published. Attempt 2 is the one to remember: it produced exactly the shape of a
+publishable finding — *"0 sites store `fileformat=6` anywhere in the image"* — and that sentence
+would have been both true and worthless.
+
+### S3 — the real finding: the vtable is reached through the GOT
+
+Asking how `0x646a8648` is referenced at all turns up an anomaly. Measured here:
+
+| Channel | `0x646a8648` | Control |
+|---|---|---|
+| Inline PIC (`ldr`+`add pc`), via `picmap` (16/16 gates) | **0 references** | **386** other vtable-shaped targets in the same address range *do* have PIC references |
+| Stored word anywhere in the image | **0** occurrences (`0x646a8640` occurs exactly once, at `0x6475aedc`) | uninformative — see below |
+| `MOVW`/`MOVT`, byte-exact, encoder selftested 3/3 against real bytes from this image (R7) | **0** matches, including any `movt #0x646a` for any register | uninformative — see below |
+
+**The stored-word and MOVW/MOVT zeros are explicitly discounted.** The control shows those channels
+are not how vtables are referenced here at all: `0x646e231c`, a vtable with 3 PIC references, also
+has 0 stored words and 0 MOVW/MOVT matches. (The 63-match counts seen for some vtables are bare
+halfword collisions, not references.) So the four-channel search collapses to **one** informative
+channel, and the correct statement is narrow:
+
+> `0x646a8648` is referenced by none of the mechanisms this project's tools model, while 386
+> comparable vtables are referenced by PIC. It is anomalous, not merely unreferenced.
+
+The mechanism follows from the one word that does exist. `0x646a8640` — the vtable's `-8` word — is
+stored at **`0x6475aedc`**, and the project's GOT base is `0x647538b4` (§6.1 of the handoff), so
+that slot sits at **`GOT + 0x7628`**. The vtable is therefore installed by a **GOT-indirect field
+load**: code loads `0x646a8640` out of a GOT slot and reaches the table as `+8`, exactly as Wave 21
+S1 suspected when it advised reaching it as `0x646a8640 + 8`.
+
+**This is a fifth addressing channel, and §3 of the handoff lists only four.** Every tool in the
+project resolves a *target address*; a GOT-indirect load has no target address in the instruction
+at all — it is a displacement off a base that happens to be the GOT. `picmap`, `litmap`, `picxref`
+and `recscan` are all blind to it by construction, which is why 386 vtables are visible and this
+one is not.
+
+One concrete constraint for whoever picks this up: Thumb-2 `ldr.w rT,[rN,#imm12]` caps at 4095, and
+`0x7628` exceeds it, so the access **cannot** be a single `ldr`. It needs an `add`/`addw`
+intermediate (`add rX, rGOT, #0x7000` then `ldr rT,[rX,#0x628]`, or a register-offset load). That
+two-instruction shape, anchored on the known GOT base, is the search that would find the installer
+— and it is a new capability, not a new query against existing tools.
+
+### Open after Wave 23
+
+| Item | State |
+|---|---|
+| **Writer of the `fileformat` byte `msg+0x14`** | **STILL OPEN.** `ptrslice` reaches the vtable boundary and labels it (S1); four crossing attempts discarded, each with its reason (S2) |
+| How `sfmc_enc_timing`'s vtable is installed | **mechanism identified, not traced** — GOT-indirect load of `0x646a8640` from `GOT + 0x7628` (`0x6475aedc`), reached as `+8` (S3) |
+| **GOT-indirect addressing is a fifth channel, unmodelled by every tool** | **NEW — the most reusable result of this wave.** Needs an `add`/`ldr` pair search anchored on GOT base `0x647538b4`; a single `ldr` cannot span `0x7628` |
+| Is `st=5` reachable on the A7 III? | **undetermined** — unchanged from Wave 22 S6; not excluded by any static gate, not demonstrated |
+| `fileformat -> stream_type` mapping, provenance chain, no gate rejects `st=5` | closed (Wave 22 S1–S4) |
+| `McAvcYcData+0x36` identity, its missing writer, active `st=4` config space | closed (Waves 20, 21) |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| `recscan stores` resolved-address-only; `pair --exact` width-1 only; `copies` misses inline `ldm`/`stm` | known limits (Waves 19, 22) |
+| A control that noise can satisfy is not a control | **new methodology note (S2 attempt 4)** — distinct from R10; see R14 below |
+
+### R14 — a control must be able to fail
+
+R1 requires a positive control; R10 requires it on the same addressing channel. Attempt 4 in S2
+adds a third requirement: **the control must be capable of failing for the reason you care about.**
+"At least one enc-region function has this field shape" was satisfied by two unrelated structures
+that merely share an offset number. Before trusting a control, state what result would falsify it;
+if noise satisfies it, it is decoration.
