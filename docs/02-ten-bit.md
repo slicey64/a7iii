@@ -5,6 +5,14 @@ Most likely a **processor-generation wall**, not a soft gate. Not 100% proven, b
 the evidence all leans that way. The encoder *config path* genuinely carries 10-bit values — the doubt is
 whether the BIONZ X sensor/ISP readout can ever feed real 10-bit.
 
+> **Deep-analysis addendum (2026-12-03).** [11](11-deep-analysis-findings.md) decodes the
+> `fileformat` -> `stream_type` mapper in full (`ff=5 -> st=4` is the active path; `ff=6 -> st=5` is
+> the 10-bit 4:2:2 one) and confirms the 29 `st=5` rows in the `0x63e34054` table below, 23 of them
+> with `BitDepth=1`. Its verdict on reachability is deliberately two-sided: **`st=5` is not excluded
+> by any static gate in this image, and it is not demonstrated either** — no producer that sets
+> `ff=6` was found. Read [11 §4](11-deep-analysis-findings.md) and
+> [§5](11-deep-analysis-findings.md) before treating those rows as a capability.
+
 ## The profile tables [verified]
 `FUN_639f1e78` selects a row by matching the requested mode (width/height/fps/flag), computes
 `row = base + stride*idx`, stores the row pointer in `state[+0x7e0]`; `FUN_639f12bc` copies the row's

@@ -7,6 +7,14 @@ crew is at ~96% maturity on their `av-cam.bin`; the A7III is under-served and ha
 readout/ISP config). This doc is the living tracker; numbers are reproduced by
 `research/deep_analysis/recon.py <firmware>` (capstone venv).
 
+> **Results so far: [11-deep-analysis-findings.md](11-deep-analysis-findings.md)** (2026-12-03).
+> This doc stays the plan and the scorecard; 11 is what the effort has actually found. Its §1
+> documents a **fifth addressing channel** that earlier scans did not model, which is the
+> prerequisite for trusting any "no references" result produced under this plan, and its §8
+> carries the methodology rules the waves had to learn. The scorecard below has **not** been
+> re-measured since 2026-12-01 and is left exactly as it stood (R13 — don't restate a metric you
+> did not re-derive).
+
 ## Why the A6400 method ports directly
 
 The A6400 status board's "Candidate Functions" = **58,144**. Our A7III prologue scan = **59,425**.

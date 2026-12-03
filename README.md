@@ -18,6 +18,13 @@ All detailed findings are maintained in [`docs/`](docs/), tagged by confidence (
 | [`docs/02-ten-bit.md`](docs/02-ten-bit.md) | 10-bit 4:2:2: AVC/HEVC profile tables, verdict, tooling caveat |
 | [`docs/03-address-map.md`](docs/03-address-map.md) | Consolidated 4.04 virtual address reference |
 | [`docs/04-status-next.md`](docs/04-status-next.md) | Current status, next Ghidra & camera steps, open questions |
+| [`docs/05-audit-2026-12-01.md`](docs/05-audit-2026-12-01.md) | Independent audit of firmware, tests, videos and conflicting handoffs |
+| [`docs/06-real-10bit.md`](docs/06-real-10bit.md) | Settles "is there real 10-bit?" — no (8-bit source); why it is architectural |
+| [`docs/07-opengate-vs-bionzx.md`](docs/07-opengate-vs-bionzx.md) | Why the A6400 bionz-x open-gate mod is emulation-only and does not port |
+| [`docs/08-mod-portability-triage.md`](docs/08-mod-portability-triage.md) | Triage of every bionz-x-research mod for A7III |
+| [`docs/09-bitrate-table-map.md`](docs/09-bitrate-table-map.md) | `config_start_param_avc` bitrate table — full record map |
+| [`docs/10-deep-analysis-a7iii.md`](docs/10-deep-analysis-a7iii.md) | Systematic whole-binary RE plan, KPI scorecard, domain shards |
+| [`docs/11-deep-analysis-findings.md`](docs/11-deep-analysis-findings.md) | Deep-analysis findings in the encoder/YC shard: five addressing channels, `fileformat` map, the absent `YcBitDepth` setter, methodology rules |
 
 ---
 

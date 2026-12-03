@@ -4,6 +4,15 @@ Settled question, so nobody re-chases "gate 4". The A7III can be made to record 
 H.264 **stream** (High 10 / High 4:2:2 profiles), but the **source is 8-bit**. The extra two
 bits are manufactured by the 10-bit H.264 encoder, not captured from the scene.
 
+> **Still settled after the deep-analysis waves (2026-12-03).**
+> [11](11-deep-analysis-findings.md) adds a mechanism on the YC side rather than a counter-argument:
+> the codec's YC record carries a bit-depth byte at `+0x36`, named by the external symbol
+> `SetData_YcBitDepth`, and **that setter was never linked into `av-cam.bin`**. The waves also show
+> the encoder's *configuration space* is not the blocker — the format mapper accepts the 10-bit
+> format and 29 table rows for it exist. Neither finding touches the sizer proof below or the
+> 8-bit source, so this verdict stands. See [11 §5](11-deep-analysis-findings.md) for the explicit
+> scope note.
+
 ## Proof (firmware, authoritative)
 
 The shared YC-plane buffer sizer `FUN_63d42b14` computes, for the uncompressed (`comp==0`) case,
