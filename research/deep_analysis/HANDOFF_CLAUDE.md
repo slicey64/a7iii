@@ -2,9 +2,13 @@
 > `FINDINGS.md` "Wave 16", and its remaining items were taken up in "Wave 17": the `picxref`
 > tail-call blind spot is fixed (S1), P3's mandatory positive control is found and the depth-byte
 > negative is now controlled (S5–S7), and P7's downstream targets are identified (S8). The items
-> still open are listed under "Open after Wave 18" in `FINDINGS.md`, which is the current list —
+> still open are listed under **"Open after Wave 24"** in `FINDINGS.md`, which is the current list —
 > read that, not the table below. For the current *brief* (environment, tooling state, pathway),
-> read `HANDOFF_ANTIGRAVITY.md`, which was rewritten after Wave 18.
+> read `HANDOFF_ANTIGRAVITY.md`, which was rewritten after Wave 18 and updated after Wave 24.
+>
+> **If you read nothing else:** `FINDINGS.md` Wave 24 S1 documents a **fifth addressing channel**
+> (GOT-indirect slot loads, 33,358 of them) that no tool modelled before `scripts/gotxref.py`.
+> Every "no code references X" negative in this file predates it.
 
 # Continuation Handoff — A7III `av-cam.bin` RE, Wave 16 (mid-wave) → Claude
 

@@ -9,6 +9,14 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
+> **Updated after wave 24.** Two things here changed since the date above, and they matter more
+> than anything else in this file. (1) There is a **fifth addressing channel** — §3.5, GOT-indirect
+> slot loads, 33,358 of them — and the four channels §3 originally described are blind to it. Any
+> "no code references X" negative taken before wave 24, *including ones in this document*, was
+> taken without it. (2) Two rules were added: **R14** a control must be able to fail, **R15** a
+> control must be able to succeed. R15 exists because wave 23 discarded a working scanner on an
+> impossible control. The current open list is "Open after Wave 24" in `FINDINGS.md`.
+
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built
 on top of it and would not have been possible without it. Two of your Wave 16 numbers have still
@@ -212,6 +220,32 @@ There is no PIC formation, no thunk, and no constant anywhere. `recscan` now bin
 a field whose writer was sitting in plain sight** — see §8 entry 14. If you invent a new base
 class, assume the same trap applies to you.
 
+### 3.5 GOT-indirect slot loads — the fifth channel (found wave 23, instrumented wave 24)
+
+**Read this before you trust any "no code references X" result, including ones in this document.**
+
+```
+ldr  rB,[pc,#a]      ; literal = pc-relative offset of a PIC base
+ldr  rO,[pc,#b]      ; literal = a large slot displacement
+add  rB,pc           ; rB = the base — almost always the GOT, 0x647538b4
+ldr  rT,[rB,rO]      ; loads a POINTER out of a slot of that base
+```
+
+The instruction that does the work carries **no target address at all**: the address is
+`base + displacement`, and the displacement arrives in a register from a literal pool. `picmap`,
+`picxref` and `litmap` resolve *targets*, so they see the base and miss the slot; `recscan` has no
+root for the loaded value. All four preceding channels are blind to this one by construction.
+
+Measured size: **33,358 slot loads, 29,540 of them through the GOT.** This is not a corner case,
+and four waves of negatives were taken without it.
+
+Register-offset form matters because Thumb-2 `ldr.w rT,[rN,#imm12]` caps at 4095 and the slots in
+use run past that (`0x7628`), so a single `ldr` cannot reach them.
+
+Use `scripts/gotxref.py` (§5.8). Its useful idiom: a vtable installed this way has exactly **two**
+GOT-slot loaders — the class's slot-0 destructor entry and its constructor. Reproduced on two
+independent vtables (wave 24 S2).
+
 ---
 
 ## 4. Methodology rules, earned the hard way
@@ -280,6 +314,19 @@ propagates into every later reading.
 duplicate pairs" count was a P1 control at 837→0. On the rebuilt map it reads **1,347**, which
 looks like a severe regression and is not one: all 1,347 are legitimate adjacent 2-byte leaf
 stubs, and genuine overlaps are **0**. Measured two ways today (§5.1).
+
+**R14 (new, wave 23). A control must be able to fail.** R1 wants a control, R10 wants it on the
+same addressing channel; R14 adds that it must be falsifiable *for the reason you care about*.
+"At least one enc-region function has this field shape" was satisfied by two unrelated structures
+that merely share an offset number. State what result would falsify the control; if noise satisfies
+it, it is decoration.
+
+**R15 (new, wave 24). A control must be able to succeed.** The mirror of R14, and it cost a working
+scanner. Wave 23 discarded a virtual-dispatch scanner because it found 0 dispatches of a vtable
+slot "known to have callers" — but those callers reach it by **direct `bl`**, never by dispatch, so
+the control tested for something the binary does not contain. Before you read a zero, write down
+concretely what a passing control would look like. If you cannot produce that artefact, you do not
+have a control and the zero means nothing.
 
 ---
 
@@ -431,6 +478,28 @@ table targets are enumerated, not enqueued."* Exit code 1. Its three passing gat
 but the tool does not do the thing it exists to do. `ptrslice.py` superseded it. **Recommendation:
 delete `ptrtrack.py` and its 66.8 MB cache, or move it to an `attic/` folder**, so nobody cites
 it by accident. Three waves have now had to re-learn that it fails.
+
+### 5.8 `scripts/gotxref.py` — 6 gates, new in wave 24
+
+The only tool that sees channel 5 (§3.5). Written against `picxref`'s verified primitives and
+repeating its documented instruction order — record the access from the **pre**-instruction
+register state, then compute the new binding, then invalidate written registers, then apply. That
+order is the Wave 14 follow-up fix; getting it wrong gives silent false negatives.
+
+```
+python scripts/gotxref.py selftest
+python scripts/gotxref.py scan [--base 0x647538b4] [--limit 40]
+python scripts/gotxref.py slot 0x6475aedc        # who loads this slot
+python scripts/gotxref.py resolves 0x646a8640    # which slot holds this pointer, and who loads it
+```
+
+Gates: the hand-disassembled control site `0x635e3c74` is found; its base resolves to the GOT; its
+displacement is `0x6964` in register-offset form; the literal-pool reader aligns PC **down** to 4;
+an invented slot `0x6475dead` has 0 loaders; the GOT is the most-loaded base image-wide.
+
+**Blind to:** a base arriving as an argument; an `addw rX,rGOT,#hi` / `ldr [rX,#lo]` split; stores
+*into* a slot. It reports **loaders, not dispatchers** — which is exactly why wave 24 could find
+the vtable installer and still not find the dispatch site.
 
 ---
 

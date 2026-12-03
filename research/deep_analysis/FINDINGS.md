@@ -1306,6 +1306,7 @@ to desynchronize and create false negatives.
 | `scripts/picxref.py` | Base-forming PIC references, local register copies/displacements and accesses, `bx lr` getter thunks, and (Wave 17) `add rD,pc; b.w` argument thunks | Pointer-passed readers, global reloads, indirect calls. Register-indexed `[rB,rI]` accesses are reported with `offset=None`, so a row write through a scaled index is counted but not placed | `python scripts/picxref.py selftest` (15 gates) | Bounded local access census for a resolved base |
 | `scripts/recscan.py` | Sized copy/fill calls with their recovered src/dst, field accesses by displacement range, the complete access map of an array addressed `base + stride*i` (through `mla`, `muls`+`adds`, register-indexed and re-based pointers), every call a row pointer escapes into, and (Wave 18) records reached through a **call return value** — `bl 0x…` gives `r0` the root `ret(0x…)`, so a base handed back by an accessor is tracked like a PIC base | Interprocedural flow: a base arriving as an argument is a symbolic root, never resolved. `copies` only knows the routines in its `COPY_FNS`. A register that merely survives into an unrelated call is reported as an escape (e.g. `__aeabi_uidiv` at `0x635dff40`). Two distinct `ret(0x…)` bases from the same callee are one symbol, so a count over them is a count of *sites*, not of objects | `python scripts/recscan.py selftest` (15 gates, incl. the neighbouring-field positive control and the Wave 18 call-return control) | Field map of a record whose base is not a resolvable constant |
 | `scripts/ptrtrack.py` | Anchored local register facts, local accesses/calls, PIC sites, registered table field target sets | No CFG fixpoint, stack-slot tracking, interprocedural argument propagation, or table-callee continuation; global reload handling is incomplete | `python scripts/ptrtrack.py selftest` (Wave 14 corrected controls; currently exits nonzero) | Local evidence extractor and explicit gate for the not-yet-validated interprocedural queries |
+| `scripts/gotxref.py` (Wave 24) | **Addressing channel 5**: loads of a *slot* of a PIC-resolved base — `ldr rB,[pc]; ldr rO,[pc]; add rB,pc; ldr rT,[rB,rO]` — in both register-offset and immediate-offset form. Resolves slot → value and value → slot → loader | Only `ldr`-shaped loads from a base the same function forms; a base arriving as an argument is invisible, as is an `addw rX,rGOT,#hi` / `ldr [rX,#lo]` split. Stores *into* a slot are not tracked. It reports loaders, not dispatchers | `python scripts/gotxref.py selftest` (6 gates, incl. the hand-disassembled control site `0x635e3c74` and an invented-slot negative) | Finds what installs a pointer the other four channels cannot see at all |
 
 ## Wave 13 — interprocedural pointer tracking
 
@@ -3010,6 +3011,13 @@ Recorded in full, because a reader who does not know these were tried will try t
 | 1 | `recscan stores --off 0x14 --value {5,6,15}` | `0, 0, 0` | **Control failed.** Value 5 selects `XAVCS_MP4`, which the camera demonstrably records, so a writer must exist; it also returned 0. The subcommand reports only *resolved-address* destinations, and the message is a heap/stack object. Structurally incapable (Wave 22 S5) |
 | 2 | Tabulate every constant stored to a `+0x14` byte image-wide (276 of 800 stores have a recoverable immediate) | 3 sites store `5`, **0 store `6`**, 1 stores `15` | **Control is illusory.** The three sites storing 5 are `0x638b6a4c`, `0x638d8ecc`, `0x638dbc94` — all in the lens-control/other subsystems, none on the enc path. Finding *a* store of 5 to *some* `+0x14` does not show the method can find *this* message's writer. Also 524 of 800 values are non-constant, so the field is normally **copied**, not assigned a literal |
 | 3 | Scan for vtable-slot indirect calls (`ldr rT,[rObj]` → `ldr rF,[rT,#imm]` → `blx rF`), filter slot 2 | 1,169 dispatches, 113 at slot 2 | **Control failed.** Slot 0 dispatches found: **0**, though Wave 16 established slot 0 (`0x636515a0`) has callers. `disp == 0` is ambiguous between "load vtable pointer from object" and "load slot 0 from vtable", so the scanner is wrong and its slot-2 count is not trustworthy |
+
+> **Withdrawn in Wave 24 (S6).** Attempt 3's discard reasoning is wrong. Slot 0's two callers,
+> `0x63651694` and `0x63c237c4`, both reach it by **direct `bl`**, never by virtual dispatch
+> (Wave 24 S4). The control could not have succeeded whatever the scanner did, so its failure
+> carried no information about the scanner. The `disp == 0` ambiguity is a real concern but is
+> **untested**, and the 113 slot-2 dispatches were discarded without cause. See R15.
+
 | 4 | Filter by message *shape*: a word store at `+0x4` and a byte store at `+0x14` through the same base | 127 image-wide, 2 in the enc region | **Control passed but was satisfiable by noise.** Both enc-region candidates are unrelated: `0x636935d4`'s `+0x14` store is a boolean inversion (`r3 = (r3==0) ? 1 : 0`) into a `0x2c`-stride array element, not a fileformat. A control that noise can satisfy establishes nothing — a weaker failure mode than R10's, and worth naming separately |
 
 Four methods, four discards, and in three of the four the control is what prevented a false
@@ -3075,3 +3083,171 @@ adds a third requirement: **the control must be capable of failing for the reaso
 "At least one enc-region function has this field shape" was satisfied by two unrelated structures
 that merely share an offset number. Before trusting a control, state what result would falsify it;
 if noise satisfies it, it is decoration.
+
+## Wave 24 — the fifth channel, instrumented: the vtable installer found, the class confirmed
+
+Wave 23 ended by naming a capability it did not have: a search for the `add`/`ldr` pair that reaches
+a GOT slot. This wave built it, validated it, and used it. The wall Wave 23 described is down; the
+link it was blocking is still open, but for a different and much narrower reason than before.
+
+### S1 — `scripts/gotxref.py`, and what it says about the channel's size
+
+The tool models addressing channel 5 as Wave 23 specified it:
+
+```
+ldr  rB,[pc,#a]      ; literal = pc-relative offset of a PIC base
+ldr  rO,[pc,#b]      ; literal = a large slot displacement
+add  rB,pc           ; rB = base (overwhelmingly the GOT, 0x647538b4)
+ldr  rT,[rB,rO]      ; loads a POINTER out of a slot of that base
+```
+
+It reuses `picxref`'s verified primitives (`BASE`, `load`, `md_thumb`) and repeats its documented
+instruction order: record the access from the **pre**-instruction register state, then compute the
+new binding, then invalidate every written register, then apply. That order is not cosmetic — it is
+the exact fix made to `picxref` in the Wave 14 follow-up, and getting it wrong produces silent false
+negatives rather than errors.
+
+Six gates, all passing:
+
+| Gate | Result |
+|---|---|
+| Control site `0x635e3c74` is found | PASS — the site hand-disassembled in Wave 23 |
+| Its base resolves to the GOT | PASS — `0x647538b4` |
+| Its displacement is `0x6964`, register-offset form | PASS |
+| Literal-pool reader aligns PC **down** to 4 | PASS — `_pool(0x635e3c70, 0x10) = 0x6964` |
+| Negative: invented slot `0x6475dead` has 0 loaders | PASS |
+| The GOT is the most-loaded base over the whole image | PASS |
+
+The control satisfies R1, R10 and R14: it is a real site on this exact channel, verified by hand
+before the tool existed, and the invented-slot negative can fail.
+
+**The channel's measured size: 33,358 slot loads, of which 29,540 go through the GOT.** This is not
+a corner case. Four waves of "no code references this address" conclusions were drawn with a tool
+set blind to roughly thirty thousand pointer loads.
+
+### S2 — the installer, and the shape that identifies installers generally
+
+`gotxref slot 0x6475aedc` and `gotxref resolves 0x646a8640` independently return the same **two**
+loaders, and no others:
+
+| Function | Role |
+|---|---|
+| `0x636515a0` | slot 0 of the vtable it installs (class hint `N8sfmc_enc15sfmc_enc_timingE`) |
+| `0x63651850` | the constructor |
+
+The constructor reads instruction-for-instruction as Wave 23 predicted:
+
+```
+0x6365185c  ldr r5,[pc,#0x184]      ; literal 0x01102044
+0x6365186a  ldr r3,[pc,#0x17c]      ; literal 0x00007628
+0x6365186c  add r5,pc               ; 0x01102044 + 0x63651870 = 0x647538b4  (the GOT)
+0x63651874  ldr r3,[r5,r3]          ; r3 = *(GOT+0x7628) = 0x646a8640
+0x6365187c  adds r3,#8              ; r3 = 0x646a8648   <-- THE VTABLE
+0x6365187e  stm.w r4,{r3,r6,r7,r8}  ; [r4+0]=vtable, +4,+8,+0xc = args 1..3
+0x63651878  str.w sb,[r4,#0x10]
+```
+
+The **two-loader signature — the class's own slot-0 method plus its constructor — is reproducible,
+not a coincidence of this one table.** Querying the containing class's vtable slot `GOT+0x556c`
+(`0x64758e20`, holding `0x646a6260`) returns exactly the same shape: `0x63651694` (its slot 0) and
+`0x636519ec` (its constructor). That gives channel 5 a usable idiom: for any vtable installed this
+way, the two GOT-slot loaders are its destructor-pair entry and its ctor.
+
+### S3 — `sfmc_enc_timing` is a sub-object at `+0x6b0` of a composite
+
+`0x636519ec` is itself a constructor doing its own GOT-indirect install, and it builds the timing
+object in place:
+
+```
+0x636519f6  add r3,pc               ; -> GOT
+0x63651a00  ldr r3,[r3,r2]          ; *(GOT+0x556c)
+0x63651a06  adds r3,#8
+0x63651a08  str r3,[r6],#4          ; its own vtable, post-incrementing install
+...
+0x63651a6c  add.w r3,r4,#0x6b0
+0x63651a70  mov r0,r3               ; r0 = composite + 0x6b0
+0x63651a74  mov r1,r5 / mov r2,r6 / mov r3,r7
+0x63651a8a  bl 0x63651850           ; r0 verified intact across the gap
+```
+
+Every instruction between `0x63651a70` and the `bl` was disassembled to confirm `r0` is not
+rewritten — the claim rests on reading the gap, not on assuming it. So:
+
+```
+composite (vtable *(GOT+0x556c) + 8)
+   +0x6b0  sfmc_enc_timing   (vtable 0x646a8648)
+```
+
+Construction chain: `0x63651ca0` (×2 call sites) → `0x63651b58` → `0x636519ec` → `0x63651850`.
+`0x63651b58` also takes `this` in `r0` and initialises `+0x9c` / `+0xcc`, so these are nested
+initialisers of one large aggregate; the allocation itself is above `0x63651ca0`.
+
+### S4 — the class identity, confirmed by ABI layout rather than by a hint string
+
+A direct-caller census over all four slots of `0x646a8648`:
+
+| Slot | Target | Direct callers |
+|---|---|---|
+| 0 | `0x636515a0` | 2 — `0x63651694`, `0x63c237c4` |
+| 1 | `0x63c237c4` | 0 — **symbol-named `sfmc_enc_timing_dtor`** (18 bytes, tail-calls slot 0) |
+| 2 | `0x636b12e4` | **0** — `sfmc_enc_timing_setup` |
+| 3 | `0x636af7d0` | 0 |
+
+Slots 0 and 1 are the complete-object and deleting destructor pair of the Itanium C++ ABI, and slot
+1 carries an actual symbol naming the class. That confirms `0x646a8648` is a genuine vtable for
+`sfmc_enc_timing` **without relying on the `class_hints` string**, and places
+`sfmc_enc_timing_setup` as the class's *first declared virtual function*. The same pattern holds one
+level up: `0x63c237b2` (18 bytes) tail-calls `0x63651694`, the composite's slot 0.
+
+Per R12, slot 3 `0x636af7d0` is left unnamed. It has no symbol and was not disassembled.
+
+### S5 — why the link is still open, restated precisely
+
+**`0x636b12e4` has 0 direct callers.** Virtual dispatch through slot 2 is the only route into it, so
+the `msg+0x14` writer cannot be reached by call-graph traversal at all. The question is now exactly
+one thing: find the site that dispatches slot 2 on an object at `composite + 0x6b0`.
+
+That is a far narrower target than Wave 23 had — the object's address, its vtable, the slot index
+and the enclosing class are all now known — but it is a dispatch scanner, which this wave did not
+build.
+
+### S6 — retraction: Wave 23's attempt 3 was discarded on an invalid control
+
+Wave 23 S2 recorded the vtable slot-dispatch scanner as discarded because "0 slot-0 dispatches
+found though slot 0 is known to have callers." That reasoning is wrong and is withdrawn.
+
+Slot 0's two known callers, `0x63651694` and `0x63c237c4`, both reach it by **direct `bl`**, as S4's
+census shows. A direct call is not a virtual dispatch. The control therefore could not have
+succeeded no matter how good the scanner was: it tested for a thing the binary does not contain at
+that address. The scanner's `disp == 0` ambiguity remains a genuine concern, but it is **untested** —
+it was never actually shown to be a defect.
+
+This is R14 turned on my own work. R14 says a control must be able to fail; the complementary error
+is a control that cannot *succeed*. Before trusting a negative, state what a pass would have looked
+like — here, a hand-verified `ldr rV,[rObj]; ldr rF,[rV,#slot]; blx rF` site, which was never
+produced. Building a dispatch scanner should begin by producing one.
+
+### Open after Wave 24
+
+| Item | State |
+|---|---|
+| **Writer of the `fileformat` byte `msg+0x14`** | **STILL OPEN**, but reduced to one question: who dispatches slot 2 of `0x646a8648` on `composite+0x6b0` (S5). `0x636b12e4` has 0 direct callers, so no call-graph route exists |
+| How `sfmc_enc_timing`'s vtable is installed | **CLOSED (S2)** — `0x63651850` (ctor) loads `*(GOT+0x7628) = 0x646a8640`, adds 8, stores at `[this+0]`. Verified instruction-for-instruction |
+| Object layout | **CLOSED (S3)** — `sfmc_enc_timing` is a sub-object at `composite + 0x6b0`; ctor chain `0x63651ca0 → 0x63651b58 → 0x636519ec → 0x63651850` |
+| Class identity of `0x646a8648` | **CLOSED (S4)** — Itanium D1/D0 pair in slots 0/1, slot 1 symbol-named `sfmc_enc_timing_dtor`; `sfmc_enc_timing_setup` is the first declared virtual |
+| **Channel 5 is instrumented** | **`scripts/gotxref.py`, 6/6 gates.** 33,358 slot loads, 29,540 through the GOT — the channel is large, and every pre-Wave-24 "no references" negative was taken with it invisible |
+| Vtable installers have a two-loader signature | **NEW (S2)** — slot-0 method + ctor; reproduced on a second, independent vtable |
+| Wave 23 S2 attempt 3's discard | **WITHDRAWN (S6)** — its control could not succeed; the `disp == 0` concern is untested, not disproven |
+| Is `st=5` reachable on the A7 III? | **undetermined** — unchanged from Waves 22/23. Nothing in this wave touches it |
+| Allocation site of the composite | open — above `0x63651ca0`, not traced |
+| Slot 3 `0x636af7d0` | open — unnamed by design (R12), not disassembled |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| Pre-Wave-24 "0 references" negatives | **re-examine before reuse.** Any such conclusion drawn on PIC/MOVW/thunk/accessor channels alone was blind to channel 5 |
+
+### R15 — a control must be able to succeed
+
+R1 wants a positive control; R10 wants it on the same addressing channel; R14 wants it capable of
+failing. S6 adds the mirror: **state what a passing control would look like, concretely, before
+reading a zero.** Wave 23 validated a virtual-dispatch scanner against a function reached only by
+direct `bl`. The control was impossible, so its failure carried no information — and a real scanner
+was discarded on it.
