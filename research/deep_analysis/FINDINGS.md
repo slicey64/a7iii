@@ -2483,3 +2483,282 @@ In short, `av_command_table` `+8 == 0` flags active control commands (`276/322`)
 | Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | **open — deferred to a non-Antigravity / third-agent session per Q3** |
 | `picxref` register-indexed `add rD, rS, rIdx` (`0x63be58c6` on `0x63f932b6`) | known limit (`picxref` tracks `add rD, rS, #imm` only) |
 | `recscan copies` misses inline `ldm`/`stm` copy helpers (`0x63d8cdb8`, `0x63d8cd96`) | known limit (`COPY_FNS` covers `memcpy`/`memset` only) |
+
+---
+
+## Wave 20 — `SSYC` Layout (`dataflowInfraFramework.so`) & Downstream `Imola` Bit-Depth / Profile Trace (verified here)
+
+Cross-referencing the companion Linux ARM shared library
+`D:\a7iii\nflasha15_ext\lib\dataflowInfraFramework.so` against `av-cam.bin`'s `'SSYC'` (`SdfDataStructureYcBase`) serializers and Sony's `Imola` hardware encoder stack closes two follow-ups: what `McAvcYcData+0x36` actually is (`YcBitDepth`), whether anything in `av-cam.bin` populates it, what `input_image_bit_depth` controls downstream, and whether any `Imola` AVC/HEVC table contains 10-bit or 4:2:2 profiles.
+
+### 1. `'SSYC'` Entry 0 identification & `dataflowInfraFramework.so` comparison
+
+In `D:\a7iii\nflasha15_ext\lib\dataflowInfraFramework.so` (unstripped `.dynsym` for Sony's `C_DataflowInfra_Entry_ImageSizeInfo`, which wraps the same `0x54`-byte `C_DataflowInfra_StdData_YC` / `SdfDataStructureYcBase` Entry 0 object with a `0x14`-byte header and `0x3c`-byte payload, so entry offset `E = payload_off + 0x14`):
+
+- `0x2356f` (`SetData_YcCompress(uchar)`): `strb.w r1, [r0, #0x43]` (`payload+0x2f`)
+- `0x235dd` (`SetData_StripWidth(ushort)`): `strh.w r1, [r0, #0x48]` (`payload+0x34`)
+- `0x235f3` (`SetData_YcBitDepth(uchar)`) & `0x235fd` (`GetData_YcBitDepth(uchar*)`): `r0+0x4a` (**`payload+0x36`**)
+- `0x23609` (`SetData_CamFreqCharH(ushort)`): `strh.w r1, [r0, #0x4c]` (`payload+0x38`)
+
+In **`av-cam.bin`**:
+- `C_DataflowInfra_Entry_ImageSizeInfo` (`SdfDataStructureYcBase` Entry 0 setters, `0x63d8cf04..0x63d8cf40` called by `0x6371ecfc`) stop at `+0x48` (`StripWidth`, `payload+0x34`); `SetData_YcBitDepth` / `SetData_CamFreqCharH` are absent.
+- Every `'SSYC'` id-0 serializer in `av-cam.bin` (`0x63922c7c`, `0x63aadbd8`, `0x6371ecfc`, `0x63c2f012`, `0x639563c0` via `0x63d8cd96`) zero-initializes the `0x3c`-byte payload and never writes `payload+0x36`.
+- A firmware-wide scan of `nflasha15_ext` (`libBizFw.so`, `libInfraHdmi.so`, `libObj.so`, `scenario/*.so`) finds `YcBitDepth` symbols/strings exclusively in `dataflowInfraFramework.so` itself; `libObj.so` (`0x1fc0a..0x2001d`) likewise ends its `ImageSizeInfo` setters at `SetData_YcCompress`.
+
+### 2. End-to-end trace of `McAvcYcData+0x36` (`YcBitDepth`) into `Imola`
+
+1. **`enc/sfmc_enc_codec_video.cpp` (`0x636898d0`, called by `0x6368b7f4` `VIDEO_ENC_OPEN` & `0x6368bda8` `VIDEO_ENC_START`):**
+   - `0x63689904`: reads `[r1, #0x2f]` (`YcCompress`), keeps `{1, 2, 3}` else clamps to `0` -> `[r4, #0x18]` (`open_param+0x54` / `start_param+0x44`, `input_image_compress`).
+   - `0x63689918`: reads `[r1, #0x36]` (`YcBitDepth`), clamps nonzero to `1` -> `[r4, #0x14]` (`open_param+0x50` / `start_param+0x40`, `input_image_bit_depth`, logged in `0x6368a5c0`, `0x63a0a7d0`, and `0x63a0ae9c`).
+   - `0x63689922`: **hardcodes `0` -> `[r4, #0x1c]`** (`open_param+0x58` / `start_param+0x48`, `input_image_chroma`).
+2. **`TSKVIDENC` (`0x63a0bef4 -> 0x63d681b6 -> 0x63a0c114`) -> `enc/imola_enc_state.cpp`:**
+   - `action_open_command` (`0x639f45c4 -> 0x639f1e78`) copies `0x88` bytes of `open_param` into `m_open_param` (`[r4+0x6e4..0x76c]`) and matches the `create_ch` ROM table (`0x63e389d8`, `168` rows, `0x28` B/row) plus `create_imola_enc_start_param` ROM tables using only 7 keys: `(stream_type, picture_width, picture_height, coding_frame_rate, input_scan_mode, picture_quality, input_frame_rate)`. `m_open_param+0x50` (`[r4+0x734]`) is never read.
+   - `action_start_command` (`0x639f599c -> 0x63d5c088 -> 0x639f12bc`) copies `0x74` bytes of `start_param` into `m_start_param` (`[r5+0x76c..0x7e0]`).
+   - Inside `create_imola_enc_start_param` (`0x639f12bc`), `input_image_bit_depth` (`[r5+0x7ac]`) is used **only** to choose the input YC buffer pixel format **`InputFormat` (`[r4+0x50]`)** alongside `(input_image_compress [r5+0x7b0], input_image_chroma [r5+0x7b4])` (`0x639f1374..0x639f149c`):
+     - When `compress == 0` and **`chroma == 0`** (hardcoded by `0x63689922`), `0x639f1380 -> 0x639f13b6` sets `InputFormat = 6` **without reading `input_image_bit_depth`**.
+     - `input_image_bit_depth` (`0` or `1`) is read only when `compress == 0 & chroma == 1` (`InputFormat = bit_depth + 4`), `compress == 2` (`InputFormat = bit_depth`), or `compress == 3` (requires `bit_depth == 1`, else `'InputFormat err'`).
+   - **Encoded bitstream `Profile`, `Level`, `ChromaFormat`, and `BitDepth` (`start_ipc+0x88..0x248`) are never computed from `YcBitDepth` / `input_image_bit_depth`**: `0x639f15d8..0x639f1dc4` copies them verbatim from the static ROM table selected at `VIDEO_ENC_OPEN` (`0x639f1e78`) and sends them via `ImolaEncStart` (`0x639e09b0`) -> `0x639e4498` -> `0x639fc0be` -> `0x639fcaa4`.
+
+### 3. Static `Imola` ROM Codec Tables & Reachability (`enc/imola_enc_param.cpp`)
+
+`0x639fd398` decodes `stream_type` (`0..0x16`) via `tbb [pc, r0]` (`0=MP4`, `1=AVCHD`, `4=XAVCS_MP4`, `5=XAVC_MXF_L`, `6=MPEG2_HD422_MXF`, `7=MPEG2_HD420_MXF`, `14=HEVC_MP4`, `17=STREAMING_AVC_BSF`, `20=XAVC_PROXY_AVC`, `22=UNKNOWN`).
+
+| Table | ROM VA & Stride | Rows | `stream_type` Coverage | Observed `Profile`, `Level`, `ChromaFormat`, `BitDepth` (`ImolaEncStart`) |
+|---|---|---|---|---|
+| **Table 1 (AVC)** | `0x63e34054` (`0x64` B) | 148 | `0` (19), `1` (14), `4` (37), `5` (29), `17` (39), `20` (10) | **`st=4` (`XAVCS_MP4`, all 37 rows)**: **`Profile=100` (High), `Level=40/41/42/51`, `ChromaFormat=1` (4:2:0), `BitDepth=0` (8-bit)** (same 8-bit 4:2:0 across `st=0,1,17,20` and `st=5` 4K rows `[37..42]`).<br>**`st=5` (`XAVC_MXF_L`) rows `[43..65]` (`1920x1080`, `1920x540`, `1280x720`)**: **`Profile=122` (High 4:2:2), `Level=41/42`, `ChromaFormat=2` (4:2:2), `BitDepth=1` (10-bit)**. |
+| **Table 2 (HEVC)** | `0x63e33e74` (`0x60` B) | 4 | `14` (`HEVC_MP4`) | `3840x2160` & `1920x1080`: **`Profile=1` (Main), `Level=156` (5.2), `TierFlag=0`, `ChromaFormat=1` (4:2:0), `BitDepth=0` (8-bit)**. |
+| **Table 3 (MPEG-2)** | `0x63e338e0` (`0x54` B) | 16 | `6` (`MPEG2_HD422_MXF`), `7` (`MPEG2_HD420_MXF`) | MPEG-2 MXF configs (`CodecType=0`). |
+
+- **Reachability on A7 III:** Generic switch wrappers `0x63689420` (called only at `0x6368b8b8` in `0x6368b7f4`) and `0x636b1436` (`sfmc_enc_timing.cpp`) contain `case` arms mapping input `fileformat=6` -> `st=5` (`XAVC_MXF_L`) and `0xf` -> `st=14` (`HEVC_MP4`). However, PIC-reference scans across `av-cam.bin` find **zero code references** to `'XAVC_MXF_L'`, `'HEVC_MP4'`, or the enum label `'220_422_10BIT'` (`0x63ebfb97`, part of the shared codec debug string block `0x63ebfb00..0x63ebfc3d`) outside the enum printers (`0x639fd398`), confirming that Table 1 rows `[43..65]` (`High 4:2:2` / 10-bit) and Table 2 (`HEVC_MP4`) are shared Sony Imola/VDF platform table entries rather than active A7 III consumer recording paths.
+
+> **THIS BULLET'S ARGUMENT IS WITHDRAWN — see "Wave 21" below.** The string-reference scan has no
+> discriminating power: the **active** format label `'XAVCS_MP4'` has exactly the same reference
+> profile (2 `picmap` refs, both in the enum printers `0x639fd398` and `0x639fda4c`) as the dormant
+> `'XAVC_MXF_L'`. A method that treats the camera's real recording format as indistinguishable from
+> a dormant one cannot establish dormancy. The **conclusion** about `st=4` survives on better
+> evidence that is already in Table 1 above — all `37/37` `st=4` rows are `Profile=100,
+> ChromaFormat=1, BitDepth=0` — but the reachability of `st=5` is **open**, not settled. Wave 21
+> §3 says what would settle it. Everything else in Wave 20 was independently verified and stands.
+
+### Open after Wave 20
+
+| Item | State |
+|---|---|
+| `SSYC` Entry 0 `+0x36` identity (`YcBitDepth`) & downstream `Imola` consumer trace | **closed statically** (`dataflowInfraFramework.so` `0x235f3` + `av-cam.bin` `sfmc`/`TSKVIDENC`/`imola` end-to-end) |
+| Active `XAVCS_MP4` (`st=4`) 10-bit or 4:2:2 encoder config | **negative** — all `37/37` rows are `Profile=100, ChromaFormat=1, BitDepth=0`; only dormant `st=5` (`XAVC_MXF_L`) HD/FHD rows `[43..65]` carry `Profile=122, ChromaFormat=2, BitDepth=1` |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | **open — deferred to a non-Antigravity / third-agent session per Q3** |
+| Remaining Wave 19 tool-scope limits (`picxref` reg-indexed `add`; `recscan copies` inline `ldm`/`stm`) | **known limits** |
+
+(Superseded by "Open after Wave 21" at the end of this file.)
+
+---
+
+## Wave 21 — independent audit of Wave 20: four claims confirmed, one argument withdrawn
+
+Wave 20 is the first wave to bring evidence from outside `av-cam.bin`, and it answers a question
+open since wave 2. This wave re-derives its load-bearing claims from the bytes, without reusing
+its offsets or its tooling, and reports one defect.
+
+**Verdict: the identification of `+0x36` and the whole downstream trace hold up exactly. The
+`st=5` reachability argument does not, because its method cannot tell the camera's active
+recording format from a dormant one.**
+
+### S1 — `McAvcYcData+0x36` is `YcBitDepth`: confirmed, with a self-check on the mapping
+
+`D:\a7iii\nflasha15_ext\lib\dataflowInfraFramework.so` exists (168,056 bytes, SHA-256
+`ad77c2ffd1497d919b401c0d8582eb5fad4c0cf807e109e1ec3fa87adc389780`), is an ELF32 ARM shared
+object with 26 sections, and carries a **`.dynsym` of 1,394 entries** (there is no `.symtab`, so
+"unstripped" means exported symbols only — which is enough here). Parsed as data, never executed.
+
+All four cited symbols verify to the instruction:
+
+| Symbol | VA | Body |
+|---|---|---|
+| `C_DataflowInfra_Entry_ImageSizeInfo::SetData_YcCompress(uchar)` | `0x2356f` | `strb.w r1,[r0,#0x43]` |
+| `…::SetData_StripWidth(ushort)` | `0x235dd` | `strh.w r1,[r0,#0x48]` |
+| `…::SetData_YcBitDepth(uchar)` | `0x235f3` | **`strb.w r1,[r0,#0x4a]`** |
+| `…::GetData_YcBitDepth(uchar*)` | `0x235fd` | `ldrb.w r3,[r0,#0x4a]` |
+| `…::SetData_CamFreqCharH(ushort)` | `0x23609` | `strh.w r1,[r0,#0x4c]` |
+
+Wave 20's `E = payload_off + 0x14` header offset is not asserted here on trust — it **checks
+itself**. Under that mapping `SetData_YcCompress` lands at `0x43 - 0x14 = 0x2f`, which is
+independently known from `av-cam.bin` to be the comp byte: it is what the codec reads at
+`0x63689904` and what three VDF handlers write (Wave 18 S5–S6). An offset convention that is
+forced to agree with an already-established field on the same structure is a positive control on
+itself. The same mapping gives `0x4a - 0x14 = 0x36` and `0x48 - 0x14 = 0x34`.
+
+**So the field is named, for the first time in the project: `McAvcYcData+0x36` is `YcBitDepth`.**
+
+### S2 — why sixteen waves found no writer: the setter was never linked in
+
+The `Entry_ImageSizeInfo` setter block in `av-cam.bin` is a run of trivial two-instruction
+setters, and it simply stops short. Disassembled here:
+
+```
+0x63d8cf04  strb.w r1,[r0,#0x42]
+0x63d8cf0e  strb.w r1,[r0,#0x43]      ; YcCompress  -- same offset as the .so's setter
+0x63d8cf18  strb.w r1,[r0,#0x44]
+0x63d8cf22  strb.w r1,[r0,#0x45]
+0x63d8cf2c  strb.w r1,[r0,#0x46]
+0x63d8cf36  strb.w r1,[r0,#0x47]
+0x63d8cf40  strh.w r1,[r0,#0x48]      ; StripWidth -- the LAST setter
+0x63d8cf4a  push {r3,r4,r7,lr}        ; a different function begins
+```
+
+There is **no setter for `+0x4a`**. The `+0x43` setter matches the `.so` offset-for-offset, so the
+two binaries hold the same class with the same layout and `av-cam.bin` is two fields short.
+
+This is the mechanism behind every depth-byte negative in waves 2 through 18. The field is not
+missing a *caller*; the accessor method does not exist in this binary. A negative that had been
+suspicious for sixteen waves is now explained rather than merely re-confirmed — and it retroactively
+justifies the Wave 17/18 positive controls, which were finding the neighbour precisely because the
+neighbour's setter *is* linked.
+
+### S3 — the downstream trace: confirmed, and one nuance worth keeping
+
+Re-disassembled at `0x636898d0`:
+
+```
+0x63689904  ldrb.w r3,[r1,#0x2f]   ; YcCompress
+0x63689908  cmp r3,#2 / #3 / #1 ; movne r3,#0
+0x63689916  str r3,[r4,#0x18]      ; input_image_compress
+0x63689918  ldrb.w r3,[r1,#0x36]   ; YcBitDepth
+0x6368991c  cbz r3 ; movs r3,#1    ; clamp nonzero -> 1
+0x63689920  str r3,[r4,#0x14]      ; input_image_bit_depth
+0x63689922  movs r3,#0
+0x63689924  str r3,[r4,#0x1c]      ; input_image_chroma -- HARDCODED 0
+```
+
+And the `InputFormat` selection at `0x639f1374`:
+
+```
+0x639f1374  ldr.w r7,[r5,#0x7b0]   ; compress
+0x639f137a  bne 0x639f13fc         ; compress != 0 -> other arms
+0x639f137c  ldr.w r3,[r5,#0x7b4]   ; chroma
+0x639f1382  bne 0x639f13b6         ; chroma != 1 -> skip the bit_depth load entirely
+0x639f1384  ldr.w r3,[r5,#0x7ac]   ; bit_depth   <-- reached ONLY when chroma == 1
+0x639f138e  adds r3,#4             ; InputFormat = bit_depth + 4
+0x639f13b6  cbnz r3,0x639f13c8     ; r3 = chroma; != 0 -> 'InputFormat err'
+0x639f13b8  adds r3,#6             ; chroma == 0 -> InputFormat = 6
+0x639f13ba  strb.w r3,[r4,#0x50]
+```
+
+Confirmed: with `chroma` hardcoded to 0 and `compress == 0`, `[r5,#0x7ac]` is **never loaded**, so
+`YcBitDepth` does not influence `InputFormat` on that path.
+
+**The nuance, which Wave 20 states correctly and which should not be lost in summary:** `compress`
+is *not* hardcoded — it comes from `YcCompress`, which the codec admits as `{1,2,3}`. On
+`compress == 2` and `compress == 3` the bit-depth value **is** read (`compress == 3` even requires
+it to be 1). So "the depth byte is ignored" is true of the uncompressed path, not unconditionally.
+What is unconditional is the stronger point: output `Profile` / `Level` / `ChromaFormat` /
+`BitDepth` are copied verbatim from the ROM table chosen at `VIDEO_ENC_OPEN` and are never computed
+from `YcBitDepth` at all.
+
+### S4 — the Imola AVC ROM table: confirmed, columns located independently
+
+Rather than take Wave 20's field offsets, the columns at `0x63e34054` (148 rows × `0x64`) were
+located by search: the only byte column whose values all lie in the H.264 `profile_idc` set is
+`+0x25`, and the only column that is a subset of the documented `stream_type` values is `+0x00`.
+That fixes the layout as `stream_type` at `+0x00` and `Profile, Level, ChromaFormat, BitDepth` at
+`+0x25..+0x28`. Row counts per `stream_type` then match Wave 20 exactly: `st=0` 19, `st=1` 14,
+`st=4` **37**, `st=5` **29**, `st=17` 39, `st=20` 10.
+
+| `stream_type` | rows | `Profile` | `ChromaFormat` | `BitDepth` |
+|---|---|---|---|---|
+| `4` `XAVCS_MP4` (the active format) | 0–36, all **37** | `0x64` = 100 High | `1` (4:2:0) | **`0` (8-bit)** |
+| `5` `XAVC_MXF_L` 4K rows | 37–42 | `0x64` = 100 | `1` | `0` |
+| `5` `XAVC_MXF_L` HD/FHD rows | **43–65** (23 rows) | **`0x7a` = 122 High 4:2:2** | **`2` (4:2:2)** | **`1` (10-bit)** |
+| `0`, `17`, `20` | — | `0x4d` = 77 Main | `1` | `0` |
+| `1` `AVCHD` | — | `0x64` = 100 | `1` | `0` |
+
+**Uniformity on the active format is the real result here**, and it needs no string scan: every one
+of the 37 `st=4` rows is 8-bit 4:2:0, so whatever selects a row for `XAVCS_MP4` cannot reach a
+10-bit or 4:2:2 configuration. That is a complete negative over the row space, from the bytes.
+
+### S5 — the withdrawn argument: the reachability scan has no discriminating power
+
+Wave 20 §3's last bullet infers dormancy of `st=5`/`st=14` from finding "zero code references" to
+`'XAVC_MXF_L'`, `'HEVC_MP4'` and `'220_422_10BIT'` outside the enum printers. No positive control
+was stated for that scan, and R10 requires one on the same channel. The control is obvious and
+available: **`'XAVCS_MP4'` is the format the A7 III actually records in.** Running the same scan on
+it:
+
+| Label | string VA | `picmap` refs | referencing functions |
+|---|---|---|---|
+| **`XAVCS_MP4` (ACTIVE)** | `0x63f5aaa7` | **2** | `0x639fd398`, `0x639fda4c` |
+| `XAVC_MXF_L` (dormant) | `0x63f5aab1` | **2** | `0x639fd398`, `0x639fda4c` |
+| `HEVC_MP4` (dormant) | `0x63f5ab10` | 2 | `0x639fd398`, `0x639fda4c` |
+| `MPEG2_HD422_MXF` (dormant) | `0x63f5aabc` | 2 | `0x639fd398`, `0x639fda4c` |
+| `AVCHD` | `0x63f5aaa1` | 2 | `0x639fd398`, `0x639fda4c` |
+| `220_422_10BIT` | `0x63ebfb97` | 2 | `0x636a92e0`, `0x639fd4d0` |
+
+**The active format is indistinguishable from the dormant ones: identical reference count, identical
+pair of owning functions.** The scan therefore supports nothing about dormancy, and the bullet's
+argument is withdrawn in place. (Its factual content is sound as far as it goes — `220_422_10BIT`'s
+`0x636a954a` reference, which Wave 20 placed "outside the enum printers", sits in a run of
+`ldr r0,[pc]; add r0,pc; bx lr` label getters inside `0x636a92e0`, i.e. a third printer. So the
+*observation* was right; only the inference from it fails.)
+
+The deeper reason the method cannot work: in this image these labels are debug/enum text consumed
+only by printers, so reference counts measure **how many printers name a format**, not whether any
+code path selects it. Format selection travels as the small integer `stream_type`, never as its
+name.
+
+**What would actually settle it.** Wave 20 already identified the right place and then argued past
+it: the `case` arms in `0x63689420` and `0x636b1436` that map input `fileformat` to `stream_type`
+(`fileformat=6 -> st=5`, `0xf -> st=14`). The question is whether any reachable caller can present
+`fileformat` 6 or 0xf. That is a value-provenance question for the `fileformat` argument —
+`ptrslice`'s backward-slice shape, with `depth_exceeded` reported distinctly — not a string scan.
+
+Two measurements for whoever takes this, both verified here:
+
+- `0x63689420` is a real function (`size=278`, `callers=['0x6368b7f4']`) with **exactly one call
+  site**, `0x6368b8b8`, re-checked with the caller census capped at `0x8000` and with
+  `0x63be589c -> 0x6392651c` as a passing positive control in the same run. The slice is narrow.
+- **`0x636b1436` is not a function.** It is **absent from `functions.json`** and sits *inside*
+  `0x636b12e4` (`size=1174`, `0x636b12e4..0x636b177a`), one of the `sfmc_enc_timing` closure roots.
+  A caller census on it returns 0 and that number is meaningless — this is R3 (site address vs
+  function address) presenting itself one more time, and it was caught here only by checking
+  containment before believing the zero. Slice `0x636b12e4`'s own `fileformat` parameter instead;
+  it has `callers=[]` and is reached through the `sfmc_enc_timing` vtable `0x646a8648`, so its
+  provenance runs through stored pointers, not `BL` edges.
+
+### S6 — what this changes
+
+Nothing in Wave 20's headline survives on weaker footing than Wave 20 claimed, except `st=5`
+reachability. Restating the 10-bit question as it now stands:
+
+1. **What the field is:** `YcBitDepth`. Settled (S1), by external symbol evidence with a
+   self-consistent mapping check.
+2. **Why no writer exists in this image:** the `SetData_YcBitDepth` accessor was never linked into
+   `av-cam.bin`. Settled (S2). This supersedes "no writer found" as the explanation — the earlier
+   negatives were correct and now have a cause.
+3. **Whether the value could matter if written:** not on the uncompressed path (`InputFormat = 6`
+   without reading it); and never for the output bitstream's `Profile`/`BitDepth`, which come from
+   ROM. Settled (S3).
+4. **Whether the active recording format has any 10-bit/4:2:2 configuration at all:** no — all
+   `37/37` `st=4` rows are 8-bit 4:2:0. Settled (S4), and this is the strongest single fact in the
+   chain.
+5. **Whether the dormant 10-bit `st=5` rows are reachable:** **open.** Wave 20's argument is
+   withdrawn; S5 names the method that would decide it.
+
+`"HARDWARE-WALLED (closed)"` should **not** be restored. The accurate statement is now narrower and
+better supported than either the original claim or its wave-15 downgrade: *the A7 III's active
+encoder configuration space contains no 10-bit or 4:2:2 entry, and the firmware cannot populate the
+bit-depth field because the accessor that writes it is absent from this binary.*
+
+### Open after Wave 21
+
+| Item | State |
+|---|---|
+| `McAvcYcData+0x36` identity | **closed** — `YcBitDepth` (Wave 20 §1, re-verified Wave 21 S1) |
+| Why `+0x36` has no writer in `av-cam.bin` | **closed** — `SetData_YcBitDepth` not linked into this binary (S2) |
+| Downstream effect of `input_image_bit_depth` | **closed** — `InputFormat` only, and not on the uncompressed path; never the output profile (S3) |
+| Active `st=4` 10-bit / 4:2:2 configuration | **closed, negative** — `37/37` rows 8-bit 4:2:0 (S4) |
+| **Reachability of dormant `st=5` / `st=14` rows** | **OPEN** — Wave 20's string-scan argument withdrawn (S5). Decide by slicing `fileformat` provenance into `0x63689420` (one call site, `0x6368b8b8`) and `0x636b1436` |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| Verdict B (`hsrec_time` `+0x110`) | closed statically (Wave 19 Q2) |
+| P7 (`LC::SCAN_TIMEOUT` flag and reason `0xa`) | closed (Wave 19 Q5) |
+| Waves 1–5 re-audit, waves 10–15 reconciliation, size-4 soundness | closed (Wave 19 Q1/Q2) |
+| `recscan copies` misses inline `ldm`/`stm` copies | known limit — **note this also bounds Wave 17 S3's "only 13 calls copy/fill `0xd0` bytes"**, which used the same `COPY_FNS` method |
+| `picxref` register-indexed `add rD,rS,rIdx` | known limit (Wave 19) |
