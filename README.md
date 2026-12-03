@@ -1,5 +1,7 @@
 # A7 III (ILCE-7M3, fw 4.04) — Reverse-Engineering & Test Kit
 
+** This branch was merged into main on 12/3/26, further changes will be pushed there first.
+
 Working fork and reverse-engineering notes built on top of **[ArcaneLantern/a7iii-open-gate-test](https://github.com/ArcaneLantern/a7iii-open-gate-test)**.
 
 > **Credits:** All base USB/service tooling (`CT1`, `K1`, `K2` / `m3og`), helper ELF build pipeline, SHA-256 pinning, and open-gate test kits (`v1`–`v14`, `test1`–`test17`) are by **ArcaneLantern** ([`arcanelantern/a7iii-open-gate-test`](https://github.com/ArcaneLantern/a7iii-open-gate-test)). See [`PROVENANCE.json`](PROVENANCE.json) and [`LICENSE`](LICENSE) for upstream attribution.
