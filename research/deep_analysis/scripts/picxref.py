@@ -46,13 +46,10 @@ WIDTH = {"ldrb": 1, "strb": 1, "ldrsb": 1,
 
 CALLER_SAVED = ("r0", "r1", "r2", "r3", "r12", "ip")
 
-# Per-function decode cap. structural_map.py mis-sizes some entries badly (one claims 6.6 MB),
-# so an unbounded decode would grind through data; but the cap also hides the tail of genuinely
-# large functions -- 0x639526ac is 11,206 bytes, of which 3,014 were never decoded before this
-# became visible. 70 entries exceed the old 8,192 default. Override with --cap to measure the
-# exposure rather than assume it; a conclusion drawn at one cap should be re-checked at a higher
-# one before it is called a negative.
-CAP = 8192
+# Per-function decode cap. After Wave 16 P1 rebuilt functions.json with CFG extents, the largest
+# function is 20,712 bytes (15 entries exceed 8,192). Default 0x10000 covers every function in the
+# image; --cap remains available to override.
+CAP = 0x10000
 
 
 def load():
@@ -74,12 +71,11 @@ def md_thumb():
 
 
 def funcs_index():
-    """Function list, collapsing the spurious +2 duplicate entries in functions.json.
+    """Function list, collapsing any overlapping +2/+4/+6 duplicate entries in functions.json.
 
-    structural_map.py anchors on `push {...,lr}`, so a function whose prologue loads a literal
-    before the push is recorded twice: once at the true start and once 2-6 bytes later. Scanning
-    both double-counts formations and, worse, the later anchor misses the `ldr`/`add pc` pair that
-    establishes the base. Keep the lowest start of each cluster.
+    A genuine 2-byte `bx lr` stub or 4-byte `movs r0,#1; bx lr` stub followed immediately by
+    another function at +2/+4 is NOT a duplicate; only collapse when the earlier entry's
+    extent covers the later start (`size > d`).
     """
     fl = json.load(open(os.path.join(R, "functions.json")))
     byva = {}
@@ -87,7 +83,7 @@ def funcs_index():
         byva[int(f["va"], 16)] = f
     keep, dropped = [], 0
     for va in sorted(byva):
-        if any(va - d in byva for d in (2, 4, 6)):
+        if any(va - d in byva and byva[va - d].get("size", 0) > d for d in (2, 4, 6)):
             dropped += 1
             continue
         keep.append(byva[va])
@@ -142,110 +138,129 @@ def stem(m):
     return m.split(".")[0]
 
 
-def analyse(img, f, md, want=None, getters=None):
+def analyse(img, f, md, want=None, getters=None, md_lite=None, all_anchors=None):
     """Resolve PC-relative targets in one function; report offsets applied to the holding reg.
 
-    Returns list of dicts: {target, add_site, accesses:[{op,width,offset,site}]}. An offset of
-    None means the displacement is register-indexed or otherwise not statically known; such an
-    access proves the base is dereferenced but says nothing about which field.
+    Walks CFG code spans (skipping inline literal pools and tbb/tbh jump tables) so disassembly
+    never truncates mid-function on embedded data (e.g. 0x639526ac).
     """
+    from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
     from capstone.arm import ARM_OP_MEM, ARM_OP_REG, ARM_OP_IMM
+    sys.path.insert(0, R)
+    from structural_map import trace_cfg_lite, CODE_END
+
     va, sz = int(f["va"], 16), min(f.get("size") or 0, CAP)
     off = va - BASE
     if sz <= 0 or off < 0 or off + sz > len(img):
         return []
+    if md_lite is None:
+        md_lite = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
+        md_lite.detail = False
+    mv = memoryview(img)
+    hard_stop = min(CODE_END, va + sz)
+    _, _, _, _, _, spans = trace_cfg_lite(md_lite, img, mv, va, hard_stop, all_anchors or set())
+    if not spans:
+        spans = [(va, hard_stop)]
+    spans.sort()
+
     # holds: reg -> (record, accumulated displacement);  pend: reg -> literal value
     pend, holds, out = {}, {}, []
     getters = getters or {}
+    seen_addr = set()
 
     def record(rec, disp, op, width, offset, site):
         rec["accesses"].append({"op": op, "width": width, "site": site,
                                 "offset": None if offset is None else disp + offset})
 
-    for x in md.disasm(img[off:off + sz], va):
-        m, ops = x.mnemonic.lower(), x.operands
-        st = stem(m)
-        try:
-            written = {md.reg_name(r) for r in x.regs_access()[1]}
-        except Exception:
-            written = set()
+    for b_start, b_end in spans:
+        pend.clear()
+        for x in md.disasm(mv[b_start - BASE:b_end - BASE], b_start):
+            if x.address in seen_addr:
+                continue
+            seen_addr.add(x.address)
+            m, ops = x.mnemonic.lower(), x.operands
+            st = stem(m)
+            try:
+                written = {md.reg_name(r) for r in x.regs_access()[1]}
+            except Exception:
+                written = set()
 
-        # ---- 1. record memory accesses against the PRE-instruction state ----
-        if (st.startswith("ldr") or st.startswith("str")) and len(ops) > 1 \
-                and ops[1].type == ARM_OP_MEM:
-            b = md.reg_name(ops[1].mem.base)
-            if b in holds:
-                rec, disp = holds[b]
-                # a register-indexed access has no statically known field offset
-                idx = ops[1].mem.index
-                record(rec, disp, m, WIDTH.get(st, 4),
-                       None if idx else ops[1].mem.disp, x.address)
-                if st in ("ldrd", "strd"):
-                    record(rec, disp, m, 4,
-                           None if idx else ops[1].mem.disp + 4, x.address)
-        elif st in ("ldm", "ldmia", "ldmdb", "stm", "stmia", "stmdb", "push", "pop") \
-                and ops and ops[0].type == ARM_OP_REG:
-            b = md.reg_name(ops[0].reg)
-            if b in holds and b not in ("sp",):
-                rec, disp = holds[b]
-                for i in range(1, len(ops)):
-                    record(rec, disp, m, 4, 4 * (i - 1), x.address)
+            # ---- 1. record memory accesses against the PRE-instruction state ----
+            if (st.startswith("ldr") or st.startswith("str")) and len(ops) > 1 \
+                    and ops[1].type == ARM_OP_MEM:
+                b = md.reg_name(ops[1].mem.base)
+                if b in holds:
+                    rec, disp = holds[b]
+                    # a register-indexed access has no statically known field offset
+                    idx = ops[1].mem.index
+                    record(rec, disp, m, WIDTH.get(st, 4),
+                           None if idx else ops[1].mem.disp, x.address)
+                    if st in ("ldrd", "strd"):
+                        record(rec, disp, m, 4,
+                               None if idx else ops[1].mem.disp + 4, x.address)
+            elif st in ("ldm", "ldmia", "ldmdb", "stm", "stmia", "stmdb", "push", "pop") \
+                    and ops and ops[0].type == ARM_OP_REG:
+                b = md.reg_name(ops[0].reg)
+                if b in holds and b not in ("sp",):
+                    rec, disp = holds[b]
+                    for i in range(1, len(ops)):
+                        record(rec, disp, m, 4, 4 * (i - 1), x.address)
 
-        # ---- 2. compute the binding this instruction creates, from the pre-state ----
-        new_hold = new_pend = None
-        if st.startswith("ldr") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
-                and md.reg_name(ops[1].mem.base) == "pc":
-            t = ((x.address + 4) & ~3) + ops[1].mem.disp
-            o2 = t - BASE
-            if 0 <= o2 <= len(img) - 4:
-                new_pend = (md.reg_name(ops[0].reg), struct.unpack_from("<I", img, o2)[0])
-        elif st.startswith("add") and ops and len(ops) >= 2 \
-                and any(o.type == ARM_OP_REG and md.reg_name(o.reg) == "pc" for o in ops):
-            rd = md.reg_name(ops[0].reg)
-            if rd in pend:
-                tgt = (pend[rd] + x.address + 4) & 0xFFFFFFFF
-                rec = {"target": tgt, "add_site": x.address, "accesses": []}
-                out.append(rec)
-                new_hold = (rd, (rec, 0))
-        elif st in ("mov", "movs") and len(ops) == 2 and ops[1].type == ARM_OP_REG:
-            s = md.reg_name(ops[1].reg)
-            if s in holds:
-                new_hold = (md.reg_name(ops[0].reg), holds[s])
-        elif st in ("add", "adds", "sub", "subs") and len(ops) == 3 \
-                and ops[1].type == ARM_OP_REG and ops[2].type == ARM_OP_IMM:
-            s = md.reg_name(ops[1].reg)
-            if s in holds:
-                rec, disp = holds[s]
-                sign = -1 if st.startswith("sub") else 1
-                new_hold = (md.reg_name(ops[0].reg), (rec, disp + sign * ops[2].imm))
-        elif st in ("add", "adds", "sub", "subs") and len(ops) == 2 \
-                and ops[1].type == ARM_OP_IMM:
-            rd = md.reg_name(ops[0].reg)
-            if rd in holds:
-                rec, disp = holds[rd]
-                sign = -1 if st.startswith("sub") else 1
-                new_hold = (rd, (rec, disp + sign * ops[1].imm))
+            # ---- 2. compute the binding this instruction creates, from the pre-state ----
+            new_hold = new_pend = None
+            if st.startswith("ldr") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
+                    and md.reg_name(ops[1].mem.base) == "pc":
+                t = ((x.address + 4) & ~3) + ops[1].mem.disp
+                o2 = t - BASE
+                if 0 <= o2 <= len(img) - 4:
+                    new_pend = (md.reg_name(ops[0].reg), struct.unpack_from("<I", img, o2)[0])
+            elif st.startswith("add") and ops and len(ops) >= 2 \
+                    and any(o.type == ARM_OP_REG and md.reg_name(o.reg) == "pc" for o in ops):
+                rd = md.reg_name(ops[0].reg)
+                if rd in pend:
+                    tgt = (pend[rd] + x.address + 4) & 0xFFFFFFFF
+                    rec = {"target": tgt, "add_site": x.address, "accesses": []}
+                    out.append(rec)
+                    new_hold = (rd, (rec, 0))
+            elif st in ("mov", "movs") and len(ops) == 2 and ops[1].type == ARM_OP_REG:
+                s = md.reg_name(ops[1].reg)
+                if s in holds:
+                    new_hold = (md.reg_name(ops[0].reg), holds[s])
+            elif st in ("add", "adds", "sub", "subs") and len(ops) == 3 \
+                    and ops[1].type == ARM_OP_REG and ops[2].type == ARM_OP_IMM:
+                s = md.reg_name(ops[1].reg)
+                if s in holds:
+                    rec, disp = holds[s]
+                    sign = -1 if st.startswith("sub") else 1
+                    new_hold = (md.reg_name(ops[0].reg), (rec, disp + sign * ops[2].imm))
+            elif st in ("add", "adds", "sub", "subs") and len(ops) == 2 \
+                    and ops[1].type == ARM_OP_IMM:
+                rd = md.reg_name(ops[0].reg)
+                if rd in holds:
+                    rec, disp = holds[rd]
+                    sign = -1 if st.startswith("sub") else 1
+                    new_hold = (rd, (rec, disp + sign * ops[1].imm))
 
-        # ---- 3. invalidate every register this instruction writes ----
-        for w in written:
-            holds.pop(w, None)
-            pend.pop(w, None)
-        if st.startswith(("bl", "blx")):
-            for w in CALLER_SAVED:
+            # ---- 3. invalidate every register this instruction writes ----
+            for w in written:
                 holds.pop(w, None)
                 pend.pop(w, None)
-            # a getter thunk returns a PIC base in r0
-            if ops and ops[0].type == ARM_OP_IMM and ops[0].imm in getters:
-                rec = {"target": getters[ops[0].imm], "add_site": x.address,
-                       "via_getter": ops[0].imm, "accesses": []}
-                out.append(rec)
-                holds["r0"] = (rec, 0)
+            if st.startswith(("bl", "blx")):
+                for w in CALLER_SAVED:
+                    holds.pop(w, None)
+                    pend.pop(w, None)
+                # a getter thunk returns a PIC base in r0
+                if ops and ops[0].type == ARM_OP_IMM and ops[0].imm in getters:
+                    rec = {"target": getters[ops[0].imm], "add_site": x.address,
+                           "via_getter": ops[0].imm, "accesses": []}
+                    out.append(rec)
+                    holds["r0"] = (rec, 0)
 
-        # ---- 4. apply the new binding ----
-        if new_hold:
-            holds[new_hold[0]] = new_hold[1]
-        if new_pend:
-            pend[new_pend[0]] = new_pend[1]
+            # ---- 4. apply the new binding ----
+            if new_hold:
+                holds[new_hold[0]] = new_hold[1]
+            if new_pend:
+                pend[new_pend[0]] = new_pend[1]
 
     return [r for r in out if want is None or r["target"] == want]
 
@@ -267,11 +282,15 @@ def cmd_getters():
 
 
 def cmd_owners(val):
+    from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
     img, md, fl, byva, dropped, getters = setup()
+    md_lite = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
+    md_lite.detail = False
+    all_anchors = set(byva)
     v = int(val, 0)
     hits = []
     for f in fl:
-        for r in analyse(img, f, md, want=v, getters=getters):
+        for r in analyse(img, f, md, want=v, getters=getters, md_lite=md_lite, all_anchors=all_anchors):
             hits.append((int(f["va"], 16), r["add_site"], r.get("via_getter")))
     print(f"target {hx(v)}: referenced by {len(hits)} site(s)")
     for fn, site, via in hits:
@@ -284,11 +303,15 @@ def cmd_owners(val):
 
 
 def cmd_base(val, reads_only=False, no_getters=False):
+    from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
     img, md, fl, byva, dropped, getters = setup(not no_getters)
+    md_lite = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
+    md_lite.detail = False
+    all_anchors = set(byva)
     v = int(val, 0)
     rows = []
     for f in fl:
-        for r in analyse(img, f, md, want=v, getters=getters):
+        for r in analyse(img, f, md, want=v, getters=getters, md_lite=md_lite, all_anchors=all_anchors):
             acc = [a for a in r["accesses"] if not reads_only or a["op"].startswith("ldr")]
             rows.append((int(f["va"], 16), r["add_site"], r.get("via_getter"), acc))
     nacc = sum(len(a) for _, _, _, a in rows)
@@ -377,8 +400,10 @@ def cmd_selftest():
     o6 = sorted(o for s, o, _, _, _ in a6 if s == 0x63be4514)
     gate("0x63be4514 ldm reads +0x228/+0x22c/+0x230",
          o6 == [0x228, 0x22c, 0x230], str([hex(x) for x in o6]))
-    # 7. the duplicate-entry collapse actually fired
-    gate("functions.json +2 duplicates collapsed", dropped > 0, f"{dropped} dropped")
+    # 7. no overlapping +2/+4/+6 duplicate entries (late push anchors collapsed cleanly)
+    gate("no overlapping +2/+4/+6 duplicates (0x63be58a2/0x63be50be absent)",
+         dropped == 0 and 0x63be58a2 not in byva and 0x63be50be not in byva,
+         f"{dropped} overlapping dropped")
 
     print(f"\n{'SELFTEST PASS' if not fails else 'SELFTEST FAIL: ' + ', '.join(fails)}")
     return 1 if fails else 0

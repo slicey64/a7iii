@@ -34,7 +34,7 @@ def hx(v):
     return "0x%08x" % v
 
 
-def iter_literal_loads(img, funcs, limit=None):
+def iter_literal_loads(img, funcs, limit=None, cap=0x10000):
     """Yield (site_va, literal_storage_va, literal_value) for every PC-relative load."""
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
     from capstone.arm import ARM_OP_MEM
@@ -43,7 +43,7 @@ def iter_literal_loads(img, funcs, limit=None):
     n = 0
     for f in funcs:
         va = int(f["va"], 16)
-        sz = min(f.get("size") or 0, 8192)
+        sz = min(f.get("size") or 0, cap)
         off = va - BASE
         if sz <= 0 or off < 0 or off + sz > len(img):
             continue
@@ -77,47 +77,86 @@ def cmd_build():
     print(f"wrote {OUT}")
 
 
+# Hand-verified (function_va, site_va, literal_value) triples recomputed from raw bytes:
+# pool_va = ((site_va + 4) & ~3) + disp, literal_value = u32_le(img[pool_va - BASE]).
+KNOWN_LOADS = [
+    (0x63be403c, 0x63be403c, 0x00a1b730),  # 09 4a: ldr r2,[pc,#0x24] -> pool 0x63be4064
+    (0x63be403c, 0x63be4044, 0x00b6f866),  # 08 4b: ldr r3,[pc,#0x20] -> pool 0x63be4068
+    (0x63be403c, 0x63be404c, 0x000049f8),  # 07 4a: ldr r2,[pc,#0x1c] -> pool 0x63be406c
+    (0x63be403c, 0x63be4056, 0x003a9266),  # 06 48: ldr r0,[pc,#0x18] -> pool 0x63be4070
+    (0x63be3f70, 0x63be3f72, 0x00a1b7fa),  # 0c 4d: ldr r5,[pc,#0x30] -> pool 0x63be3fa4
+    (0x63be3f70, 0x63be3f78, 0x00b6f932),  # 0b 4c: ldr r4,[pc,#0x2c] -> pool 0x63be3fa8
+    (0x63be3f70, 0x63be3f84, 0x000049f8),  # 09 48: ldr r0,[pc,#0x24] -> pool 0x63be3fac
+    (0x63be3f70, 0x63be3f96, 0x003a92e5),  # 06 48: ldr r0,[pc,#0x18] -> pool 0x63be3fb0
+    (0x63be4c70, 0x63be4c7c, 0x00b6ec32),  # 87 4d: ldr r5,[pc,#0x21c] -> pool 0x63be4e9c
+    (0x63be4c70, 0x63be4c90, 0x00a1aadc),  # 83 4b: ldr r3,[pc,#0x20c] -> pool 0x63be4ea0
+    (0x63be61c0, 0x63be61d8, 0x003a7b1a),  # 04 48: ldr r0,[pc,#0x10] -> pool 0x63be61ec
+    (0x63be61c0, 0x63be61da, 0x003adffd),  # 05 49: ldr r1,[pc,#0x14] -> pool 0x63be61f0
+    (0x6392651c, 0x63926520, 0x00030001),  # 19 48: ldr r0,[pc,#0x64] -> pool 0x63926588
+    (0x63bdf97c, 0x63bdf980, 0x00b5a318),  # 08 4a: ldr r2,[pc,#0x20] -> pool 0x63bdf9a4
+]
+
+
 def cmd_selftest():
-    """Positive control: the map must rediscover loads found independently, and must find the
-    literal pool entries of real functions. Exits nonzero on failure."""
+    """Known-answer gates against hand-verified (function, site, literal_value) triples."""
+    img = load_image()
+    funcs = json.load(open(os.path.join(R, "functions.json")))
+    byva = {int(f["va"], 16): f for f in funcs}
+    needed_funcs = sorted({fva for fva, _, _ in KNOWN_LOADS})
+
+    got_by_site = {}
+    bad_val = []
+    misaligned = []
+    for fva in needed_funcs:
+        f = byva.get(fva)
+        if not f:
+            sys.exit(f"SELFTEST FAIL: control function {hx(fva)} missing from functions.json")
+        for site, tgt, val in iter_literal_loads(img, [f]):
+            got_by_site[site] = (tgt, val)
+            if struct.unpack_from("<I", img, tgt - BASE)[0] != val:
+                bad_val.append((site, tgt, val))
+            if tgt % 4:
+                misaligned.append(tgt)
+
+    fails = []
+    for fva, site, want in KNOWN_LOADS:
+        got = got_by_site.get(site)
+        ok = got is not None and got[1] == want
+        print(f"  [{'PASS' if ok else 'FAIL'}] fn={hx(fva)} site={hx(site)} "
+              f"got={hx(got[1]) if got else None} want={hx(want)}")
+        if not ok:
+            fails.append(f"{hx(site)}")
+
+    # Negative controls: (1) non-load instruction site must not be reported as a load;
+    # (2) sentinel absent value 0xDEADBEEF must not appear in control results.
+    neg_site_absent = 0x63be4040 not in got_by_site
+    neg_val_absent = all(v != 0xDEADBEEF for _, v in got_by_site.values())
+    print(f"  [{'PASS' if neg_site_absent else 'FAIL'}] negative control: add@0x63be4040 not reported as load")
+    print(f"  [{'PASS' if neg_val_absent else 'FAIL'}] negative control: 0xDEADBEEF absent")
+    if not neg_site_absent:
+        fails.append("neg_site_0x63be4040")
+    if not neg_val_absent:
+        fails.append("neg_val_0xDEADBEEF")
+    if bad_val or misaligned:
+        fails.append("pool_invariant")
+
+    print("\nSELFTEST PASS" if not fails else f"\nSELFTEST FAIL: {', '.join(fails)}")
+    if fails:
+        sys.exit(1)
+
+
+def cmd_smoke():
+    """Fast 400-function structural sanity smoke test (not a known-answer selftest)."""
     img, funcs = load_image(), json.load(open(os.path.join(R, "functions.json")))
     sample = list(iter_literal_loads(img, funcs, limit=400))
     if len(sample) < 20:
-        sys.exit(f"SELFTEST FAIL: only {len(sample)} literal loads found in first 400 functions")
-
-    # 1. every reported storage address must really hold the reported value
-    bad_val = [(s, t, v) for s, t, v in sample
-               if struct.unpack_from("<I", img, t - BASE)[0] != v]
-    # 2. every load site must decode AS a pc-relative load when decoded from its own function start
-    #    (re-derive independently via a second pass over a different function subset)
-    idx = {s: (t, v) for s, t, v in sample}
-    again = {s: (t, v) for s, t, v in iter_literal_loads(img, funcs, limit=400)}
-    missing = [s for s in idx if s not in again]
-    mismatch = [s for s in idx if s in again and again[s] != idx[s]]
-    # 3. the literal target must lie within the image and be 4-byte aligned
+        sys.exit(f"SMOKE FAIL: only {len(sample)} literal loads in first 400 functions")
+    bad_val = [(s, t, v) for s, t, v in sample if struct.unpack_from("<I", img, t - BASE)[0] != v]
     misaligned = [t for _, t, _ in sample if t % 4]
-
-    print(f"sampled literal loads: {len(sample)}")
-    print(f"  storage-holds-value mismatches: {len(bad_val)}")
-    print(f"  not reproducible on second pass: {len(missing)}")
-    print(f"  value changed between passes:    {len(mismatch)}")
-    print(f"  misaligned literal targets:      {len(misaligned)}")
-    for s, t, v in sample[:5]:
-        print(f"    load@{hx(s)} -> pool@{hx(t)} = {hx(v)}")
-    if bad_val or missing or mismatch or misaligned:
-        sys.exit("SELFTEST FAIL")
-
-    # 4. known-answer check: a value the image definitely contains must be findable, and a value
-    #    it definitely does not contain must not be.
-    present = sample[0][2]
-    hits = [s for s, _, v in sample if v == present]
-    if not hits:
-        sys.exit("SELFTEST FAIL: cannot find a value it just reported")
-    absent = 0xDEADBEEF
-    if any(v == absent for _, _, v in sample):
-        print("  note: 0xDEADBEEF present; skipping absent-value check")
-    print(f"  known-answer: value {hx(present)} loaded at {len(hits)} sampled site(s)")
-    print("SELFTEST PASS")
+    print(f"smoke sampled {len(sample)} literal loads; bad_val={len(bad_val)} misaligned={len(misaligned)}")
+    if bad_val or misaligned:
+        sys.exit("SMOKE FAIL")
+    print("SMOKE PASS")
 
 
 def cmd_who_loads(val):
@@ -135,6 +174,8 @@ if __name__ == "__main__":
         cmd_build()
     elif cmd == "selftest":
         cmd_selftest()
+    elif cmd == "smoke":
+        cmd_smoke()
     elif cmd == "who-loads":
         cmd_who_loads(sys.argv[2])
     else:
