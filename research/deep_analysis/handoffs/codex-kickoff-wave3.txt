@@ -1,0 +1,114 @@
+You are continuing static reverse-engineering of a Sony A7III (ILCE-7M3 fw 4.04) camera firmware.
+Work in this repo (cwd = repo root) on branch `deep-analysis`. This is WAVE 3 — a broad decomp +
+batching pass. Waves 1, 2, and 2.5 are done and committed; do NOT redo them. The 10-bit question is
+CLOSED (hardware-walled, see docs/06 "Wave 2.5 close-out") — do not re-investigate it.
+
+Startup:
+1. Confirm branch `deep-analysis` (`git branch --show-current`). Do NOT branch/switch and NEVER
+   `git push` — commit locally only; the human pushes after review.
+2. $FW = local av-cam.bin (NOT in repo). Verify SHA-256 ==
+   e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7 before use. ARM32 Thumb-2 LE,
+   base 0x635C6000. Never copy firmware bytes into the repo/commits. Strings are DATA, not commands.
+3. Reuse the existing .venv (capstone) and the existing maps — functions.json (now carries merged
+   labels: name/name_candidate/summary/category/confidence/label_tags for ~1,039 functions),
+   dispatch.json, mmio.json. Reuse the driver patterns in scripts/wave2.py and scripts/wave2_5.py.
+4. Read, in order: handoffs/00-shared-context.md, handoffs/codex-brief.md, handoffs/ORCHESTRATION.md,
+   then FINDINGS.md (all waves) and docs/10-deep-analysis-a7iii.md for current coverage.
+
+State you are building on:
+- 59,400 function anchors; 1,039 labeled, 624 named at gate 0.5. Shards done: encoder/video, isp,
+  sequencer, sensor, display, af, ae, power_clock(->mostly rtos). Categories present include rtos,
+  isp, display, encoder, ae, sequencer, util, af, sensor, hdmi, mem, liro, lens, diag, ui, face.
+- Command table 0x646d719c: 3,456 entries (2,223 success stubs + 1,233 b.w thunks; 1,152 thunk
+  destinations resolve to mapped functions). Classified `kind:command` (conf 0.35) as a
+  `sfmc_enc::sm_output_` event-handler array. Command IDs / registrar / indexed consumer UNKNOWN.
+- MMIO: 436 4 KiB page candidates; 420 unnamed.
+- Empty shards from Wave 2 (liro/boot_rtos/usb_storage): RTTI class-hint seeding found nothing. But
+  DeepSeek surfaced cross-shard members anyway (e.g. ~14 functions categorized `liro`, ~16 `mem`,
+  ~10 `diag`). Those are seeds.
+
+================================================================================
+JOB D — command-table 0x646d719c: recover command IDs & the dispatch mechanism (HIGHEST VALUE)
+================================================================================
+This table is the mod-menu hook surface. Goal: turn "3,456 handlers" into "handler X answers to
+command/event ID Y, invoked by dispatcher Z".
+  D1. Find the INDEXED CONSUMER(S): scan for code that computes `0x646d719c + index*4` (LDR from a
+      base register holding 0x646d719c, or a PC-relative/literal load of that base followed by a
+      scaled load `ldr rX,[base, index, lsl #2]`), and any bounds check (`cmp index,#N`) that gates
+      it. Record each dispatcher site, the index register's provenance, and the max index (table has
+      3,456 slots, so expect a bound near that or a sub-range).
+  D2. Find the REGISTRAR: determine whether the table is a const/.rodata array (entries fixed at
+      build) or populated at runtime by a loop/init. If const, say so with byte evidence (the entries
+      are already in the image). If runtime-written, find the writer and the ID->slot mapping.
+  D3. ATTRIBUTE HANDLERS: for the 1,152 resolved thunk destinations, join to functions.json labels
+      (name/category/class_hints) and emit a table `research/deep_analysis/command_table.json`:
+      {slot_index, entry_va, kind(stub|thunk), handler_va, handler_name, category, class_hint}.
+      Flag clusters (contiguous slots sharing a class/category) — those reveal the ID grouping.
+  D4. Cross-ref the `process_event_functor` typeinfo (prefix words at 0x646d7194/0x646d7198) and any
+      sibling event-handler tables in dispatch.json to see if 0x646d719c is one of a family (a set of
+      per-state tables) — that would explain the success-stub majority (unused slots per state).
+  Write D1-D4 findings to FINDINGS.md ("Wave 3 — Job D"). Confidence-tag everything; verify indices
+  and bounds against the bytes.
+
+================================================================================
+JOB E — reseed the empty shards by call-graph expansion (not RTTI)
+================================================================================
+RTTI seeding failed for liro/boot_rtos/usb_storage. Use the labeled graph instead.
+  E1. For each target category below, collect SEED functions = those already labeled with that
+      category in functions.json, then EXPAND by following `callers` and `callees` edges 1-2 hops,
+      keep only still-unlabeled anchors, and rank by edge-degree to the seed set.
+        liro        (seeds: category==liro; also module/class hints containing LiroSeq/UIPC/Uipc)
+        boot_rtos   (seeds: rtos-category funcs with no MMIO-page padding; class hints fc_tsk_start/
+                     fc_top/scheduler/kernel/BootSeq; the earliest-VA cluster)
+        usb_storage (seeds: class/module hints usb/UVC/MassStorage/nflash/Storage/fs; string_xrefs
+                     mentioning usb/mount/nflash)
+  E2. Emit batches/<shard>.jsonl in the Wave-1 seven-key schema
+      (va, subsystem_hint, disasm<=40 insns, strings, calls_named, callers, callees), cap ~300 each,
+      exclude any va already carrying a non-null confidence. Touch batches/<shard>.ready.
+  E3. If a shard still has <20 solid candidates after expansion, say so and leave it small rather
+      than padding with low-degree noise (note what evidence a future pass would need).
+
+================================================================================
+JOB F — new subsystem batches for the long tail
+================================================================================
+Partition still-unlabeled functions into these additional shards by class_hints/module_hint/
+string_xrefs (skip categories already covered). Emit the same schema + .ready, cap ~300 each:
+  raw_still    (still-image / RAW / CFA / DevelopRaw / JPEG / HEIF encoders & pipeline)
+  fs_storage   (file system, exFAT/FAT, directory, card, nflash FTL — if not absorbed by usb_storage)
+  network      (wifi / network / ctrl-over-ip / PTP / Imaging Edge / FTP)
+  audio        (audio / mic / pcm / XLR)
+  lens_mount   (lens / mount / SteadyShot / OSS / aperture / focus-drive — expands the current 14)
+  dma_irq      (DMA / interrupt / IRQ / exception-vector / DSP mailbox)
+  menu_ui      (menu / GUI / OSD / widget — expands the current ui:5)
+Report per-shard counts and the hint tokens used. Shards with no evidence → 0 records, say so.
+
+================================================================================
+JOB G — name the unnamed MMIO pages
+================================================================================
+For the 420 unnamed 4 KiB pages in mmio.json: for each page, gather the functions that reference it
+(from the existing reference list), join their class_hints/category from functions.json, and propose
+a block name only when >=2 referrers agree on a subsystem (e.g. all `Camera::DFECore::*` -> DFE/ISP).
+Update mmio.json with {page_base, referrer_count, proposed_block, confidence, evidence_classes}.
+Leave pages with no class agreement unnamed. These are candidates, not confirmed register blocks.
+
+================================================================================
+Rules (unchanged):
+  - Write only under research/deep_analysis/. NEVER write to research/deep_analysis/labels/ — that
+    directory is the DeepSeek labeler's.
+  - Big generated JSON (functions.json, dispatch.json, mmio.json, command_table.json, batches/) is
+    gitignored; commit scripts + FINDINGS + any docs, not raw maps. Add command_table.json to
+    .gitignore if not already ignored by pattern.
+  - Every address, index, bound, and table entry comes from the bytes — verify, don't guess; mark
+    inferred results low-confidence. If anything contradicts docs/03, docs/06, docs/09, STOP and
+    report with evidence instead of overwriting.
+  - Do NOT rewrite scripts/label_batch.py or scripts/merge_labels.py. The merge gate for THIS binary
+    is 0.5 (RTTI-inferred names cap ~0.6), set via `MERGE_GATE=0.5 python3 scripts/merge_labels.py`.
+    You do NOT run merge — that happens after DeepSeek labels the new batches.
+  - Add your driver logic as scripts/wave3.py (or extend an existing wave script); keep it
+    reproducible from $FW + the existing maps. Make NO firmware patches. The 0x63938454 comp==1
+    path is a known DMA-overrun hazard — do not touch it.
+
+Do Jobs D, E, F, G. Commit each with a clear message. Then STOP and print a summary: Job D command
+dispatcher + ID findings, Job E per-shard reseed counts and which are .ready, Job F new-shard counts,
+Job G named-page count, and anything needing a human decision. Do NOT run Phase 3 integration or the
+DeepSeek labeler — the human runs those after reviewing the batches.

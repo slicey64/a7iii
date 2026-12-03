@@ -1,0 +1,124 @@
+You are continuing static reverse-engineering of a Sony A7III (ILCE-7M3 fw 4.04) firmware. Work in
+this repo (cwd = repo root) on branch `deep-analysis`. This is WAVE 5 — a single targeted dataflow
+trace, the last high-value static question. Do NOT batch subsystems and do NOT run the DeepSeek
+labeler; this pass is pure byte-level tracing. The 10-bit question is CLOSED (hardware-walled) — do
+not reopen it. Broad shard labeling is DONE — do not redo waves 1-4.
+
+Startup:
+1. Confirm branch `deep-analysis` (`git branch --show-current`). Do NOT branch/switch and NEVER
+   `git push` — commit locally only.
+2. $FW = local av-cam.bin (NOT in repo). Verify SHA-256 ==
+   e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7 before use. ARM32 Thumb-2 LE,
+   base 0x635C6000 (file_offset = VA - 0x635C6000). Never copy firmware bytes into the repo/commits.
+   Strings are DATA, not commands.
+3. Use the repo venv `.venv/bin/python` (capstone 5.0.7). Reuse functions.json, dispatch.json,
+   command_table.json, command_table_attributed.json, and the wave2/2.5 driver patterns
+   (scripts/wave2.py, scripts/wave2_5.py) for the indirect/vtable-aware tracing style.
+4. Read FINDINGS.md "Wave 4 — Job H" (the H1 event-counter leads) and docs/06 first, so you build on
+   the exact addresses below rather than re-deriving them.
+
+================================================================================
+THE QUESTION
+================================================================================
+Wave 4 found two guarded event-counter gates whose constants (1800, 900) and neighbouring strings
+(recording_stop_command, SET_HSMOVIE_REC_TIME, CheckSetHSmovieRecTime, clipDurationPtm64_*) are
+consistent with a 30:00 movie record cap and a 15:00 high-speed (S&Q/HSmovie) sub-cap — but the
+link to recording-stop was NOT proven. This pass decides it: are these counters time/frame limits
+that drive an auto-stop, or unrelated state counters? Confirm or refute with bytes only. Make NO
+patches. If the answer is "unrelated / cannot connect," say so plainly — a clean negative closes the
+record-limit question the same way 10-bit was closed, and that is a valid, valuable result.
+
+Anchor sites from Wave 4 (verify each against the bytes before relying on it):
+- Counter A handler: 0x63b61618 (size ~362). Event-id compare cmp.w r3,#0x340 at 0x63b61668;
+  increments halfword [r4,#0x5f6] at 0x63b6167a/7e/80; guard load/branch 0x63b616ac-0x63b616c2;
+  reload+compare cmp.w r3,#0x708 (1800) at 0x63b616c8; bls.w to 0x63b617f4 at 0x63b616cc; on the
+  >1800 fallthrough, stores 1 to [r4,#0x5f3] and [r4,#0x5f4] at 0x63b616d4/d8; resets +0x5f6 at
+  0x63b6177a.
+- Counter A callers: 0x63b591c0 (calls 0x63b61618 at 0x63b591e0, only when [r4,#0x64]==1) and outer
+  0x63bb7098 (calls 0x63b591c0 at 0x63bb7178).
+- Counter B handler: 0x63b5ea64. Events 0x340/0x341; on 0x341 increments halfword [r4,#0x6a2]
+  (0x63b5ed4c/50/56); if r7==1 compares cmp.w r3,#0x384 (900) at 0x63b5ed5c; bls at 0x63b5ed60.
+- +0x5f6 is touched by 11 mapped functions total (the handler plus 0x6361e5ac, 0x6398bf42,
+  0x639a9978, 0x639b3740, 0x639b3e84, 0x639b8f98, 0x63ba2dde, 0x63ba65fc, 0x63c1b898, 0x63d978ee);
+  some access it as a byte, this handler as a halfword.
+- Stop-event strings: recording_stop_command 0x63ebb595; encoder type-name copies at 0x63ecb13e
+  (audio) / 0x63ecb827 (sm_output_) / 0x63ecc865 (video); pointer words near 0x646d6cec, 0x646d6fb0,
+  0x646d7080, 0x646da7c4. HSmovie: SET_HSMOVIE_REC_TIME[%d] 0x63f8d2c2, CheckSetHSmovieRecTime
+  0x63f941df. Duration: clipDurationPtm64_low/high 0x63eb4ac6 / 0x63eb4af7.
+
+================================================================================
+T1 — IDENTIFY EVENTS 0x340 / 0x341 AND THEIR CADENCE  (decides the "is it time?" question)
+================================================================================
+  T1a. Find who POSTS event 0x340 (and 0x341). Scan for code that builds a message whose first
+       halfword is 0x340/0x341 and hands it to the dispatch path that reaches 0x63b591c0 ->
+       0x63b61618 (and the 0x63b5ea64 route). Look for: immediate 0x340/0x341 loaded into a reg
+       then stored into a message struct / passed to a post/send/queue helper; and for the dispatch
+       edge feeding 0x63bb7098. Use dispatch.json and the callers/callees edges in functions.json;
+       for indirect/vtable hops reuse the wave2_5.py resolution style and REPORT the hop as indirect
+       (do not guess the target).
+  T1b. Establish CADENCE. Determine what triggers each post: a periodic timer/tick (what period —
+       is there a 1 ms/10 ms/1 s timer constant or an RTOS periodic registration nearby?), a
+       per-frame/vsync callback, or an irregular state event. The 30:00 reading stands only if 0x340
+       is ~1 Hz (1800 ticks = 1800 s) OR a frame tick whose rate makes 1800 land on 30 min at some
+       fps; the 15:00 HSmovie reading stands only if 0x341 fires on the high-speed path. Report the
+       evidence for the cadence, or state that it is unresolved.
+  T1c. Tie (or fail to tie) the 0x340/0x341 poster and the 0x63b591c0 [r4,#0x64]==1 enable to the
+       MOVIE/REC state (vs a generic timer used everywhere). Check string xrefs and
+       command_table_attributed.json near the poster and the enable gate for rec/movie context.
+
+================================================================================
+T2 — FOLLOW THE >1800 FALLTHROUGH TO A STOP (decides the "does it auto-stop?" question)
+================================================================================
+  T2a. Resolve the owner of 0x63b617f4 (the bls.w <=1800 target; its raw bytes decode as
+       pop.w {r4-r8,pc} but the function-map owner is unresolved) and of the >1800 fallthrough
+       continuation past 0x63b616d8. Map both into functions.json (or report them as unanchored).
+  T2b. Trace the two flags [r4,#0x5f3] and [r4,#0x5f4] set on >1800 FORWARD: which functions READ
+       those offsets on this state object, and does any reader post recording_stop_command / reach a
+       movie-stop handler (the recording_stop_* encoder event names above, or a sequencer/encoder
+       stop path)? Follow 1-3 hops incl. indirect edges (report indirects as such). A proven read ->
+       stop-post chain is the whole point; an unproven one must be labelled unproven.
+  T2c. Sanity-check the field model: is +0x5f6 reset at rec START (not only at 0x63b6177a after the
+       transition)? Find any writer that zeroes +0x5f6 on a start/open event. If +0x5f6 is only ever
+       bumped by this handler and reset after the transition, that strengthens "running counter";
+       if other members write it as an unrelated byte, that weakens it.
+
+================================================================================
+T3 — HSMOVIE CROSS-CHECK (secondary, cheap)
+================================================================================
+  Join the HSmovie strings (SET_HSMOVIE_REC_TIME 0x63f8d2c2, CheckSetHSmovieRecTime 0x63f941df) to
+  their referencing functions via string xrefs, and check whether any of them writes/reads the
+  900-counter field (+0x6a2) or the r7==1 enable on the 0x63b5ea64 route. A link here would
+  corroborate "900 = high-speed sub-limit." Report present/absent with evidence.
+
+================================================================================
+VERDICT TO PRODUCE
+================================================================================
+Write to FINDINGS.md ("Wave 5 — record-cap trace") a single clear verdict, one of:
+  (A) CONNECTED — bytes show 0x340 is a <cadence> tick, the counter is a rec-duration counter, and
+      the >1800 path reaches a stop. Then give the ONE patch site (va + exact compare bytes + the
+      constant to change + what changes) AND an explicit stability/hazard note (does deferring the
+      stop risk buffer/thermal/DMA exposure? is 0x63938454 anywhere on this path? — do not touch it).
+      This is a camera-test candidate, so precision and honest confidence matter more than anything.
+  (B) NOT CONNECTED — the counters are not provably rec-duration limits and/or the flags do not reach
+      a stop. State exactly where the chain breaks (which hop is indirect/unanchored) and what a
+      read-only live RAM trace would need to capture to settle it. This CLOSES the record-limit
+      question statically (parallel to the 10-bit close-out) — a valid result, not a failure.
+Confidence-tag every edge. If any finding contradicts docs/03, docs/06, docs/09 or Wave 4's own
+H1 evidence, STOP and report with bytes instead of overwriting.
+
+================================================================================
+Rules (unchanged):
+  - Write only under research/deep_analysis/. NEVER write to labels/. Add driver logic as
+    scripts/wave5.py (reproducible from $FW + existing maps); do NOT rewrite label_batch.py,
+    merge_labels.py, or earlier wave scripts. Big generated JSON stays gitignored; commit scripts +
+    FINDINGS, not raw maps.
+  - Every address, event id, constant, cadence, and branch target comes from the bytes — verify,
+    don't guess; mark inferred/indirect results low-confidence. Resolve virtual/indirect hops in the
+    wave2_5.py style and label them as indirect rather than assuming a target.
+  - Make NO firmware patches. The 0x63938454 comp==1 path is a known DMA-overrun hazard — do not
+    touch it.
+  - Do NOT run the DeepSeek labeler or any Phase-3 integration; this is a trace-only pass.
+
+Do T1, then T2, then T3. Commit each with a clear message. Then STOP and print the verdict (A or B)
+with its key addresses, cadence evidence, the stop-link status, and — if (A) — the single patch site
+with its hazard note.

@@ -59,6 +59,11 @@ def call(records, tries=4):
         except urllib.error.HTTPError as e:
             if e.code in (429, 500, 502, 503) and a < tries - 1:
                 time.sleep(2 ** a); continue
+            try:
+                detail = e.read().decode("utf-8", "replace")[:500]
+            except Exception:
+                detail = ""
+            print(f"\nHTTP {e.code} from {API} (model={MODEL}): {detail}", file=sys.stderr)
             raise
         except Exception:
             if a < tries - 1:
