@@ -1604,3 +1604,248 @@ The two original research questions are now in different states than I reported.
 (Verdict B) is confirmed static-dead on better evidence. The 10-bit negative is **not** safe: it
 was reached with the same blind tooling that produced the thermal false negative, so
 "HARDWARE-WALLED (closed)" is downgraded to open pending a re-derivation with `picmap`/`picxref`.
+
+## Wave 16 — tooling rebuilt on correct function boundaries (partial)
+
+Work by Antigravity (commit `dc19f6b`), handed back mid-wave in `HANDOFF_CLAUDE.md`, then
+checked here. This section records only what is verified or selftest-backed. P3, P4 and the rest
+of P7 are **not finished**; see "Open" at the end.
+
+Provenance labels used below:
+
+- **verified here** — re-derived from the image bytes in this session.
+- **selftest-backed** — produced by a tool whose known-answer selftest passed in this session.
+- **Antigravity, not re-derived** — reported in the handoff, not independently checked yet.
+
+All five selftests pass as of this write-up: `structural_map.py` 9/9, `litmap.py` 16/16,
+`picmap.py`, `picxref.py` 10/10, `ptrslice.py` 5/5.
+
+### P1 — `structural_map.py` rebuilt (selftest-backed)
+
+The old builder scanned the whole 18.4 MB image for `push {...,lr}` bytes, so it found "functions"
+in data. Antigravity bounded Thumb discovery to `.text` (`0x635C6000..0x63DCE15C`; `.init_array`
+starts at `0x63dce15c`, and a separate ARM32 block sits at `0x64696c00..0x6469bc00`). It also
+unioned four anchor sources: push prologues, stored Thumb pointers, CFG-decoded `BL`/tail-`B.W`
+targets, and backward walks from a push to the true prologue. Extents now come from an
+intra-function CFG walk instead of stopping at the first return, and `ldr`+`add pc` resolution was
+added.
+
+| Metric | Before | After |
+|---|---|---|
+| Functions | 59,615 | **112,059** |
+| Entries over 8,192 bytes | 70 | 15 (max 20,712) |
+| Garbage canary `0x640453e8` (6.6 MB) | present | **absent** |
+| Reachable from tables | 13,315 (22.4%) | 74,638 (66.6%) |
+| Functions with `string_xrefs` | 17 | 8,444 |
+| Getter thunks in the map | 0 of 1,611 | 1,611 of 1,611 |
+| Overlapping `+2/+4/+6` duplicates | 837 | 0 |
+
+The selftest checks the wave-15 handoff controls as known answers:
+
+- `0x63be589c` is present (size 218) and `0x63be58a2` is gone.
+- `0x6392651c` now calls `0x63be589c`.
+- `0x63be50bc` is present and `0x63be50be` is gone.
+- `0x63be4c70` now ends at `0x63be4e9c`, so it includes the tail that was cut off.
+- Both getters are present.
+- All nine regression functions are intact.
+
+Labels were re-merged at gate 0.5: 1,190 named, 453 candidates, and 24 lost because their old
+anchors shifted.
+
+### P5 — `litmap.py` selftest replaced (selftest-backed)
+
+The old selftest could not fail (§Wave 15 R8). It now checks 14 hand-verified
+`(function, site, literal)` triples plus two negative controls: the `add` at `0x63be4040` must not
+be reported as a load, and `0xDEADBEEF` must be absent. The old 400-function check survives as
+`litmap.py smoke` and is no longer called a selftest. The rebuild at cap `0x10000` gives **163,693**
+literal loads and 125,396 distinct values (was 129,257 and 102,215).
+
+**Every `litmap` "SELFTEST PASS" recorded before this wave carried no information.**
+
+### P2 — `picmap.py` / `picxref.py` fixes and re-runs (selftest-backed; map numbers Antigravity, not re-derived)
+
+`picmap.py` now:
+
+- forgets a pending literal when its register is overwritten or clobbered by a call — the
+  stale-fact class that hit `picxref` twice;
+- decodes along CFG spans;
+- collapses only overlapping duplicates;
+- checks four hand-verified sites instead of one.
+
+Rebuilt map: **111,335 resolutions, 36,034 distinct targets** (was 86,214 / 31,571).
+
+`picxref.py` changed in two ways:
+
+- **Duplicate collapse.** The wave-15 version dropped any entry 2, 4 or 6 bytes after another
+  entry. That would also have dropped real functions sitting right after short stubs (1,347
+  two-byte stubs and 25,124 four-byte stubs exist). It now drops an entry only if the previous one
+  actually overlaps it.
+- **Decoding.** It now decodes along CFG spans. **Linear decoding had stopped at `0x63952e18`
+  inside `0x639526ac`, discarding 8,166 bytes even at `--cap 0x10000`.** So the wave-15 statement
+  that the results were "cap-insensitive" was true of the cap but not of decoding; the wave-15
+  counts were undercounts.
+
+Re-run at cap `0x10000`:
+
+| Base | Wave 15 | Wave 16 | `+0x110` |
+|---|---|---|---|
+| `0x645ff774` | 645 instances, 1,392 accesses | **673, 1,449** | write `0x63be4046`, read `0x63be61ce` (checker) — unchanged |
+| `0x640e0998` (snapshot) | 119, 421 | **254, 756** | still **0** accesses |
+
+The snapshot also still shows no accesses at `+0x67c`, `+0x680`, `+0x682` or `+0x684`.
+
+The claim-by-claim reconciliation table for waves 10–15 is **not written yet**.
+
+### P6 — `ptrslice.py`, targeted backward slicer (selftest-backed)
+
+A backward slicer with these features:
+
+- an instruction-level CFG;
+- register aliases normalised (`sb`=`r9`, `sl`=`r10`, `fp`=`r11`, `ip`=`r12`);
+- stack-slot spill tracking;
+- PIC, `MOVW`/`MOVT` and getter resolution;
+- caller expansion over `BL`/`B.W`;
+- **`depth_exceeded` reported as its own outcome, never as "not found".**
+
+Its five selftest gates are known answers from waves 14–15: the getter chain, the argument pass
+into the struct copy, the `+0x110` writer, `depth_exceeded` at depth 1, and the upstream trace of
+the codec sink.
+
+### Verdict B — a third `+0x110` site, still not connected
+
+`ptrslice.py audit-offset 0x645ff774 0x110 --depth 4` checked 439 `[reg,#0x110]` sites across all
+112,059 functions and found three that hit this struct. The third is new. **Verified here:**
+
+```
+0x63926590  push   {r4, lr}
+0x63926592  bl     #0x63be5728          ; init/reset routine
+0x63be5728  ldr    r0, [pc, #4]
+0x63be572a  add    r0, pc               ; r0 = 0x645ff774
+0x63be572c  b.w    #0x63bea53c          ; tail call, not bx lr
+   ...
+0x63bea5c2  str.w  r5, [r0, #0xec]
+0x63bea5c6  str.w  r5, [r0, #0x110]     ; hsrec_time
+0x63bea5ca  str.w  r5, [r0, #0x114]
+```
+
+This is a bulk field initialiser, so it adds a **writer**, not a reader. Verdict B is unchanged:
+the only reader is still the `0x4002` checker's echo comparison at `0x63be61ce`. The audit of the
+snapshot base `0x640e0998` at `+0x110` found **0** sites. Each audit hit one `depth_exceeded`
+path, which was re-sliced at depth 10 and resolves to `[r1+0x79c]+0x104`, a different object
+(Antigravity, not re-derived).
+
+**New blind spot for `picxref`:** `0x63be5728` has the getter shape but ends in a tail call
+(`b.w`) rather than `bx lr`. `picxref.py`'s getter scan requires `bx lr`, so it cannot see these
+thunks. `ptrslice.py` can. Any `picxref`-only negative remains subject to this.
+
+### P3 — 10-bit depth byte: producer found, writer search not finished
+
+The codec sink is unchanged (**verified here**). `0x636898d0` packs fields from its input record
+`r1`:
+
+- `+0x2f` is the comp/mode byte, mapped to 1, 2 or 3, otherwise 0.
+- `+0x36` is the depth byte, normalised to a 0/1 flag and stored to output `+0x14` at
+  `0x63689918`–`0x63689920`.
+
+Wave 2.5 mapped `r1+0x36` to source byte `P+0xb2`, where `P = *(this+0x10)` in the
+`sfmc_enc_timing` object, and this still holds. Wave 2.5 left two questions open: **who creates
+`P`** (T1) and **whether `P` aliases the fixed table `0x64356e58`** (T2). This wave answers T1.
+
+**The constructor (verified here).** `0x6475aedc` holds `0x646a8640` at `GOT+0x7628`, which is the
+`sfmc_enc_timing` vtable minus 8.
+
+```
+0x63651850  push.w {r0,r1,r2,r4,r5,r6,r7,r8,sb,lr}   ; sfmc_enc_timing constructor
+0x63651856  ldr.w  sb, [sp, #0x28]                    ; first stack argument
+0x63651878  str.w  sb, [r4, #0x10]                    ; this+0x10 = P
+0x6365187e  stm.w  r4, {r3, r6, r7, r8}               ; this+0 = vtable (GOT word + 8)
+```
+
+**Who supplies `P` (Antigravity, not re-derived).** The only caller is `0x636519ec`, reached from
+`0x63651b58`, `0x63651ca0` and `0x63c22992`. It sets `P = r4 + 0xa78`, an object embedded in a
+larger one, and constructs it with `0x63650e08`, which calls `0x63c49aa6(P+8, ...)`.
+
+**`P`'s record region starts zeroed (verified here).** Inside `0x63c49aa6`, with `r4 = P+8`:
+
+```
+0x63c49b1a  add.w  r0, r4, #0x70          ; P+0x78
+0x63c49b3e  movs   r2, #0xd0
+0x63c49b42  blx    #0x63ad313c            ; memset
+```
+
+This covers `P+0x78..P+0x148`, exactly the `0xd0` bytes the copy-out helper `0x63c48faa` later
+copies toward the codec. So the depth byte `P+0xb2` is **zero at construction**. Whether anything
+later sets it nonzero is the remaining question.
+
+**Wave 2.5 T3 table row corrected (verified here).** Wave 2.5 said the `0x636b17ac` caller passes
+`this+4`, reading the depth byte from `this+0x3a`. It does not:
+
+```
+0x636b18f8  mov    r0, r4                 ; arg0 = this (old r4)
+0x636b18fa  add    r4, sp, #0x20          ; r4 redefined
+0x636b1906  adds   r3, r4, #4             ; r3 = sp+0x24, not this+4
+0x636b1908  bl     #0x636af830
+```
+
+So all three codec paths pass **stack buffers**: `sp+0xc` from `0x63c641da`, and `sp+0x24` from
+both `0x636b17ac` and `0x636b199c`. `ptrslice.py` traced all three upstream to these buffers.
+This is the same stale-register misreading that has hit this project's tools three times, made
+here by hand.
+
+**The fixed table `0x64356e58` (Antigravity, not re-derived).** The rebuilt `picmap` finds 26
+references (wave 2 found 4). It also finds references to `0x64356e40`/`44`/`48`. The words at
+`0x64356e48..0x64356e58` form a 4-word array just before the table, and `0x64356e44` is only
+`base - 4` for a pre-indexed loop.
+
+**Alias status (T2):** `P` is now known to be `r4+0xa78` inside a larger constructed object, not a
+PC-relative global. That **argues against** `P+0x7c` aliasing `0x64356e58`, but it does not prove
+it. That needs `r4` resolved, and `r4` is not resolved.
+
+**Status: open.** No writer that sets `P+0xb2` nonzero has been identified. Under §4 R1 that is
+**not** a negative: the mandatory positive control has not been run. That control is finding a
+writer of the neighbouring comp byte `P+0xab`, which the codec uses as a 1/2/3 mode and so must be
+written somewhere. "HARDWARE-WALLED (closed)" stays downgraded, as recorded in Wave 15.
+
+### P7 — the command-table `+8` flag (partly verified)
+
+**Verified here** — the dispatcher's check and the setter it calls:
+
+```
+0x63be58f4  add.w  r0, r5, #9
+0x63be58f8  bl     #0x63be5734            ; runs for every command, before +8 is checked
+0x63be58fc  ldrb   r3, [r5, #8]           ; static flag
+0x63be58fe  cmp    r3, #0
+0x63be5900  bne    #0x63be5970            ; flag != 0 -> return 1
+0x63be5902  bl     #0x637edfb0            ; flag == 0 -> ...
+0x637edfb0  ldr    r3, [pc, #8]
+0x637edfb4  add    r3, pc                 ; -> 0x6467cb86
+0x637edfb6  strb   r2, [r3]               ; = 1
+```
+
+**Antigravity, not re-derived:**
+
+- `0x6467cb86` is read only via `0x637ecce0` and cleared only via `0x637ecd04`. Both are called
+  only from `0x637f34e0`, which carries the `LC::SCAN_TIMEOUT` string.
+- When the byte is set, that function calls `0x638204c4` and `0x637ecba0(0xa)`, then clears it.
+- In the 322-record table, 276 commands have `flag=0` and 46 have `flag=1`.
+  - The `flag=0` group is the active controls: `SET_MOVIE_FORMAT`, all 45 `PID_*`, and the
+    `ZOOM_*`, `FOCUS_*`, `SET_AF_*` and `SET_STROBE_*` families.
+  - The `flag=1` group is passive settings: `SET_HSMOVIE_REC_TIME`, `SET_WB_*`, `SET_DRIVE_MODE`,
+    `SET_TC_*`, colour mode, NR, contrast, saturation, sharpness, brightness, and others.
+
+**Working reading, not established:** a `flag=0` command marks activity that the `SCAN_TIMEOUT`
+logic consumes, so active controls reset or redirect a timeout and passive settings do not. What
+`0x638204c4` and reason code `0xa` mean has not been checked. Wave 6's question (b) is
+**narrowed, not closed**.
+
+### Open after Wave 16
+
+| Item | State |
+|---|---|
+| P3 writer of `P+0xb2`, with the `P+0xab` positive control | not done |
+| P3 alias: resolve `r4` in `0x636519ec`, compare `P+0x7c` to `0x64356e58 + n*0x3c` | not done |
+| P7 meaning of `0x638204c4` / reason `0xa` | not done |
+| P2 claim-by-claim reconciliation of waves 10–15 | not written |
+| P4 re-audit of wave 1–5 negatives | not started |
+| `picxref` tail-call thunk blind spot (`ldr r0; add r0,pc; b.w`) | known, unfixed |
+| Re-derive Antigravity's map counts (P2 table) independently | not done |
