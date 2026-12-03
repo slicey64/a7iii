@@ -93,7 +93,8 @@ class Vals:
             self.idx.pop(r, None)
 
 
-def scan_function(img, mv, f, md, md_lite, all_anchors, on_access=None, on_call=None):
+def scan_function(img, mv, f, md, md_lite, all_anchors, on_access=None, on_call=None,
+                  on_store_value=None):
     va, spans = spans_of(f, img, mv, md_lite, all_anchors)
     if not spans:
         return
@@ -137,7 +138,7 @@ def scan_function(img, mv, f, md, md_lite, all_anchors, on_access=None, on_call=
                                   (f"{eb[0]}+{k:#x}*i", None, eb[2]))
 
             # --- 2. new binding from the pre-state ---
-            nc = ne = nx = None
+            nc = ne = nx = nret = None
             if st in ("mov", "movs", "movw") and len(ops) == 2:
                 rd = md.reg_name(ops[0].reg)
                 if ops[1].type == ARM_OP_IMM:
@@ -220,7 +221,12 @@ def scan_function(img, mv, f, md, md_lite, all_anchors, on_access=None, on_call=
                     ne = (rd, v.spill[ops[1].mem.disp])
                 elif not ops[1].mem.index and b in v.expr:
                     t, _, d = v.expr[b]
-                    ne = (rd, (f"*({t}+{d + ops[1].mem.disp:#x})", None, 0))
+                    # root "MEM", not None: a value loaded from memory is NOT a known
+                    # absolute address. Marking it None made every field load look like a
+                    # resolved address, which turned `stores --off 0x18` into 1,819 rows of
+                    # noise and would have let an `mla` on a memory-rooted base be read as
+                    # an access to this array.
+                    ne = (rd, (f"*({t}+{d + ops[1].mem.disp:#x})", "MEM", 0))
             # stack spill of a tracked expression, so `str rX,[sp,#n]` survives a reload
             if st.startswith("str") and len(ops) > 1 and ops[1].type == ARM_OP_MEM \
                     and md.reg_name(ops[1].mem.base) == "sp" and not ops[1].mem.index \
@@ -228,6 +234,16 @@ def scan_function(img, mv, f, md, md_lite, all_anchors, on_access=None, on_call=
                 s = md.reg_name(ops[0].reg)
                 if s in v.expr:
                     v.spill[ops[1].mem.disp] = v.expr[s]
+            # a resolved absolute address used as the STORED VALUE. picxref only ever sees a
+            # resolved address used as a base, so `str <blob_base>, [desc,#0x18]` -- how a
+            # descriptor gets told where its data lives -- is invisible to it.
+            if on_store_value and st.startswith("str") and len(ops) > 1 \
+                    and ops[0].type == ARM_OP_REG and ops[1].type == ARM_OP_MEM:
+                sv = v.expr.get(md.reg_name(ops[0].reg))
+                if sv and sv[1] is None:
+                    on_store_value(va, x, m, sv, md.reg_name(ops[1].mem.base),
+                                   None if ops[1].mem.index else ops[1].mem.disp,
+                                   v.expr.get(md.reg_name(ops[1].mem.base)))
 
             # --- 3. invalidate ---
             v.kill(written)
@@ -235,6 +251,15 @@ def scan_function(img, mv, f, md, md_lite, all_anchors, on_access=None, on_call=
                 if on_call and ops and ops[0].type == ARM_OP_IMM:
                     on_call(va, x, ops[0].imm, v)
                 v.kill(CALLER_SAVED)
+                # A returned pointer is a base too. VDF::...::changeSSYCData gets the YC
+                # record from `bl 0x63ca6390` and writes its comp byte through it; with no
+                # root for r0 after a call, that whole function was invisible to `pair`,
+                # and a sweep that misses a record's writer cannot support a negative about
+                # a neighbouring field. Rooted per callee so distinct getters stay distinct.
+                if ops and ops[0].type == ARM_OP_IMM:
+                    nret = ("r0", (f"ret({hx(ops[0].imm)})", "RET", 0))
+                else:
+                    nret = None
             elif st in ("b", "b.w") and on_call and ops and ops[0].type == ARM_OP_IMM \
                     and not (va <= ops[0].imm < span_end):
                 # A tail call is a call, but a `b.w` to an address inside this function's
@@ -250,6 +275,8 @@ def scan_function(img, mv, f, md, md_lite, all_anchors, on_access=None, on_call=
                 v.const[nc[0]] = nc[1]
             if nx:
                 v.idx[nx[0]] = nx[1]
+            if nret:
+                v.expr[nret[0]] = nret[1]
 
 
 def show(e):
@@ -379,6 +406,38 @@ def cmd_rows(base, stride, rng=None, quiet=False):
         print(f"  written bytes : {[hex(b) for b in wr]}")
         print(f"  never touched : {[hex(b) for b in miss if b < stride]}")
     return hits, calls
+
+
+def cmd_stores(off=None, rng=None, quiet=False, value=None):
+    """Sites where a resolved absolute address is STORED into an object field.
+
+    This is how a descriptor learns where its data is: `0x63d8d204` reads a blob base from
+    `desc+0x18`, and nothing in picxref's model can see that assignment, because picxref only
+    tracks a resolved address while it is used as a BASE. Filter by destination offset
+    (`--off 0x18`) or by the stored value (`--value 0x64356e58`).
+    """
+    img, mv, md, md_lite, fl, byva, dropped, anchors = iter_funcs(rng)
+    hits = []
+
+    def on_store_value(fva, x, m, sv, breg, disp, dexpr):
+        if off is not None and disp != off:
+            return
+        if value is not None and sv[0] != hx(value):
+            return
+        hits.append({"func": fva, "site": x.address, "op": m, "val": show(sv),
+                     "dreg": breg, "disp": disp, "dexpr": show(dexpr)})
+
+    for f in fl:
+        scan_function(img, mv, f, md, md_lite, anchors, on_store_value=on_store_value)
+    if not quiet:
+        sel = "" if off is None else f" at destination offset {off:#x}"
+        print(f"resolved-address stores{sel}: {len(hits)}\n")
+        for h in sorted(hits, key=lambda r: r["site"]):
+            fn = byva.get(h["func"], {})
+            d = "?" if h["disp"] is None else f"{h['disp']:#x}"
+            print(f"  {hx(h['site'])} in {hx(h['func'])} (name {fn.get('name')})")
+            print(f"      {h['val']}  ->  [{h['dexpr']} ({h['dreg']}) +{d}]  ({h['op']})")
+    return hits
 
 
 def cmd_pair(oa, ob, rng=None, quiet=False, exact=False):
@@ -513,6 +572,16 @@ def cmd_selftest():
     # `pair` positive control: the codec sink itself reads both fields off one base.
     #   0x63689904  91 f8 2f 30  ldrb.w r3, [r1, #0x2f]
     #   0x63689918  91 f8 36 30  ldrb.w r3, [r1, #0x36]
+    # call-return roots. Hand-verified in VDF::VdfInputCmdUpdateYuvPin::changeSSYCData:
+    #   0x63739a78  bl     #0x63ca6390        ; payload(acc, id 0) -> the YC record
+    #   0x63739a7e  mov    r4, r0
+    #   0x63739aa6  strb.w r3, [r4, #0x2f]    ; the comp byte
+    cs = cmd_fields(0x2F, 0x30, rng=(0x63739A58, 0x63739A59), quiet=True)
+    gate("call-return base: 0x63739aa6 writes +0x2f on ret(0x63ca6390)",
+         any(h["site"] == 0x63739AA6 and h["expr"] == "ret(0x63ca6390)" for h in cs),
+         str([(hx(h["site"]), h["expr"]) for h in cs]))
+    gate("negative: changeSSYCData writes nothing at +0x36",
+         cmd_fields(0x36, 0x37, rng=(0x63739A58, 0x63739A59), quiet=True) == [])
     pb = cmd_pair(0x2F, 0x36, rng=(0x636898D0, 0x636898D1), quiet=True)
     k = [v for (fv, e), v in pb.items() if fv == 0x636898D0 and e == "r1@entry"]
     gate("pair control: codec 0x636898d0 reads +0x2f and +0x36 on r1@entry",
@@ -540,6 +609,10 @@ def main():
     w.add_argument("base")
     w.add_argument("stride")
     w.add_argument("--range", nargs=2, default=None)
+    sv = sub.add_parser("stores")
+    sv.add_argument("--off", default=None)
+    sv.add_argument("--value", default=None)
+    sv.add_argument("--range", nargs=2, default=None)
     pr = sub.add_parser("pair")
     pr.add_argument("offa")
     pr.add_argument("offb")
@@ -555,6 +628,9 @@ def main():
         cmd_fields(int(a.lo, 0), int(a.hi, 0), rng)
     elif a.cmd == "rows":
         cmd_rows(int(a.base, 0), int(a.stride, 0), rng)
+    elif a.cmd == "stores":
+        cmd_stores(int(a.off, 0) if a.off else None, rng,
+                   value=int(a.value, 0) if a.value else None)
     elif a.cmd == "pair":
         cmd_pair(int(a.offa, 0), int(a.offb, 0), rng, exact=a.exact)
 

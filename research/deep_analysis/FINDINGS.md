@@ -237,6 +237,13 @@ table. No bytes in this pass resolve
 alias versus distinct cannot be decided statically from the mapped pointers. **Confidence:** low for
 the alias status because the runtime pointer producer is missing.
 
+> **ANSWERED in "Wave 18" below — they are distinct.** The conclusion that this "cannot be decided
+> statically" was premature: it could, once the producer was found. `P+0x7c` is sub-structure id 0
+> of a serialized `SdfDataStructureYcBase` (`SSYC`) blob whose base a memory-manager vtable hands
+> over at runtime, while `0x64356e58` is a link-time `.bss` array belonging to `SyncYCOut.cpp`.
+> Same `McAvcYcData` type and layout — which is why the offsets always matched — different
+> instances. See Wave 18 S1–S4.
+
 **T3 — writers and value reaching the codec.** On a successful copy, byte `P+0xb2` is copied
 unchanged to `sp+0x42` and then reaches the codec. The codec's `ldrb.w r3,[r1,#0x36]` at
 `0x63689918` (bytes `91 f8 36 30`) reads it and normalizes any nonzero value to 1 (`cbz` at
@@ -1271,7 +1278,7 @@ to desynchronize and create false negatives.
 | `scripts/litmap.py` | PC-relative literal loads, their pool slots and values, from known function extents | Register dataflow beyond the literal load; calls and consumers | `python scripts/litmap.py selftest` | Reusable, anchored map of literal-pool values |
 | `scripts/picmap.py` | `ldr literal` followed by `add rD,pc`, resolving PIC references | General pointer propagation, memory consumers, call chains | `python scripts/picmap.py selftest` | Resolve position-independent data references and strings |
 | `scripts/picxref.py` | Base-forming PIC references, local register copies/displacements and accesses, `bx lr` getter thunks, and (Wave 17) `add rD,pc; b.w` argument thunks | Pointer-passed readers, global reloads, indirect calls. Register-indexed `[rB,rI]` accesses are reported with `offset=None`, so a row write through a scaled index is counted but not placed | `python scripts/picxref.py selftest` (15 gates) | Bounded local access census for a resolved base |
-| `scripts/recscan.py` | Sized copy/fill calls with their recovered src/dst, field accesses by displacement range, and the complete access map of an array addressed `base + stride*i` (through `mla`, `muls`+`adds`, register-indexed and re-based pointers), plus every call a row pointer escapes into | Interprocedural flow: a base arriving as an argument is a symbolic root, never resolved. `copies` only knows the routines in its `COPY_FNS`. A register that merely survives into an unrelated call is reported as an escape (e.g. `__aeabi_uidiv` at `0x635dff40`) | `python scripts/recscan.py selftest` (13 gates, incl. the neighbouring-field positive control) | Field map of a record whose base is not a resolvable constant |
+| `scripts/recscan.py` | Sized copy/fill calls with their recovered src/dst, field accesses by displacement range, the complete access map of an array addressed `base + stride*i` (through `mla`, `muls`+`adds`, register-indexed and re-based pointers), every call a row pointer escapes into, and (Wave 18) records reached through a **call return value** — `bl 0x…` gives `r0` the root `ret(0x…)`, so a base handed back by an accessor is tracked like a PIC base | Interprocedural flow: a base arriving as an argument is a symbolic root, never resolved. `copies` only knows the routines in its `COPY_FNS`. A register that merely survives into an unrelated call is reported as an escape (e.g. `__aeabi_uidiv` at `0x635dff40`). Two distinct `ret(0x…)` bases from the same callee are one symbol, so a count over them is a count of *sites*, not of objects | `python scripts/recscan.py selftest` (15 gates, incl. the neighbouring-field positive control and the Wave 18 call-return control) | Field map of a record whose base is not a resolvable constant |
 | `scripts/ptrtrack.py` | Anchored local register facts, local accesses/calls, PIC sites, registered table field target sets | No CFG fixpoint, stack-slot tracking, interprocedural argument propagation, or table-callee continuation; global reload handling is incomplete | `python scripts/ptrtrack.py selftest` (Wave 14 corrected controls; currently exits nonzero) | Local evidence extractor and explicit gate for the not-yet-validated interprocedural queries |
 
 ## Wave 13 — interprocedural pointer tracking
@@ -1812,6 +1819,10 @@ references (wave 2 found 4). It also finds references to `0x64356e40`/`44`/`48`.
 PC-relative global. That **argues against** `P+0x7c` aliasing `0x64356e58`, but it does not prove
 it. That needs `r4` resolved, and `r4` is not resolved.
 
+> **Resolved in "Wave 18" below, and this directional argument happened to point the right way —
+> for the wrong reason.** The proof did not need `r4` at all; it came from the *descriptor* the
+> record is deserialized through. Correctly treated as non-probative here, per §4.
+
 **Status: open.** No writer that sets `P+0xb2` nonzero has been identified. Under §4 R1 that is
 **not** a negative: the mandatory positive control has not been run. That control is finding a
 writer of the neighbouring comp byte `P+0xab`, which the codec uses as a 1/2/3 mode and so must be
@@ -2101,3 +2112,186 @@ question (b) stays narrowed, not closed.
 | P4 re-audit of wave 1–5 negatives | not started; S4 is the fifth confirmed casualty |
 | Re-derive Antigravity's Wave 16 map counts independently | not done |
 | `picxref` register-indexed accesses report `offset=None` | known; `recscan rows` covers it for strided arrays |
+
+(Superseded by "Open after Wave 18" at the end of this file.)
+
+## Wave 18 — the alias is settled: the codec's record is **not** `0x64356e58`
+
+Wave 2.5's T2 question — does the codec's `P+0x7c` record alias the fixed table `0x64356e58`? —
+has been the single blocker on a proof since wave 2, and Wave 17 closed with it as the only
+"one thing blocking a proof". It is now answered, in the negative. The two are the same
+`McAvcYcData` type with the same 0x3c layout (which is exactly why every wave that compared
+field offsets found them agreeing), but they are **different instances, in different storage
+classes, written by different producers.**
+
+### S1 — the descriptor's backing store is a serialized SDF blob, magic `SSYC`
+
+`0x63d8d204(r0=desc, r1=out)` does not index an array. It reads a buffer base from `[desc+0x18]`,
+an offset from `[desc+0x1c]` and a magic pointer from `[desc+0xc]`, and hands them to
+`0x63d8d57e`, which **walks a linked list of entries, matching each entry's id against a key.**
+The magic pointer is set by the descriptor's ctor `0x63644a38` to `0x63ed0b63`, and the four
+bytes there are `'SSYC'`. Its string neighbours name the class and the compilation unit:
+
+```
+0x63ed0b63  "SSYC"
+            "22SdfDataStructureYcBase"
+            "SdfMemMgr.cpp"
+            "[SDF][ERROR]"
+```
+
+So the record the codec reads is **sub-structure id 0 of a serialized `SdfDataStructureYcBase`
+blob**, deserialized into the caller's 0x3c-byte buffer — not an element of a table.
+
+### S2 — the blob format, recovered from its own walker
+
+Read off `0x63d8d57e` and its accessors; all offsets relative to the blob base:
+
+| Where | Field | Read at |
+|---|---|---|
+| blob `+0x00` | magic, 4-byte `memcmp` against `[desc+0xc]` | `0x63d8d48a` |
+| blob `+0x0c` | entry count | `0x63d8d4a6` |
+| blob `+0x10` | offset of the first entry | `0x63d8d4ae` |
+| entry `+0x04` | id, compared against the key | `0x63d8d4b8` |
+| entry `+0x0c` | payload offset | `0x63d8d4c8` |
+| entry `+0x14` | next-entry offset (0 terminates) | `0x63d8d4dc` |
+
+### S3 — no such blob exists in `av-cam.bin`
+
+With the header layout in hand, every `'SSYC'` occurrence in the image can be tested as a
+candidate blob base. There are 14, and **none of them is one**:
+
+- three are literal-pool words loading the constant `0x43595353` (`0x636019c4`, `0x637158c6`,
+  `0x63aadd3a`) — i.e. the magic compared as an immediate, not a header;
+- one is the magic string `0x63ed0b63` itself;
+- one is inside a method name;
+- nine are rows of a format-tag table at `0x647529d7` (`SSHV` / `SSYC` / `SDSV` …).
+
+Each candidate's `+0xc`/`+0x10` fail the count/offset sanity test. **The blob is built at runtime
+and is not firmware content**, so the record's *values* are not determinable from this image by
+any method. That is a hard limit on the 10-bit question, and it is worth stating plainly: no
+further static work on this image can read the depth byte's value. Only its *writers* are
+answerable statically — which is what S5–S6 do.
+
+### S4 — where the buffer comes from: a memory-manager handle, not an address
+
+The setter is `0x63d8d1f0(desc, base, size, off)`:
+
+```
+0x63d8d1f6  81 61  str r1,[r0,#0x18]   ; blob base
+0x63d8d1f8  c3 61  str r3,[r0,#0x1c]   ; offset
+0x63d8d1fa  02 62  str r2,[r0,#0x20]   ; size
+0x63d8d200  b.w 0x63d8d1c0             ; tail call: re-reads them and computes base+offset
+```
+
+Two independent callers reach it with the same shape, and both get `base` from
+`0x63c0cddc(handle, 0x10, 2)`:
+
+- **the codec path** — `0x63c22f4c(src, p)` copies a 0x14-byte buffer descriptor into `src+0x28`
+  and calls `setBuffer(src+4, p[+8], p[+0x10], p[+0xc])`. Its caller `0x63c21494` fills that
+  descriptor: `0x63644688(obj+0x1b4, sp+4)` yields a handle/size pair in `sp+0x2c`/`sp+0x30`,
+  and `0x63c0cddc([sp+0x2c], 0x10, 2)` at `0x63c214c6` turns the handle into the base.
+- **the VDF path** — `0x6371ecfc` does `0x63c0cddc([r4+0xe0], 0x10, 2)`, takes the size from
+  `[r4+0xe4]`, passes offset 0 and `desc = r4+0x14`, and zeroes the buffer's first byte at
+  `0x6371ed1e` before populating it.
+
+`0x63c0cddc` is **not** an alignment helper (an earlier reading of it in this session was wrong
+before it was disassembled): it is a two-key dispatcher that selects an arm by `(r1=kind,
+r2=sub)` and tail-calls into the memory manager's vtable —
+`*(table + 0x6964)` → `[+0x14]` → `[+0x30c]` → `blx` (`0x635e3c50`, `0x635e3c6c`). So the blob's
+base is a **runtime value obtained by a virtual call on a memory-manager object.**
+
+That is the structural refutation of the alias, independent of any field census.
+`0x64356e58` is a link-time `.bss` address, formed PC-relative at 26 sites and written by one
+`.text` function. The codec's record is at a base that does not exist until a memory manager
+hands it over through a vtable. **Nothing can make those the same storage.**
+
+### S5 — two more producers of this record, both in VDF
+
+`recscan`'s `pair` had been blind to all of them, because the record arrives as a *return value*
+and the tool had no root for `r0` after a call. Adding call-return roots (S7) exposed them:
+
+| Function | Name | Does |
+|---|---|---|
+| `0x63739a58` | `VDF::VdfInputCmdUpdateYuvPin::changeSSYCData` | writes `+0x2f` at `0x63739aa6`, plus `+0x2c`, `+0x31`, halves `+0x1a`/`+0x22`/`+0x2a`; reads `+0x32` |
+| `0x637317b8` | `VDF::VdfInputCmdEscapeDispMem::Execute` | writes `+0x2f` at `0x637319c8` and `0x637319ce` |
+| `0x6373c838` | `VDF::rc_resize_prm_gen(…, RC_RESIZE*)` | reads `+0x2f` at `0x6373c938` |
+
+All three reach the payload the same way: `0x6371d5c8` opens an accessor over the control
+buffer, and `0x63ca6390(acc, idx)` returns `[acc+4] + entry[idx].payload_offset`. `r4 =
+payload(id 0)` — **the same id `0x63c22f82` looks up on the codec path.** So these functions and
+the codec are reading the same sub-structure of the same kind of blob.
+
+### S6 — the measurement: three writers of the comp byte, zero touching the depth byte
+
+Image-wide sweep over `ret(0x63ca6390)`-rooted bases, from known function starts:
+
+```
+=== count of ret(0x63ca6390) bases in each sweep ===
++0x2f : 4
++0x36 : 0
+=== owning functions of the +0x2f writers ===
+0x637317b8 (size 866)  ==>  write w1 +0x2f  at 0x637319c8  (strb.w [r0])  base=ret(0x63ca6390)
+0x637317b8 (size 866)  ==>  write w1 +0x2f  at 0x637319ce  (strb.w [r0])  base=ret(0x63ca6390)
+0x6373c838 (size 574)  ==>  read  w1 +0x2f  at 0x6373c938  (ldrb.w [r5])  base=ret(0x63ca6390)
+```
+
+The positive control is intrinsic here and did not have to be constructed: the method that finds
+**four** accesses to the comp byte at `+0x2f` finds **none** to the depth byte at `+0x36`, on the
+same bases, in the same sweep. Combined with Wave 17's result on the other instance — where
+`0x63955c24`'s complete 48-access row map writes `+0x2f` but leaves `+0x36` among the eight bytes
+never touched — the position is now:
+
+> **Two independent `McAvcYcData` producers exist in this image. Both write the component byte at
+> `+0x2f`. Neither writes the depth byte at `+0x36`.**
+
+That is two controlled negatives by two different methods on two different instances. It is still
+not a proof that the field is unused — S3 shows the blob's contents are outside this image, and a
+third producer could live in code this image does not contain — but the claim "no writer of
+`+0x36` has been found by a method demonstrated to find its neighbour" is now true twice over.
+
+### S7 — the tooling change, and why it was load-bearing
+
+`recscan` grew call-return roots: after `bl 0x…`, `r0` is bound to the symbolic root
+`ret(0x…)`. Before this, a record obtained from an accessor had no root at all, so
+`changeSSYCData` — a function that writes the very field under investigation — was **invisible to
+`pair`**. This is the Wave 14 failure mode again in a new place: a tool's zero is worth nothing
+until the tool is shown to find the positive case, and here the tool could not have found it.
+
+Two further fixes went in with it:
+
+- field loads now carry root `"MEM"` instead of `None`. `None` had meant "resolved absolute", so
+  every value loaded from memory was being treated as a resolved base; `stores --off 0x18` fell
+  from 1,819 noise rows to 104, and an `mla` on a memory-rooted base is no longer misread as an
+  array index.
+- the call detector is bounded by the owning function's extent, so an intra-function `b.w` over
+  an inline literal pool is no longer counted as a call (this had inflated the row-pointer
+  escape count from 2 to 9 in Wave 17's map).
+
+`recscan.py` now passes **15/15** gates, the last two being "call-return base: `0x63739aa6`
+writes `+0x2f` on `ret(0x63ca6390)`" and the negative "`changeSSYCData` writes nothing at
+`+0x36`". `picxref.py` holds at 15/15.
+
+### S8 — what this costs the earlier waves
+
+Wave 2.5's T2 is closed, but not in the direction the question assumed, and that invalidates the
+*reasoning* of anything that treated the codec record and the array as one object. Reviewing the
+chain: no wave actually asserted the alias as fact — wave 2.5 raised it as a question and waves
+15 and 17 both named it as the open blocker — so nothing needs retracting. What changes is that
+the array's field map (Wave 17 S5–S7) is now known to be evidence about **SyncYCOut's per-pin
+output parameters**, not about the codec's input record. The codec's record needed its own
+census, and S5–S6 are it.
+
+### Open after Wave 18
+
+| Item | State |
+|---|---|
+| P3 alias (Wave 2.5 T2) | **closed** — not an alias; different storage classes, different producers (S4) |
+| P3: can the depth byte's *value* be read statically? | **no** — the blob is runtime-built and absent from the image (S3). This line of attack is exhausted |
+| P3: is there a writer of `+0x36` anywhere? | two controlled negatives on two instances (Wave 17 S5–S7, Wave 18 S6). Remaining gap: code outside this image |
+| P3: which of `0x63c491c8`'s four callers runs, and the pin index used | not done |
+| P7: name `0x6467d378` and reason `0xa` from their four readers | readers found, semantics unnamed |
+| P2 claim-by-claim reconciliation of waves 10–15 | not written |
+| P4 re-audit of wave 1–5 negatives | not started; Wave 17 S4 is the fifth confirmed casualty |
+| Re-derive Antigravity's Wave 16 map counts independently | not done |
+| `picxref` register-indexed accesses report `offset=None` | known; `recscan rows` covers it for strided arrays |
+| `recscan` merges two distinct objects returned by one callee into one `ret(…)` symbol | known; S6's counts are per-site, which is what the shape test needs |
