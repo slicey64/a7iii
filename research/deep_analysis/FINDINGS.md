@@ -2762,3 +2762,204 @@ bit-depth field because the accessor that writes it is absent from this binary.*
 | Waves 1–5 re-audit, waves 10–15 reconciliation, size-4 soundness | closed (Wave 19 Q1/Q2) |
 | `recscan copies` misses inline `ldm`/`stm` copies | known limit — **note this also bounds Wave 17 S3's "only 13 calls copy/fill `0xd0` bytes"**, which used the same `COPY_FNS` method |
 | `picxref` register-indexed `add rD,rS,rIdx` | known limit (Wave 19) |
+
+(Superseded by "Open after Wave 22" at the end of this file.)
+
+---
+
+## Wave 22 — the `fileformat` slice: `st=5` is **not** statically excluded
+
+Wave 21 S5 withdrew Wave 20's dormancy argument and named the method that would settle it: slice
+the provenance of the `fileformat` argument into the `stream_type` mapper. That slice is done here.
+
+**Result: every gate that can be checked statically *admits* `st=5`.** The mapper accepts it, the
+`sfmc_enc_timing` switch has an explicit arm for it, and both ROM tables are fully populated for
+it. The one remaining link — who writes the `fileformat` byte — is identified but not resolved,
+and two tool attempts at it are reported as failures rather than as negatives, because their
+controls did not pass.
+
+### S1 — the mapper's full table, decoded
+
+`0x63689420` is not a chain of `case` arms but a `tbb` jump table:
+
+```
+0x63689420  subs r1,#1             ; index = fileformat - 1
+0x63689428  cmp r1,#0x30
+0x6368942a  bhi 0x63689508         ; out of range -> returns 0x16 (UNKNOWN)
+0x6368942c  tbb [pc, r1]           ; table base 0x63689430, 0x31 entries
+```
+
+Decoded (`target = 0x63689430 + 2*byte`; arms are `movs r0,#st`):
+
+| `fileformat` | `stream_type` | | `fileformat` | `stream_type` |
+|---|---|---|---|---|
+| 1 | 1 (`AVCHD`) | | 11 | 0xa |
+| 2 | 0 (`MP4`) | | 12 | 0xb |
+| 3 | — error | | 13 | 0xc |
+| 4 | 3 | | 14 | 0xd |
+| **5** | **4 `XAVCS_MP4`** — the active format | | **15** | **14 `HEVC_MP4`** |
+| **6** | **5 `XAVC_MXF_L`** — the 10-bit 4:2:2 rows | | 16 | 0xf |
+| 7 | 6 | | 17 | 0x14 |
+| 8 | 7 | | 18 | 0x15 |
+| 9 | 8 | | 19–47 | — error |
+| 10 | 9 | | 48, 49 | 0x11 / 0x13, only if `r2 == 4` |
+
+17 of the 49 indices map to a real `stream_type`; the accepted set is
+`{1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}`.
+
+Wave 20's two mapping claims verify exactly (`ff=6 -> st=5`, `ff=0xf -> st=14`). The structurally
+important fact is one Wave 20 did not draw: **`fileformat` 5 and 6 are adjacent accepted inputs in
+the same table.** The active recording format and the 10-bit format differ by one in this byte, and
+the mapper applies no validation that separates them — it is a dense jump table, not a filter.
+
+### S2 — the provenance chain, hand-traced and tool-confirmed
+
+The chain is linear and the argument is passed through untouched at every step:
+
+```
+sfmc_enc_timing_setup  0x636b12e4   sb = r1 (arg2);  fileformat = *(sb + 0x14)
+   vtable slot 2 of sfmc_enc_timing 0x646a8648 (pointer stored at 0x646a8650)
+      |  0x636b175c  mov r1, sb
+      v
+   0x63c641da        r5 = r1
+      |  0x63c641fc  bl 0x63c4724c with r1 = r5
+      v
+   0x63c4724c        r1 untouched; also copies [r1+0x14] to [r0+0x67f8]
+      |  0x63c4726a  bl 0x6368b7f4 with r1 unchanged
+      v
+   0x6368b7f4        r7 = r1;  r5 = [r1+4] (a 0x68-byte block, memcpy'd to this+0x360)
+      |  0x6368b8ae  ldrb r1,[r7,#0x14]   <-- the fileformat argument
+      v
+   0x63689420        tbb -> stream_type
+```
+
+So **`fileformat` is a byte at `+0x14` of the message object passed as argument 2 to
+`sfmc_enc_timing_setup`**, and that object reaches the mapper unmodified.
+
+Positive control for this, passing in the same run: `recscan fields 0x14 0x15` reports all five
+reads of the byte along the chain, each on a `r1@entry` base —
+
+```
+read w1 +0x14 at 0x6368b810  (ldrb [r7])     base=r1@entry
+read w1 +0x14 at 0x6368b81c  (ldrb [r7])     base=r1@entry
+read w1 +0x14 at 0x6368b8ae  (ldrb [r7])     base=r1@entry
+read w1 +0x14 at 0x636b1436  (ldrb.w [sb])   base=r1@entry
+read w1 +0x14 at 0x63c47254  (ldrb [r1])     base=r1@entry
+```
+
+**A conflation to avoid.** At the call site `0x6368b8b0` reads `[r5,#0x36]` and passes it as the
+mapper's `r2`. The offset `0x36` is *not* the depth byte here: `r5 = [msg+4]` is a separate
+0x68-byte request block (`memcpy(this+0x360, r5, 0x68)` at `0x6368b80c`), not the 0x3c-byte
+`McAvcYcData`. The two structures merely share an offset number. `r2` is consulted only by the
+`fileformat` 48/49 arms.
+
+### S3 — `0x636b1436` is a switch on the same byte, with an explicit arm for 6
+
+Wave 21 S5 established that `0x636b1436` is an interior label of `0x636b12e4`, not a function. Its
+body is a switch on the very byte this wave is tracing:
+
+```
+0x636b1436  ldrb.w r7,[sb,#0x14]     ; fileformat
+0x636b143a  cmp r7,#7   ; beq 0x636b14c2
+0x636b1440  cmp r7,#4   ; beq 0x636b147c
+0x636b1446  cmp r7,#1   ; beq 0x636b14bc
+0x636b144a  cmp r7,#2   ; bne 0x636b1484
+0x636b1450  cmp r7,#5   ; beq 0x636b14c0      <-- the active format
+0x636b1454  cmp r7,#6   ; bne 0x636b1484      <-- 10-bit; falls to 0x636b14c2, shared with 7
+0x636b145a  cmp r7,#0x11 ...
+```
+
+So `fileformat == 6` is an **anticipated input with its own comparison**, handled beside `== 5`.
+This is firmware that expects to see the value, not firmware that rejects it.
+
+### S4 — both ROM tables are fully populated for `st=5`
+
+`create_ch` at `0x63e389d8` (168 rows × `0x28`) is the second gate: `action_open_command` matches
+it on seven keys including `stream_type`, so an unmatched `stream_type` would fail the open
+regardless of the mapper. Its `stream_type` column is `+0x00` (u32), identified the same way as in
+Wave 21 S4 and then **cross-confirmed**: its per-type row counts for the six types the two tables
+share are identical to Table 1's (`st=0` 19, `st=1` 14, `st=4` 37, `st=5` 29, `st=17` 39, `st=20`
+10). `create_ch` carries 20 further rows for `st=6`/`st=7`/`st=14`, giving its 168.
+
+**`st=5` is present with 29 rows, and they are real configurations, not stubs** — rows 37–65, with
+decoded geometry at `+0x18`/`+0x1a`:
+
+| rows | geometry | note |
+|---|---|---|
+| 37–42 | 3840×2160 | the `st=5` 4K rows |
+| 43, 45, 46, 50, 51, 53, 55, 59, 61–65 | 1920×1080 | |
+| 44, 49, 52, 54, 58, 60 | 1920×540 | interlaced field height |
+| 47, 56 | 1280×720 | |
+
+Several carry explicit frame-rate values at `+0x04` (`0x3c`=60, `0x78`=120, `0x64`=100, `0x32`=50)
+rather than the `0xffffffff` wildcard. So neither table blocks `st=5`: the AVC profile table has 29
+`st=5` rows (23 of them `Profile=122`/4:2:2/10-bit, Wave 21 S4) and `create_ch` has 29 matching
+channel configurations.
+
+*Stated precisely:* both tables have `st=5` occupying rows 37–65, and in Table 1 rows 43–65 carry
+`BitDepth=1`. That the two tables' row indices correspond one-to-one is an inference from the
+identical per-type counts and ordering, not something proved here.
+
+### S5 — what is not established, and the two failed attempts
+
+**Who writes `msg+0x14` is unresolved.** The message arrives through virtual dispatch (vtable slot
+2), so its producer is not reachable by a `BL`-edge walk. Two attempts, both reported as failures
+because their controls did not pass:
+
+1. `recscan stores --off 0x14 --value {5,6,15}` returned **0, 0, 0**. That looks like a decisive
+   negative and is worthless: the control value **5** must be writable, since the camera records
+   `XAVCS_MP4`, and it also returned 0. The subcommand only reports stores whose *destination base*
+   is a resolved absolute address, and this message is a heap/stack object with a symbolic root. The
+   tool is structurally incapable of answering, so its zeros are discarded per R10 — exactly the
+   trap Wave 18 S7 and Wave 21 S5 each fell into once.
+2. `recscan pair 0x4 0x14 --exact` found 159 bases but **none** of the four known chain functions.
+   This one is my specification error, not a tool defect: `+0x4` in this message is a word
+   (`ldr r5,[r1,#4]`) and `--exact` demands width 1.
+
+`recscan fields 0x14 0x15` does see the chain (S2's control), but 584 byte-writes at `+0x14` exist
+image-wide across unrelated structures, and the offset alone cannot identify which belong to this
+message type.
+
+**What would settle it:** `ptrslice` from the sink `(0x636b12e4, 0x636b1436, sb)` with
+stored-pointer provenance for vtable slot 2 of `0x646a8648`, and an explicit depth bound reporting
+`depth_exceeded` distinctly. The three `sfmc_enc_timing` methods that Wave 19 Q4 placed upstream
+(`0x636b10ac`, `0x636b199c`, `0x636b1ca4`, at vtable slots 15, 14 and 16) are the entry points to
+enumerate. Note `0x63c6458c`, the second caller of `0x63c641da`, comes from `0x636b1ca4`, so both
+of Wave 20's cited paths converge on the same message object.
+
+### S6 — the verdict, and what it does not mean
+
+> **`st=5` reachability is NOT statically excluded.** The mapper accepts `fileformat=6` as an input
+> adjacent to the active format, `sfmc_enc_timing_setup` compares against 6 explicitly, and both
+> ROM tables carry 29 fully-specified `st=5` configurations. No gate checkable in this image
+> rejects it.
+
+**This is not a claim that the A7 III can record 10-bit internally.** Populated tables in a
+binary Sony shares across bodies are exactly what a shared platform build looks like, and that
+reading is fully consistent with everything measured here. The honest position is narrower and
+goes in both directions:
+
+- Wave 20's *firmware-internal* argument for dormancy had no support (Wave 21 S5) and nothing found
+  since has replaced it. "Dormant platform entries" remains a plausible reading, not a finding.
+- Equally, "reachable" is not shown. The decisive link is a single identified byte whose writer is
+  one virtual dispatch away.
+
+What **is** settled, and is unaffected either way, is the depth-byte chain itself: `+0x36` is
+`YcBitDepth` (Wave 20 §1, Wave 21 S1), `av-cam.bin` has no accessor that writes it (Wave 21 S2),
+and the active `st=4` configuration space contains no 10-bit or 4:2:2 entry at all (Wave 21 S4).
+`st=5` reachability is a separate question from whether the depth byte is ever populated, and
+answering it either way would not change those three results.
+
+### Open after Wave 22
+
+| Item | State |
+|---|---|
+| `fileformat -> stream_type` mapping and provenance chain | **closed** — full `tbb` table decoded (S1); chain traced to `*(arg2+0x14)` of `sfmc_enc_timing_setup` with a passing control (S2) |
+| Does any gate in `av-cam.bin` reject `st=5`? | **closed, negative** — mapper, `0x636b1436` switch, `create_ch` and the AVC profile table all admit it (S1, S3, S4) |
+| **Writer of the `fileformat` byte `msg+0x14`** | **OPEN — the one remaining link.** Needs `ptrslice` with stored-pointer provenance from `0x646a8648` slot 2; entry points `0x636b10ac`, `0x636b199c`, `0x636b1ca4` (S5) |
+| Is `st=5` reachable on the A7 III? | **undetermined, and now explicitly so** — not excluded by any static gate, not demonstrated either (S6) |
+| `McAvcYcData+0x36` identity, its missing writer, active `st=4` config space | closed (Waves 20, 21) — unaffected by the `st=5` question |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| `recscan stores` reports only resolved-address destinations | **known limit, newly documented** — its zeros are meaningless for heap/stack-rooted structures (S5) |
+| `recscan pair --exact` is width-1 only | **known limit, newly documented** — unusable for word-sized fields (S5) |
+| `recscan copies` misses inline `ldm`/`stm` copies | known limit (Wave 19); also bounds Wave 17 S3 |
