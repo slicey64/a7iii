@@ -157,48 +157,68 @@ def cmd_build():
 
 
 def cmd_selftest():
-    """Controls: (1) reproduce hand-verified resolutions across both control functions;
-    (2) resolved debug-string pointers must yield printable ASCII;
-    (3) overwriting pend[reg] before add rD,pc must not produce a false resolution."""
+    """Known-answer gates across hand-verified PIC sites, CFG spans, strings, and negatives."""
     img = load()
     funcs, byva, dropped = funcs_index()
-    # Control 1a: 0x63be403c: ldr r2,[pc,#0x24] (0xa1b730) + add r2,pc @0x63be4040 -> 0x645ff774
-    # Control 1b: 0x63be3f70: ldr r5,[pc,#0x30] (0xa1b7fa) + add r5,pc @0x63be3f76 -> 0x645ff774
-    # Control 1c: 0x63be3f70: ldr r4,[pc,#0x2c] (0xb6f932) + add r4,pc @0x63be3f7e -> 0x647538b4 (GOT)
-    # Control 1d: 0x63be3f70: ldr r0,[pc,#0x18] (0x3a92e5) + add r0,pc @0x63be3f98 -> 0x63f8d281
-    known = {
-        0x63be4040: 0x645FF774,
-        0x63be3f76: 0x645FF774,
-        0x63be3f7e: 0x647538B4,
-        0x63be3f98: 0x63F8D281,
-    }
+    # Hand-verified (function_va, add_site_va, resolved_va) triples:
+    known = [
+        (0x63be403c, 0x63be4040, 0x645FF774),  # ldr r2,[pc,#0x24] (0xa1b730) + add r2,pc
+        (0x63be3f70, 0x63be3f76, 0x645FF774),  # ldr r5,[pc,#0x30] (0xa1b7fa) + add r5,pc
+        (0x63be3f70, 0x63be3f7e, 0x647538B4),  # ldr r4,[pc,#0x2c] (0xb6f932) + add r4,pc (GOT)
+        (0x63be3f70, 0x63be3f98, 0x63F8D281),  # ldr r0,[pc,#0x18] (0x3a92e5) + add r0,pc
+        (0x63bed528, 0x63bed5a2, 0x63F950DB),  # Env:THERMAL_SHUTDOWN:(%d - %d) > %d
+        (0x63bed528, 0x63bed5d2, 0x63F950FF),  # Env:THERMAL_CAUTION:(%d - %d) > %d
+        (0x63bed924, 0x63bedac0, 0x63F951DC),  # Abs:THERMAL_SHUTDOWN: %d > %d
+        (0x63bed924, 0x63bedae6, 0x63F951FA),  # Abs:THERMAL_CAUTION:%d > %d
+        (0x6366f1f4, 0x6366fc2e, 0x63EB4AC6),  # [%s]pi.chapterInfo.clipDurationPtm64_low =0x%08X
+        (0x6366f1f4, 0x6366fc62, 0x63EB4AF7),  # [%s]pi.chapterInfo.clipDurationPtm64_high=0x%08X
+        (0x63955c24, 0x63955d08, 0x64356E58),  # SyncYCOut array base (muls/adds path)
+        (0x63955c24, 0x63955ea2, 0x64356E58),  # SyncYCOut array base (mla path)
+        (0x639526ac, 0x63952f18, 0x640E0998),  # CFG span past 0x63952e18 inline literal pool
+    ]
+    needed = sorted({fn for fn, _, _ in known})
     got = {}
-    for fn in (0x63be403c, 0x63be3f70):
-        for fva, site, res, _ in scan(img, [byva[fn]]):
+    for fn in needed:
+        if fn not in byva:
+            sys.exit(f"SELFTEST FAIL: control function {hx(fn)} missing from functions.json")
+        for _, site, res, _ in scan(img, [byva[fn]]):
             got[site] = res
+
     strings = []
-    for fva, site, res, _ in scan(img, funcs, limit=3000):
+    for _, site, res, _ in scan(img, funcs, limit=3000):
         s = cstr(img, res)
         if s:
             strings.append((site, res, s))
 
-    ok = True
-    print(f"control 1 - hand-verified resolutions (collapsed {dropped} overlapping dups):")
-    for site, want in known.items():
+    # Synthetic negative control for stale-pending overwrite:
+    # ldr r2,[pc,#4]; movs r2,#0; add r2,pc; bx lr; .word 0x12345678
+    syn_code = bytes([0x01, 0x4A, 0x00, 0x22, 0x7A, 0x44, 0x70, 0x47, 0x78, 0x56, 0x34, 0x12])
+    syn_img = bytearray(len(img))
+    syn_img[0:len(syn_code)] = syn_code
+    syn_res = list(scan(bytes(syn_img), [{"va": hx(BASE), "size": 8}]))
+
+    fails = []
+
+    def gate(name, ok, detail=""):
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name}{'  ' + detail if detail else ''}")
+        if not ok:
+            fails.append(name)
+
+    print(f"picmap selftest (collapsed {dropped} overlapping dups)")
+    for fn, site, want in known:
         have = got.get(site)
-        good = have == want
-        print(f"  add@{hx(site)} -> {hx(have) if have else None} (want {hx(want)}): {good}")
-        ok &= good
+        gate(f"fn={hx(fn)} add@{hx(site)} -> {hx(want)}",
+             have == want, f"got={hx(have) if have else None}")
 
-    print(f"\ncontrol 2 - resolved pointers that are printable C strings: {len(strings)}")
-    for site, res, s in strings[:8]:
-        print(f"  add@{hx(site)} -> {hx(res)}  {s!r}")
-    if len(strings) < 10:
-        print("  FAIL: too few string resolutions; the PC rule is probably wrong")
-        ok = False
+    gate("printable C strings >= 1,000 in first 3,000 functions",
+         len(strings) >= 1000, f"count={len(strings)}")
+    gate("negative: ldr@0x63be403c not reported as add-pc resolution, 0x12345678 absent",
+         0x63be403c not in got and all(v != 0x12345678 for v in got.values()))
+    gate("negative: overwritten pending literal before add r2,pc produces 0 hits",
+         len(syn_res) == 0, f"hits={syn_res}")
 
-    print("\nSELFTEST PASS" if ok else "\nSELFTEST FAIL")
-    sys.exit(0 if ok else 1)
+    print(f"\n{'SELFTEST PASS' if not fails else 'SELFTEST FAIL: ' + ', '.join(fails)}")
+    sys.exit(1 if fails else 0)
 
 
 def cmd_resolves(val):
