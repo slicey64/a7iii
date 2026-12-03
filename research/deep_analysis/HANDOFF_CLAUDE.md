@@ -1,3 +1,10 @@
+> **SUPERSEDED — this handoff has been consumed.** Its completed work is recorded in
+> `FINDINGS.md` "Wave 16", and its remaining items were taken up in "Wave 17": the `picxref`
+> tail-call blind spot is fixed (S1), P3's mandatory positive control is found and the depth-byte
+> negative is now controlled (S5–S7), and P7's downstream targets are identified (S8). The items
+> still open are listed under "Open after Wave 17" in `FINDINGS.md`, which is the current list —
+> read that, not the table below.
+
 # Continuation Handoff — A7III `av-cam.bin` RE, Wave 16 (mid-wave) → Claude
 
 **To:** Claude (or next agent picking this up)  

@@ -30,6 +30,7 @@ Usage ($FW = verified av-cam.bin):
     python picxref.py base 0x645ff774            # who forms this base, and at which offsets
     python picxref.py base 0x645ff774 --reads    # only loads (consumers), not stores
     python picxref.py getters                    # list detected PIC getter thunks
+    python picxref.py thunks [base]              # list `add rD,pc; b.w` argument thunks
     python picxref.py base 0x645ff774 --cap 0x10000   # raise the per-function decode cap
     python picxref.py base 0x645ff774 --no-getters     # old behaviour, for comparison
 """
@@ -134,15 +135,109 @@ def find_getters(img, fl, md):
     return out
 
 
+def find_arg_thunks(img, md, byva):
+    """Detect `ldr rD,[pc,#imm]; add rD,pc; b[.w] CALLEE` argument tail-call thunks.
+
+    These pass a PIC base as an ARGUMENT to another function instead of returning it, so the
+    base is formed in neither of the two places this tool looks: the callee never executes an
+    `add pc`, and the thunk's callers only see a void `bl`. `find_getters` cannot see them
+    because it requires `bx lr`. ptrslice.py found the third `+0x110` writer through exactly
+    this shape (0x63be5728 -> 0x63bea53c), and Wave 16 recorded the gap as a known, unfixed
+    blind spot; this closes it.
+
+    Scope note that must travel with any result: an access found this way holds on the thunk's
+    call path. The callee may have other callers that pass a different pointer, so these rows
+    are path-conditional and are tagged `via_thunk` rather than merged with base-forming rows.
+
+    Scans raw bytes, like find_getters, because these thunks are 8-byte leaves. Candidate add
+    sites come from the 13 `add rD,pc` encodings (T2: 0x4400 | DN<<7 | 15<<3 | Rdn, i.e. low
+    byte 0x78+Rdn for r0-r7 and 0xF8+(Rdn&7) for r8-r12, high byte 0x44). Every candidate is
+    confirmed by disassembling the three instructions.
+
+    Three filters keep this to real argument passes. Without them the raw shape count is 3,330
+    and almost all of it is noise:
+
+    - **The register must be r0-r3.** AAPCS passes arguments there. A base left in r4-r12
+      across a tail call is a callee-saved register, not an argument.
+    - **The branch target must be an exact `functions.json` start.** The dominant raw hit is an
+      in-function `b.w` that jumps forward over an inline literal pool -- e.g. 0x63be0e66
+      forms the base and branches 12 bytes ahead to 0x63be0e72, which is not a function. Those
+      sites are already counted through their own `add pc`, so admitting them would double-count.
+    - **The thunk must sit outside the callee's extent**, so a backward jump inside one
+      function is not read as a call into it.
+
+    Returns (thunks, n_raw_shapes) where thunks maps thunk_va -> (reg, base_target, callee_va).
+    """
+    from capstone.arm import ARM_OP_MEM, ARM_OP_REG, ARM_OP_IMM
+    sys.path.insert(0, R)
+    from structural_map import CODE_END
+    out, n_raw = {}, 0
+    # r0-r3 only: AAPCS argument registers. 0x4478+Rdn is `add rD,pc` for r0-r7.
+    pats = [bytes((0x78 + r, 0x44)) for r in range(4)]
+    lo, hi = 0, CODE_END - BASE
+    for pat in pats:
+        i = img.find(pat, lo, hi)
+        while i != -1:
+            if i % 2 == 0:
+                # the ldr is T1 (2 bytes) or T3 ldr.w (4 bytes); require it to END at the add
+                for back in (2, 4):
+                    if i < back:
+                        continue
+                    ins = list(md.disasm(img[i - back:i + 8], BASE + i - back))[:3]
+                    if len(ins) != 3 or ins[1].address != BASE + i:
+                        continue
+                    a, b, c = ins
+                    if not (a.mnemonic.lower().startswith("ldr") and len(a.operands) > 1
+                            and a.operands[1].type == ARM_OP_MEM
+                            and md.reg_name(a.operands[1].mem.base) == "pc"
+                            and a.operands[0].type == ARM_OP_REG):
+                        continue
+                    rd = md.reg_name(a.operands[0].reg)
+                    if not (b.mnemonic.lower().startswith("add") and b.operands
+                            and md.reg_name(b.operands[0].reg) == rd
+                            and any(o.type == ARM_OP_REG and md.reg_name(o.reg) == "pc"
+                                    for o in b.operands)):
+                        continue
+                    # unconditional branch only: a conditional b<cc> is not a tail call
+                    if c.mnemonic.lower() not in ("b", "b.w") or not c.operands \
+                            or c.operands[0].type != ARM_OP_IMM:
+                        continue
+                    callee = c.operands[0].imm
+                    if not (BASE <= callee < CODE_END):
+                        continue
+                    n_raw += 1
+                    # must be a real call into a mapped function, from outside it
+                    cf = byva.get(callee)
+                    if cf is None:
+                        break
+                    csz = cf.get("size") or 0
+                    if callee <= a.address < callee + csz:
+                        break
+                    lit = ((a.address + 4) & ~3) + a.operands[1].mem.disp
+                    o2 = lit - BASE
+                    if 0 <= o2 <= len(img) - 4:
+                        tgt = (struct.unpack_from("<I", img, o2)[0]
+                               + b.address + 4) & 0xFFFFFFFF
+                        out[a.address] = (rd, tgt, callee)
+                    break
+            i = img.find(pat, i + 1, hi)
+    return out, n_raw
+
+
 def stem(m):
     return m.split(".")[0]
 
 
-def analyse(img, f, md, want=None, getters=None, md_lite=None, all_anchors=None):
+def analyse(img, f, md, want=None, getters=None, md_lite=None, all_anchors=None,
+            seed=None):
     """Resolve PC-relative targets in one function; report offsets applied to the holding reg.
 
     Walks CFG code spans (skipping inline literal pools and tbb/tbh jump tables) so disassembly
     never truncates mid-function on embedded data (e.g. 0x639526ac).
+
+    `seed` is `(reg, base, thunk_va)`: enter the function with `reg` already holding `base`,
+    for a callee reached by an argument thunk (see find_arg_thunks). Rows produced from a seed
+    carry `via_thunk` and are path-conditional on that caller.
     """
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
     from capstone.arm import ARM_OP_MEM, ARM_OP_REG, ARM_OP_IMM
@@ -167,6 +262,11 @@ def analyse(img, f, md, want=None, getters=None, md_lite=None, all_anchors=None)
     pend, holds, out = {}, {}, []
     getters = getters or {}
     seen_addr = set()
+    if seed:
+        sreg, sbase, sthunk = seed
+        rec = {"target": sbase, "add_site": sthunk, "via_thunk": sthunk, "accesses": []}
+        out.append(rec)
+        holds[sreg] = (rec, 0)
 
     def record(rec, disp, op, width, offset, site):
         rec["accesses"].append({"op": op, "width": width, "site": site,
@@ -270,20 +370,35 @@ def setup(want_getters=True):
     md = md_thumb()
     fl, byva, dropped = funcs_index()
     getters = find_getters(img, fl, md) if want_getters else {}
-    return img, md, fl, byva, dropped, getters
+    thunks, n_raw = find_arg_thunks(img, md, byva) if want_getters else ({}, 0)
+    return img, md, fl, byva, dropped, getters, thunks, n_raw
 
 
 def cmd_getters():
-    img, md, fl, byva, dropped, getters = setup()
+    img, md, fl, byva, dropped, getters, thunks, n_raw = setup()
     print(f"{len(getters)} PIC getter thunk(s) detected "
           f"({dropped} duplicate function entries collapsed):")
     for va in sorted(getters):
         print(f"  {hx(va)} -> {hx(getters[va])}")
 
 
+def cmd_thunks(val=None):
+    """List `ldr rD,[pc]; add rD,pc; b.w callee` argument thunks, optionally for one base."""
+    img, md, fl, byva, dropped, getters, thunks, n_raw = setup()
+    v = int(val, 0) if val else None
+    sel = {k: t for k, t in thunks.items() if v is None or t[1] == v}
+    print(f"{len(thunks)} PIC argument thunk(s) kept of {n_raw} raw "
+          f"`add r0-r3,pc; b` shapes"
+          + (f"; {len(sel)} form {hx(v)}" if v is not None else "") + ":")
+    for va in sorted(sel):
+        reg, tgt, callee = sel[va]
+        known = "" if callee in byva else "   [callee not an exact functions.json start]"
+        print(f"  {hx(va)}  {reg} = {hx(tgt)}  ->  b.w {hx(callee)}{known}")
+
+
 def cmd_owners(val):
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
-    img, md, fl, byva, dropped, getters = setup()
+    img, md, fl, byva, dropped, getters, thunks, n_raw = setup()
     md_lite = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
     md_lite.detail = False
     all_anchors = set(byva)
@@ -304,7 +419,7 @@ def cmd_owners(val):
 
 def cmd_base(val, reads_only=False, no_getters=False):
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
-    img, md, fl, byva, dropped, getters = setup(not no_getters)
+    img, md, fl, byva, dropped, getters, thunks, n_raw = setup(not no_getters)
     md_lite = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
     md_lite.detail = False
     all_anchors = set(byva)
@@ -313,30 +428,54 @@ def cmd_base(val, reads_only=False, no_getters=False):
     for f in fl:
         for r in analyse(img, f, md, want=v, getters=getters, md_lite=md_lite, all_anchors=all_anchors):
             acc = [a for a in r["accesses"] if not reads_only or a["op"].startswith("ldr")]
-            rows.append((int(f["va"], 16), r["add_site"], r.get("via_getter"), acc))
-    nacc = sum(len(a) for _, _, _, a in rows)
+            rows.append((int(f["va"], 16), r["add_site"], r.get("via_getter"), None, acc))
+    # argument thunks: the base arrives in the callee as a parameter, so neither the callee
+    # (no `add pc`) nor the thunk's callers show it. Path-conditional on this caller.
+    sel = sorted(k for k, t in thunks.items() if t[1] == v)
+    unmapped = []
+    for tva in sel:
+        reg, _, callee = thunks[tva]
+        f = byva.get(callee)
+        if f is None:
+            unmapped.append((tva, callee))
+            continue
+        for r in analyse(img, f, md, want=v, getters=getters, md_lite=md_lite,
+                         all_anchors=all_anchors, seed=(reg, v, tva)):
+            acc = [a for a in r["accesses"] if not reads_only or a["op"].startswith("ldr")]
+            rows.append((callee, r["add_site"], r.get("via_getter"),
+                         r.get("via_thunk"), acc))
+    nacc = sum(len(a) for *_, a in rows)
     print(f"base {hx(v)}: formed in {len(rows)} instance(s), {nacc} access(es)"
           f"{' (loads only)' if reads_only else ''}; "
-          f"{len(getters)} getter(s), {dropped} dup entries collapsed\n")
+          f"{len(getters)} getter(s), {len(thunks)} arg thunk(s) of {n_raw} raw shapes "
+          f"({len(sel)} for this base), {dropped} dup entries collapsed\n")
+    for tva, callee in unmapped:
+        print(f"  [warn] arg thunk {hx(tva)} -> {hx(callee)} is not an exact "
+              f"functions.json start; its accesses are NOT counted")
     off_use = defaultdict(list)
-    for fn, site, via, acc in rows:
+    for fn, site, via, thk, acc in rows:
         f = byva[fn]
         if acc:
             tag = f" [via getter {hx(via)}]" if via else ""
+            if thk:
+                tag = f" [via arg thunk {hx(thk)}, path-conditional]"
             print(f"  {hx(fn)} name={f.get('name')}{tag} "
                   f"summary={(f.get('summary') or '')[:60]}")
         for a in acc:
             kind = "read " if a["op"].startswith("ldr") else "write"
             o = "?" if a["offset"] is None else hex(a["offset"])
             print(f"      {kind} w{a['width']} +{o}  at {hx(a['site'])}  ({a['op']})")
-            off_use[a["offset"]].append((kind.strip(), hx(fn), bool(via)))
-    print("\noffset summary (offset -> readers/writers; 'g' = reached via getter):")
+            off_use[a["offset"]].append((kind.strip(), hx(fn),
+                                         "g" if via else ("t" if thk else "")))
+    print("\noffset summary (offset -> readers/writers; 'g' = via getter, "
+          "'t' = via arg thunk):")
     for o in sorted(off_use, key=lambda k: (k is None, k)):
         ks = off_use[o]
         rd = sum(1 for k, _, _ in ks if k == "read")
-        g = sum(1 for _, _, v in ks if v)
+        g = sum(1 for _, _, c in ks if c == "g")
+        t = sum(1 for _, _, c in ks if c == "t")
         label = "?" if o is None else hex(o)
-        print(f"  +{label:>8}  reads {rd}  writes {len(ks) - rd}  g{g}   "
+        print(f"  +{label:>8}  reads {rd}  writes {len(ks) - rd}  g{g} t{t}   "
               f"{sorted({f for _, f, _ in ks})[:6]}")
 
 
@@ -347,16 +486,16 @@ def cmd_selftest():
     because r3 is both base and destination, and wave 14 cited its absence to withdraw a
     conclusion. A zero result from this tool means nothing unless this test passes.
     """
-    img, md, fl, byva, dropped, getters = setup()
+    img, md, fl, byva, dropped, getters, thunks, n_raw = setup()
     S = 0x645ff774
     fails = []
 
     def fn(va):
         return byva[va]
 
-    def accesses(func_va, target=S):
+    def accesses(func_va, target=S, seed=None):
         res = []
-        for r in analyse(img, fn(func_va), md, want=target, getters=getters):
+        for r in analyse(img, fn(func_va), md, want=target, getters=getters, seed=seed):
             for a in r["accesses"]:
                 res.append((a["site"], a["offset"], a["op"], a["width"], r.get("via_getter")))
         return res
@@ -404,6 +543,30 @@ def cmd_selftest():
     gate("no overlapping +2/+4/+6 duplicates (0x63be58a2/0x63be50be absent)",
          dropped == 0 and 0x63be58a2 not in byva and 0x63be50be not in byva,
          f"{dropped} overlapping dropped")
+    # 8. REGRESSION, Wave 16's recorded blind spot: the tail-call argument thunk.
+    #    Hand-verified bytes:
+    #      0x63be5728  01 48        ldr r0,[pc,#4]   ; pool 0x63be5730 = 0x00a1a046
+    #      0x63be572a  78 44        add r0,pc        ; 0xa1a046 + 0x63be572e = 0x645ff774
+    #      0x63be572c  04 f0 06 bf  b.w 0x63bea53c   ; tail call, NOT bx lr
+    #      0x63bea5c6  c0 f8 10 51  str.w r5,[r0,#0x110]
+    #    find_getters must NOT claim it (it has no `bx lr`), find_arg_thunks must.
+    gate("arg thunk 0x63be5728 -> r0=0x645ff774, b.w 0x63bea53c",
+         thunks.get(0x63be5728) == ("r0", S, 0x63bea53c),
+         str(thunks.get(0x63be5728)))
+    gate("0x63be5728 is not misreported as a bx-lr getter",
+         0x63be5728 not in getters)
+    a8 = accesses(0x63bea53c, seed=("r0", S, 0x63be5728))
+    gate("0x63bea5c6 writes +0x110 via arg thunk",
+         any(s == 0x63bea5c6 and o == 0x110 and p.startswith("str")
+             for s, o, p, _, _ in a8),
+         f"{len(a8)} accesses on the seeded path")
+    # the seeded callee must also propagate through `mov r4, r0` at 0x63bea540
+    gate("seeded base propagates through mov r4,r0 (0x63bea550 writes +0x28)",
+         any(s == 0x63bea550 and o == 0x28 for s, o, _, _, _ in a8))
+    # 9. negative control: a seed for a different base must not be reported under S
+    gate("negative: seeding 0x12345678 yields no 0x645ff774 rows",
+         analyse(img, fn(0x63bea53c), md, want=S, getters=getters,
+                 seed=("r0", 0x12345678, 0x63be5728)) == [])
 
     print(f"\n{'SELFTEST PASS' if not fails else 'SELFTEST FAIL: ' + ', '.join(fails)}")
     return 1 if fails else 0
@@ -419,6 +582,8 @@ if __name__ == "__main__":
         sys.exit(cmd_selftest())
     elif c == "getters":
         cmd_getters()
+    elif c == "thunks":
+        cmd_thunks(sys.argv[2] if len(sys.argv) > 2 else None)
     elif len(sys.argv) < 3:
         sys.exit(__doc__)
     elif c == "owners":
