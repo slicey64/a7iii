@@ -1,0 +1,3253 @@
+# A7III av-cam.bin structural pass — 2026-12-01
+
+The supplied image matched the expected 18,449,784-byte size and SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`.
+
+## Results
+
+> **PARTLY SUPERSEDED — see "Wave 16" and "Wave 19 Q1" below.** Wave 1's `59,400` push-only map
+> missed PC-relative (`ldr + add pc`) addressing and leaf thunks. On the rebuilt map (`112,059`
+> functions), table reachability is `66.61%` (`74,638` vs `13,315`), `8,444` functions carry
+> `string_xrefs` (vs `17`), and `86` pointer tables have code registrars (`70` via PIC).
+
+- The sweep decoded 59,400 of 59,425 prologue anchors. It recovered 275,144 direct calls, with
+  zero mismatches between the raw Thumb-2 branch decode and Capstone. Of the resolved anchors,
+  13,315 (22.42%) are reachable from pointer-table entries; 46,085 are currently unreachable from
+  those roots. “Unreachable” does not mean dead code.
+- The pointer-table scan reproduced 1,478 runs and 40,861 entries. It identified 954 vtables from
+  adjacent Itanium RTTI headers, including `Camera::Imager::IMX410::C_ImagerCtrl_IMX410`,
+  `Camera::DFECore::*`, `Camera::LC::CaptureSequence*`, and `sfmc_enc::*` classes. Fourteen tables
+  also have direct code references consistent with constructors. The other 524 tables remain
+  unclassified. The largest run, 3,457 entries at `0x646d719c`, has no verified registrar or index
+  mapping yet.
+- The external-address scan produced 436 4 KiB page candidates from 3,837 LDR-literal and
+  MOVW/MOVT-pair references. Class context supports 15 ISP and 1 display guess; 420 pages remain
+  unnamed. These are candidates for further tracing, not confirmed register blocks.
+- The first label batches contained 78 video, 46 sequencer, 28 sensor, and 190 ISP functions.
+  Direct string xrefs were found for only 17 functions, so class RTTI supplies most shard context
+  at this stage.
+
+The shard batches are grounded in RTTI names: the sensor batch includes the IMX410 imager classes;
+sequencer includes `CaptureSequence` and `BLSequencerState`; video includes `sfmc_enc` state/timing
+classes; ISP includes DFE and YC pipeline classes. These are grouping hints, not full behavioral
+descriptions.
+
+## Label integration — 2026-12-02
+
+All four returned label files matched their prepared batches exactly: 342 labels, no missing or
+extra VAs, no duplicates, and no invalid categories or confidence values. The confidence gate
+accepted 28 names (`>=0.6`), kept 313 names as `name_candidate`, and left one record unnamed. Across
+the full 59,400-function inventory, that is 0.05% named and 0.57% with any label. Category totals
+were ISP 164, encoder 78, sequencer 31, sensor 27, RTOS 25, lens 14, and one each unknown, power,
+and util. The merged labels are in the ignored local `functions.json` map.
+
+## Limits and next work
+
+Function entries are prologue-anchored and extents stop at the first return or next anchor. The
+pass verifies instructions and call targets, but does not prove every anchor is a source-level
+function. No command array has been distinguished from the 524 remaining tables, and command IDs
+or adjacent opcode tables are not mapped. The MMIO names need call-site and register-use analysis.
+
+xt-forge's raw firmware and string inspection worked. Its function/disassembly verbs and overview
+need a configured hub MCP, and `xt-forge mcp status` found none declared. Local Capstone decoded the
+Thumb-2 image. The returned shard labels were merged with `scripts/merge_labels.py`.
+
+## Wave 2 — dispatch, remaining batches, and YC-depth leads (2026-12-02)
+
+The firmware SHA-256 and size matched the Wave 1 pin before the byte checks. The new reproducible
+driver is `research/deep_analysis/scripts/wave2.py`; it consumes the existing maps and updates only
+the targeted dispatch row and six Wave 2 batches.
+
+### Job A — `0x646d719c`
+
+The 3,457-word pointer run contains **3,456 unique code entries plus one data false-positive**.
+The first 3,456 entries resolve to 2,223 two-instruction `movs r0,#1; bx lr` success stubs and 1,233
+`b.w` thunks. Of the thunk destinations, 1,152 match an exact function start in `functions.json`;
+81 do not resolve to a mapped function anchor. Each entry and mapped thunk destination is recorded
+in the local `dispatch.json` row, including available function context and call-graph counts. The last
+word at `0x646da79c` is `0x63ebb4f7`, which points to the ASCII string `NORMAL_RECORDING`; it is not
+a handler.
+
+The two words before the run do not form a conventional Itanium vtable prefix. The word at
+`0x646d7194` points to the mangled `process_event_functor_i<...delete_augi>` name; the word at
+`0x646d7198` points to typeinfo whose name is `process_event_functor`. In particular, the `-8`
+word is a string pointer rather than the usual signed offset-to-top. This makes a
+`sfmc_enc::sm_output_` state-machine event-handler array the best byte-backed classification, rather
+than a conventional C++ vtable cluster. The map records `kind: command` with confidence `0.35` and
+an explicit caveat: no registrar or indexed consumer was verified, so command IDs and semantics
+remain unknown. `xt-forge re xrefs` also found no direct reference to the table base.
+
+### Job B — remaining label batches
+
+> **PARTLY REFUTED — see "Wave 19 Q1" below.** The zero counts for `liro` (0), `boot_rtos` (0), and
+> `usb_storage` (0) were artifacts of Wave 1's PIC-blind `functions.json` (17 `string_xrefs`). On the
+> rebuilt map, `DIRECT_PATTERNS` matches `231` `liro`, `33` `boot_rtos`, and `2` `usb_storage` functions.
+
+All candidates with a non-null Wave 1 `confidence` were excluded. The JSONL records use the seven-key
+Wave 1 schema and contain at most 40 disassembled instructions. Each shard has a `.ready` marker,
+including completed empty shards.
+
+| Shard | Records | Evidence used | `.ready` |
+|---|---:|---|---|
+| `liro` | 0 | No matching class/module hint; all `tag_hint` values in this map are `unknown` | yes |
+| `boot_rtos` | 0 | No matching class/module hint | yes |
+| `display` | 180 | 163 explicit class/module matches; 17 additional accessors from display-associated MMIO pages | yes |
+| `af_ae_awb` | 117 | Explicit `FC/aed`, `Aed`, `MarioAfc`, and `PhaseAF` class/module matches | yes |
+| `usb_storage` | 0 | No matching class/module hint | yes |
+| `power_clock` | 400 | 225 explicit date/time/timer/regene matches; 175 accessors from the TimerManager-associated `0xfffff000` MMIO page, selected by call-graph degree to meet the cap | yes |
+
+The `0xfffff000` MMIO block itself remains unidentified; its TimerManager link is page-level
+correlation, not proof that every selected accessor is a timer operation. The empty shards mean the
+existing structural evidence did not support a safe candidate set; they are not evidence that the
+subsystems are absent.
+
+### Job C1 — port modes 5 and 7
+
+The writer at `0x639d92c8` is confirmed in Thumb bytes. At `0x639d92e2` (`65 f3 02 04`) it inserts
+the descriptor byte's low three bits at `[2:0]`; at `0x639d92ea` (`65 f3 06 14`) it inserts the next
+byte at `[6:4]`. At `0x639d92f2` it loads the halfword at descriptor `+8`; `0x639d92f6` adds
+`0x1f`, `0x639d92f8` shifts right by five, and `0x639d92fc` inserts the result at `[15:8]`.
+`0x639d932c` (`62 f3 c7 11`) inserts argument `r2` at bit 7. Thus the burst field is
+`(size + 31) >> 5`, in 32-byte units.
+
+| Port-mode sites | Descriptor evidence | Adjacent sizing result |
+|---|---|---|
+| `0x639d9f7c`, `0x639d9ffc` | Both pass through wrapper `0x63d53f44`, which sets `r2=0`. Each descriptor sets mode `5`, fmt `5`, and halfword `+8 = 0xa0`. | `ceil(0xa0 / 32) = 5` burst units (160 bytes). The setup calls `0x639d98f0` with a fixed count of 4; no width×height or bytes-per-pixel calculation is adjacent. This is not evidence for either 2.5 or 4 B/px, and it does not rule out 2 B/px. |
+| Mode `7` | No verified call site sets `[2:0]=7` through this writer. Three nearby callers set mode `6`, fmt `7`; fmt 7 is not port mode 7. | No mode-7 buffer-size calculation can be attributed to this writer. |
+
+The mode-6 descriptors use `+8 = 0x80`, which the writer turns into 4 burst units, again without
+pixel dimensions. The two candidate 10-bit mode leads therefore remain unidentified: mode 5 has no
+bytes-per-pixel math at its verified sites, and mode 7 was not verified as a setting of this writer.
+
+### Job C2 — `McAvcYcData+0x36`
+
+The supplied codec address is confirmed by bytes. `0x636898d0` reads the comp byte with
+`ldrb.w r3,[r1,#0x2f]` at `0x63689904`; it reads depth with `ldrb.w r3,[r1,#0x36]` at
+`0x63689918`, then normalizes every nonzero depth to 1 at `0x6368991e`. Chroma is explicitly set to
+zero by `movs r3,#0` / `str r3,[r4,#0x1c]` at `0x63689922`–`0x63689924`.
+
+The upward path from `0x63c4724c` is:
+
+`0x636b12e4 → 0x63c641da → 0x63c4724c → 0x6368b7f4 → 0x636898d0`.
+
+At `0x63c641da`, the code loads an object pointer from `[r0,#0x10]`, sets the copy destination to
+`sp+8`, and calls `0x63c48e60`. That thunk adds 8 to the source pointer and branches to
+`0x63c48faa`; the latter copies `0xd0` bytes from source `+0x70`, so the effective source is
+`A+0x78`. The caller passes `sp+0xc` to `0x63c4724c`; that function passes it in `r2` to
+`0x6368b7f4`, which sets `r1=r8` before calling the codec. The codec therefore reads depth from
+`A+0x78+4+0x36 = A+0xb2` in the copied input. If that copied record is a `McAvcYcData` row, its
+logical base would be `A+0x7c`; the bytes do not resolve that dynamic object pointer to the fixed
+table address.
+
+The table address itself is byte-confirmed: a full Thumb scan of the 59,388 mapped functions found
+four PC-relative formations of `0x64356e58`, all in `0x639563c0`. At `0x63956b54`, the resulting
+pointer is read at `+0x33`; at `0x63956e80`, it is read at `+4`. Most clearly, `0x63956c38`
+forms the base, `0x63956c32` loads stride `0x3c`, and `0x63956c3c` computes `base + index*0x3c`
+before calling `0x63d8cd96`. That helper copies 60 bytes **from** its `r1` source into its local
+`r0+0x14` destination (`ldm r5!` followed by `stm r4!`); this is a table read, not a table write.
+The fourth formation at `0x63956b80` puts the same base in `r8`; no reachable ordinary store using
+that value was found. XT-Forge's generic `re xrefs` command returned zero for this base, while the
+local Thumb scan recovered these PC-relative references.
+The ordinary byte at `0x64356e8e` is zero in the file image, as is the surrounding region; that is
+consistent with zero-initialized storage but does not establish runtime contents.
+(Wave 17: it is `.bss`. The address sits inside a 6,622,059-byte zero run,
+`0x64046115..0x64696c80`, matching the `.bss` bounds Wave 16 P1 established. So no reading of this
+array's image bytes carries any weight at all, and this caveat should have been the headline.)
+
+Two apparent `strh [r3,#0x36]` stores in the same large function, at `0x6395676a` and
+`0x63956770`, are not writes to this table: their `r3` was formed from `0x643566ea` at
+`0x63956742`, so both target `0x64356720`. A byte-store scan across the mapped function extents
+finds 105 functions with non-stack `strb [reg,#0x36]` sites (141 instructions); 39 of those
+functions also contain a non-stack byte store at `+0x2f`. These are offset-only matches, not
+attributed writers to the fixed table. Their register bases are not tied to `0x64356e58`:
+
+| Store site | Byte operation | Destination evidence |
+|---|---|---|
+| `0x6385b76c` | Loads byte 2 from a PC-relative table and stores it at `[r4,#0x36]` | Caller `0x63859cb0` passes a stack temporary; source bytes at `0x6430752c` are zero |
+| `0x63994dbc` | Stores the low byte of `[r4,#0xbc]` at `[r3,#0x36]` | Generic register destination |
+| `0x639a090c` | Copies `[r2,#0x2c]` to `[r3,#0x36]` | Generic register destination |
+| `0x6399b0b8` | Copies `[r1,#0x32]` to `[r4,#0x36]` | Generic record-copy routine |
+| `0x63afb4ee` | Adds source bytes `[r5,#0x108]` and `[r5,#0x148]`, stores at `[r3,#0x36]` | Value can be nonzero; destination alias unresolved |
+| `0x63afc1a0` | Adds `[r5,#0x6fc]` and `[r5,#0x1a8]`, stores at `[r4,#0x36]` | Value can be nonzero; destination alias unresolved |
+
+None of these six identified candidates is reachable from either known codec caller closure
+(`0x636b12e4` or `0x636af830`) in the Wave 1 direct-call graph. They demonstrate why an offset-only
+search cannot enumerate writers to one named global.
+
+The anchor function `0x63938454` also contains a halfword store at `0x639384cc` to `[r4,#0x36]`.
+Here `r4` is formed from the literal at `0x639385e0` (`0x00a1d090`) plus PC at `0x639384b4`
+(`0x639384b8`), yielding `0x64355548`; the store targets `0x6435557e`, not `0x64356e8e`. This
+separates that store from the named table. The nearby `0x63938494` load and exact `cmp #1` branch
+remain a separate hazard path; no patch was made.
+
+The offset scan also finds halfword stores at `+0x36`. Those could overwrite the depth byte if their
+base were the table row, but their register bases are likewise unbound; they are not counted as
+confirmed table writers. This prevents the offset-only search from supporting a complete negative.
+
+> **RETRACTED — see "Wave 17" below.** The "row-stride access is read-only" conclusion is false.
+> The rebuilt `picmap` finds 26 PC-relative formations of this base, not four, and `0x63955c24`
+> writes the array: `0x63955d0c` stores the row's valid flag and 47 further accesses write most
+> of the row. Wave 2 saw four formations because `structural_map.py` was PIC-blind and
+> `functions.json` recorded the two owning functions wrongly. The hedge in the next sentence was
+> right, but the claim it hedges was wrong.
+
+**C2 result:** none of the four verified PC-relative formations of `0x64356e58` is used as a direct
+store; the row-stride access is read-only. This does not prove that no dynamic alias can write the
+depth byte. The codec path receives a runtime object and its alias to the fixed table is unresolved.
+The bytes also do not prove that the generic byte/halfword stores target that table. A pointer-flow
+link tying the codec's `A+0x7c` record to `0x64356e58`, or an exhaustive indirect-alias proof, is the
+remaining evidence needed to close the claim.
+
+Cross-reference anchors were checked against the image. `0x639f12bc` is the start-parameter builder
+but is not a writer of the table depth byte. At `0x63938494`, bytes `33 6b` decode to a word load
+from `[r6,#0x30]`; at `0x63938498`, bytes `01 2b` decode to `cmp r3,#1`. The exact-equality branch
+is present, but the load begins at `+0x30`, so this alone does not prove a byte store to `+0x2f`.
+No patch was made.
+
+### Wave 2.5 — C2 close-out (2026-12-02)
+
+This pass used the pinned 18,449,784-byte image with SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, ARM Thumb little-endian at
+base `0x635c6000`. Reproduction driver: `research/deep_analysis/scripts/wave2_5.py`.
+
+**T1 — pointer producers.** The map marks `0x636b12e4` (`sfmc_enc_timing_setup`) as a method in
+vtable `0x646a8648`; that table's third word is `0x636b12e5`, the Thumb entry for this method. At
+`0x636b12ea`, bytes `05 46` move incoming `r0` (`this`) to `r5`. On the path to the helper,
+`0x636b175a`–`0x636b1760` contain bytes `28 46; 49 46; 5a 46; b2 f1 3b f5`, decoding to
+`mov r0,r5; mov r1,sb; mov r2,fp; bl 0x63c641da`. The map gives
+`0x636b12e4` no direct callers, consistent with virtual dispatch. At `0x63c641e2`, bytes `00 69`
+load `r0 = *(this+0x10)`, which is the runtime pointer `P` used by this helper. The next two
+instructions at `0x63c641e4`/`0x63c641e8` are bytes `02 a9` / `e4 f7 3a fe`, setting destination
+`sp+8` and calling `0x63c48e60`.
+
+No allocator, constructor, or store that initializes `this+0x10` is identified in the mapped direct
+call graph. The 17 mapped methods associated with this vtable also have no direct callers in
+`functions.json`. Thus the byte chain identifies the field load and the incoming object, but not
+who creates that object or supplies `P`. **Confidence:** high for the immediate register chain; low
+for any claim about the runtime producer because it remains unresolved.
+
+**T2 — alias verdict.** At `0x63c641e4`, the copy destination is `sp+8`; `0x63c48e60` adds 8 to
+its source before branching to `0x63c48faa` (bytes `08 30; 00 f0 a2 b8`). The helper checks bytes
+at effective source offsets `P+0x78` and `P+0xb8`: `0x63c48faa` has bytes `90 f8 70 20`, followed
+by `cbz` bytes `52 b1` at `0x63c48fb2`; `0x63c48fb4` has bytes `90 f8 b0 20`, followed by `cbz`
+bytes `4a b1` at `0x63c48fb8`. Its `r0` is `P+8`. If both are nonzero, bytes `d0 22` at
+`0x63c48fbc` set the byte count to `0xd0`, bytes `03 f1 70 01` at `0x63c48fbe` set source to
+`P+0x78`, and bytes `89 f6 4a ed` call the copy routine at `0x63ad2a58`. At `0x63c641fa`, bytes
+`03 ab` pass `sp+0xc` to `0x63c4724c`; this is four bytes into the copied buffer. That function
+passes the pointer in `r2` (`1a 46` at `0x63c47266`) to `0x6368b7f4`; the wrapper saves it in
+`r8` (`90 46` at `0x6368b800`) and sets it as codec `r1` (`41 46` at `0x6368b908`). Therefore
+codec input depth at `r1+0x36` corresponds to source byte `P+0xb2`. If this is a 0x3c-byte
+`McAvcYcData` row, its logical row base would be `P+0x7c`.
+
+The prior Wave 2 scan found four code formations of fixed table `0x64356e58`; their traced uses are
+reads/copy-out, with no direct store tied to that base. It did not connect this runtime `P` to the
+table. No bytes in this pass resolve
+`P+0x7c` to `0x64356e58 + n*0x3c`, or prove that it points elsewhere. **T2 remains unresolved:**
+alias versus distinct cannot be decided statically from the mapped pointers. **Confidence:** low for
+the alias status because the runtime pointer producer is missing.
+
+> **ANSWERED in "Wave 18" below — they are distinct.** The conclusion that this "cannot be decided
+> statically" was premature: it could, once the producer was found. `P+0x7c` is sub-structure id 0
+> of a serialized `SdfDataStructureYcBase` (`SSYC`) blob whose base a memory-manager vtable hands
+> over at runtime, while `0x64356e58` is a link-time `.bss` array belonging to `SyncYCOut.cpp`.
+> Same `McAvcYcData` type and layout — which is why the offsets always matched — different
+> instances. See Wave 18 S1–S4.
+
+**T3 — writers and value reaching the codec.** On a successful copy, byte `P+0xb2` is copied
+unchanged to `sp+0x42` and then reaches the codec. The codec's `ldrb.w r3,[r1,#0x36]` at
+`0x63689918` (bytes `91 f8 36 30`) reads it and normalizes any nonzero value to 1 (`cbz` at
+`0x6368991c`, then `movs r3,#1` at `0x6368991e`). The caller at `0x63c641da` does not test the
+copy helper's return value. If either source check fails, the helper returns without copying; the
+local buffer byte `sp+0x42` has no explicit scalar `STR*` in this function overlapping it.
+
+There are two additional direct callers of the codec wrapper path:
+
+| Caller | Register/stack value supplied as codec input | Depth byte read |
+|---|---|---|
+| `0x636b17ac` at `0x636b1906`–`0x636b1908` | Bytes `23 1d` form `r3 = this+4`; `0x636af830` preserves `r3`, `0x63c47074` forwards it, and `0x6368bda8` saves it in `sb` (`99 46`) and supplies it as codec `r1` (`49 46` at `0x6368bdfe`) | `this+0x3a` |
+| `0x636b199c` at `0x636b1c4a`–`0x636b1c50` | Bytes `09 ab` form `r3 = sp+0x24`, forwarded through the same path | `sp+0x5a` |
+
+The mode-log function allocates `0x104` stack bytes but has no scalar `STR*` overlapping `sp+0x5a`,
+and no earlier helper in that path receives `sp+0x24`. The mapped direct-call
+closure of all 17 mapped `sfmc_enc_timing` vtable methods contains 203 exact-start function entries;
+a direct `STR* [reg,#offset]` scan found no stores at `+0x36`, `+0x3a`, `+0xaa`, or `+0xb2` in
+those entries. This is useful negative evidence for the mapped direct-call closure, but it does not
+cover indirect calls, call targets that `functions.json` does not map to exact function starts, or
+unknown pointer aliases. Wave 2 also lists offset-only byte and halfword stores whose bases were not
+tied to this object.
+
+**T3 result:** no confirmed explicit writer that sets this tracked depth byte nonzero was found in
+the mapped direct-call closure. A zero-only conclusion is not established: the successful copy
+preserves any nonzero `P+0xb2`, and the failed-copy and secondary paths read bytes with no explicit
+initialization in their local call paths. The source object and its alias remain unresolved, so the
+10-bit negative is still open. These bytes do not establish an intentional 10-bit producer either.
+**Confidence:** medium for the direct-call store scan; low for an all-path zero claim.
+
+To close the alias and value questions dynamically, capture `this` and `P=*(this+0x10)` at
+`0x636b12e4`/`0x63c641da`; compare `P+0x7c` against `0x64356e58+n*0x3c`; record `P+0xb2`,
+`P+0xb8`, the copy helper's return, and codec `r1` plus `*(r1+0x36)`. Also capture `this+0x3a` on
+the `0x636b1908` path and `sp+0x5a` on the `0x636b1c50` path. A trace of the first allocation and
+store to `this+0x10` is needed to name the missing producer.
+
+No firmware patch was made; the `0x63938454` `comp==1` hazard remains untouched.
+
+## Wave 3 — Job D
+
+### D1 — indexed consumer and ID bound
+
+The mapped code contains 32 copy-based consumers through the Wave 2-identified memcpy-like helper at `0x63ad2a58`. The source pointer is formed by adding a PC-relative literal to the ordinary Thumb PC value (instruction address + 4); each source resolves to a 4-byte-aligned slot in the handler run. Each verified copy uses `0x1b0` (432) bytes = 108 four-byte slots = 36 rows of three pointers.
+
+| Function | Copy call | 108-slot group | First slot | Bytes copied | 12-byte rows |
+|---|---|---:|---:|---:|---:|
+| `0x63695000` | `0x6369509c` | 19 | 2052 | 432 | 36 |
+| `0x636951b4` | `0x63695250` | 9 | 972 | 432 | 36 |
+| `0x63695368` | `0x63695404` | 22 | 2376 | 432 | 36 |
+| `0x6369551c` | `0x636955b8` | 5 | 540 | 432 | 36 |
+| `0x636956d0` | `0x6369576c` | 14 | 1512 | 432 | 36 |
+| `0x63695884` | `0x63695920` | 25 | 2700 | 432 | 36 |
+| `0x63695a38` | `0x63695ad4` | 27 | 2916 | 432 | 36 |
+| `0x63695bec` | `0x63695c88` | 24 | 2592 | 432 | 36 |
+| `0x63695da0` | `0x63695e3c` | 10 | 1080 | 432 | 36 |
+| `0x63695f54` | `0x63695ff0` | 2 | 216 | 432 | 36 |
+| `0x63696108` | `0x636961a4` | 28 | 3024 | 432 | 36 |
+| `0x636962bc` | `0x63696358` | 31 | 3348 | 432 | 36 |
+| `0x63696470` | `0x6369650c` | 30 | 3240 | 432 | 36 |
+| `0x63696624` | `0x636966c0` | 0 | 0 | 432 | 36 |
+| `0x636967d8` | `0x63696874` | 3 | 324 | 432 | 36 |
+| `0x6369698c` | `0x63696a28` | 1 | 108 | 432 | 36 |
+| `0x63696b40` | `0x63696bdc` | 18 | 1944 | 432 | 36 |
+| `0x63696cf4` | `0x63696d90` | 6 | 648 | 432 | 36 |
+| `0x63696ea8` | `0x63696f44` | 13 | 1404 | 432 | 36 |
+| `0x6369705c` | `0x636970f8` | 17 | 1836 | 432 | 36 |
+| `0x63697210` | `0x636972ac` | 8 | 864 | 432 | 36 |
+| `0x636973c4` | `0x63697460` | 15 | 1620 | 432 | 36 |
+| `0x63697578` | `0x63697614` | 16 | 1728 | 432 | 36 |
+| `0x6369772c` | `0x636977c8` | 11 | 1188 | 432 | 36 |
+| `0x636978e0` | `0x6369797c` | 7 | 756 | 432 | 36 |
+| `0x63697a94` | `0x63697b30` | 21 | 2268 | 432 | 36 |
+| `0x63697c48` | `0x63697ce4` | 4 | 432 | 432 | 36 |
+| `0x63697dfc` | `0x63697e98` | 26 | 2808 | 432 | 36 |
+| `0x63697fb0` | `0x6369804c` | 23 | 2484 | 432 | 36 |
+| `0x63698164` | `0x63698200` | 29 | 3132 | 432 | 36 |
+| `0x63698318` | `0x636983b4` | 20 | 2160 | 432 | 36 |
+| `0x636984cc` | `0x63698568` | 12 | 1296 | 432 | 36 |
+
+In representative function `0x63695000`, the literal at `0x636951b0` is word `0x01044112` (bytes `12 41 04 01`); `0x6369508a` (`49 49`) loads it and `0x63695096` (`79 44`) adds Thumb PC `0x6369509a`, yielding source `0x646d91ac` (slot 2052). `0x63695090` (`4f f4 d8 72`) sets copy size `0x1b0`; `0x6369509c` (`3d f0 dc e4`) calls the copy helper. `0x63695016` (`65 68`) loads `r5` from `[r4,#4]`. The copied-row stride is 12: `0x63695098` (`4f f0 0c 0a`) sets `sl=0xc` and `0x636950aa` (`0a fb 05 fa`) multiplies it by `r5`. The code calls the callback at row offset `+0`, `+4`, or `+8`; for example, `0x636950b4`–`0x636950ba` (`09 eb 0a 03; 9b 68; 98 47`) select `copy_base + 12*r5 + 8`. The copied slice contains rows 0–35, but this routine does not compare `r5` with an immediate 36. Its nearby compares use helper-returned values, so the actual runtime maximum remains unproven. Across all 32 consumers the group IDs cover 0–31 exactly once. The slot formula is `108*group + 3*r5 + column`, where `column` is 0, 1, or 2. This recovers the local row/column selector, not an external command ID. Together with the `process_event_functor` typeinfo, this suggests 32 state-machine callback slices, each with 36 rows and three callbacks per row; exact event values remain unknown. All 32 consumer routines match the same verified `r5`/12-byte-row/three-column instruction signature. The full 32-function scan found 128 `cmp` instructions with `r5` as the left operand and 0 immediate bounds; all comparisons use register operands (`r0` or `r6`). For example, `0x63695026` and `0x6369504a` contain bytes `85 42` (`cmp r5,r0`), while `0x636950f8` contains `b5 42` (`cmp r5,r6`).
+
+**Confidence: high** for source slots, copy size, row stride, and callback columns; **medium-low** for the semantic name of the selected state and its runtime bound.
+
+### D2 — table population
+
+The image bytes already contain 3,456 odd Thumb code pointers across 3,456 slots, with 3,456 unique values; each slot was cross-checked against the existing dispatch map before emitting command_table.json. This establishes a prepopulated static pointer run in the firmware image. The copy-based consumers recover a local row/column selector, but no external command/event ID mapping. No absolute table-base literal, direct store, or registrar was verified in the mapped-code scan, so there is no evidence for a runtime fill loop. The raw firmware has no section permissions here, so this does not prove the array is immutable after startup.
+
+**Confidence: high** that the handler pointers are present in the image; **medium-low** that no runtime rewrite exists.
+
+### D3 — handler attribution
+
+Wrote ignored `research/deep_analysis/command_table.json` with 3,456 records and the requested seven fields. `handler_va` is the destination of a thunk, or the success stub address for a stub; `entry_va` is the slot address. Per-entry labels were joined from functions.json (0 named/name-candidate handler destinations). Style counts: {'stub': 2223, 'thunk': 1233}. Labeled category counts: {}. Contiguous runs sharing a class/category include:
+- No adjacent labeled runs of two or more handlers.
+
+**Confidence: high** for slot bytes and stub/thunk shape; **medium or low** for labels inherited from functions.json.
+
+### D4 — typeinfo and sibling tables
+
+The bytes at `0x646d7194` and `0x646d7198` are `0x63ecc350` and `0x646d7020`. The `-8` pointer resolves to `N7mc_util13state_machine18state_machine_backIN8sfmc_enc10sm_output_EE23process_event_functor_iINS2_11delete_augiEEE`. The second word resolves through the typeinfo name pointer to `N7mc_util13state_machine18state_machine_backIN8sfmc_enc10sm_output_EE21process_event_functorE`. Other dispatch-map tables with the same `-4` typeinfo pointer: none among the indexed dispatch.json tables. The existing byte evidence says the `-8` word is a mangled-name string pointer rather than the conventional offset-to-top; therefore the run is not a conventional Itanium vtable. No per-state sibling family was found in the current dispatch map.
+
+**Confidence: high** for the two preheader words and their strings; **medium** for the no-sibling conclusion, bounded by dispatch-map coverage.
+
+**XTF cross-check:** `xt-forge re xrefs` against the pinned raw image returned zero direct cross-references to `0x646d719c`. Its raw-image disassembly verb returned zero instructions, so the instruction-level scan above used the repository Capstone driver.
+
+## Wave 3 — Job E
+
+Candidate seeds were existing category/class/module/name/string evidence; expansion followed the undirected union of `callers` and `callees`. All output functions with non-null confidence were excluded, as were `boot_rtos` RTOS-category seeds that are already MMIO-page accessors. After a second-opinion review found contamination, three guardrails were added: (1) candidates with more than 40 total call-graph edges (generic hubs / leaf stubs) are dropped; (2) candidates whose class/module belongs to another subsystem (VDF, tcub/timecode, OSD, menu) are dropped unless they carry the shard's own hint token; (3) a candidate qualifies only as a direct (1-hop) neighbor of a category/strong seed, or by carrying the shard's own hint token at any hop — the earlier pure two-hop-via-shared-seeds path, which crossed subsystem boundaries, was removed. Counts below include only solid candidates, capped at 300.
+
+| Shard | Records | Seeds | Selected 1-hop | Selected 2-hop | Solid before cap | `.ready` |
+|---|---:|---:|---:|---:|---:|---|
+| `liro` | 31 | 14 | 31 | 0 | 31 | yes |
+| `boot_rtos` | 36 | 176 | 36 | 0 | 36 | yes |
+| `usb_storage` | 0 | 2 | 0 | 0 | 0 | yes |
+
+Seed basis: `liro` uses `category=liro` plus `LiroSeq`/`UIPC` class, module, name, summary, and decoded-string hints; `boot_rtos` uses RTOS-category labels outside MMIO accessors (including the earliest-VA cluster) plus `fc_tsk_start`, `fc_top`, scheduler, kernel, and `BootSeq` hints; `usb_storage` uses USB/UVC/MassStorage/nflash/storage/filesystem/file-system hints from the same text and string sources.
+
+The three batch files use the seven-key Wave 1 schema, at most 40 disassembly instructions, and have `.ready` markers.
+
+`usb_storage` remains below 20 candidates; it was left small. A future pass needs stronger class/module hints, string references, or a newly labeled caller/callee bridge.
+
+## Wave 3 — Job F
+
+> **REFUTED FOR EMPTY SHARDS — see "Wave 19 Q1" below.** The zero/tiny counts rested on Wave 1's
+> 17 `string_xrefs` functions. On the rebuilt map (`8,444` `string_xrefs` functions), keyword matching
+> finds `387` `raw_still`, `1` `fs_storage`, `37` `network`, `813` `audio`, `196` `lens_mount`,
+> `36` `dma_irq`, and `98` `menu_ui` functions.
+
+Candidates were drawn from still-unlabeled anchors (`confidence` is null) using class/module hints, names/summaries, label tags, and decoded `string_xrefs`. Functions with existing confidence were skipped; candidates were assigned to one shard by strongest token evidence and capped at 300. Hint tokens are listed with their record counts. Empty shards have an empty JSONL and a `.ready` marker.
+
+| Shard | Records | Matched hint tokens | `.ready` |
+|---|---:|---|---|
+| `raw_still` | 2 | JPEG (2) | yes |
+| `fs_storage` | 0 | no evidence | yes |
+| `network` | 0 | no evidence | yes |
+| `audio` | 0 | no evidence | yes |
+| `lens_mount` | 0 | no evidence | yes |
+| `dma_irq` | 27 | interrupt/IRQ (27) | yes |
+| `menu_ui` | 0 | no evidence | yes |
+
+## Wave 3 — Job G
+
+Joined all 420 rows whose existing `block_guess` was unknown to their distinct accessor functions and the merged functions.json labels. A proposal requires at least two distinct referrers agreeing on a normalized subsystem. A repeated exact class hint takes priority; otherwise subsystem votes come from the labeled category or the class namespace, and a proposal requires no competing subsystem with two or more referrers. Mixed evidence and one-referrer cases remain unnamed. The ignored local mmio.json now carries `page_base`, `referrer_count`, `proposed_block`, numeric `confidence`, and up to 20 `evidence_classes` strings for each previously unnamed page. These remain candidates, not confirmed register blocks.
+
+New proposals: **4 / 420**.
+
+| Proposed block | Pages |
+|---|---:|
+| `SEQUENCER/AttrUpdateTCRunMode` | 1 |
+| `DISPLAY` | 1 |
+| `SEQUENCER` | 1 |
+| `DISPLAY/SenserDiagImageDrawerImpl` | 1 |
+
+| Page | Proposed block | Referrers | Confidence |
+|---|---|---:|---:|
+| `0xf1000000` | `SEQUENCER/AttrUpdateTCRunMode` | 6 | 0.62 |
+| `0xff00e000` | `DISPLAY` | 11 | 0.52 |
+| `0xfff60000` | `SEQUENCER` | 4 | 0.60 |
+| `0xffff0000` | `DISPLAY/SenserDiagImageDrawerImpl` | 5 | 0.62 |
+
+**Confidence:** medium-low; agreement is based on current labels and page-level accessors, not register semantics.
+
+## Wave 4 — Job H: record, thermal, and mode levers
+
+> **PARTLY REFUTED — see "Wave 15 R6" and "Wave 19 Q1" below.** H2 ("no thermal references or
+> threshold compares") is refuted: `0x63bed528` and `0x63bed924` carry the thermal strings and
+> compares. In H1/H3, `0x6396c584` (`0x6396c230`), `0x6396d99a` (`0x6396d898`), and `0x6397e47c`
+> all carry PIC `string_xrefs` (`APL`, `MARBLE`, `CLP`), and `0x63b617f4` is inside `0x63b61618`
+> (`size=480`), not unmapped.
+
+Driver: `research/deep_analysis/scripts/wave4.py --job-h`. The pinned image hash and size match.
+The pass decoded all 59,400 mapped function extents, tracked direct compares and simple
+literal-fed constants, checked `functions.json` string references and PC-relative string loads,
+and joined the current dispatch and MMIO maps. XTF-Forge's raw string pass was also used. No
+firmware bytes were changed.
+
+### Ranked candidates
+
+| Rank | Area | Candidate site | Finding and patch effect | Confidence / hazard |
+|---:|---|---|---|---|
+| 1 | H1 — possible 1,800-event gate | `0x63b61618`, compare at `0x63b616c8`, bytes `b3 f5 e1 6f`, `cmp.w r3,#0x708`. | On a `0x340` message, the handler increments a halfword at state offset `+0x5f6`. Under additional guards, `bls.w` at `0x63b616cc` returns for counts `<=1800`; above 1,800 it falls through and writes `1` to `+0x5f3` and `+0x5f4`. Raising the compare would delay those flag writes on this path. No byte path ties the flags to movie auto-stop. | **High** for local instruction flow; **low** for duration/movie meaning. Event cadence and field meanings are unknown, and the return-form branch target is outside the mapped function extent. Do not patch. |
+| 2 | H1 — possible 900-event gate | `0x63b5ea64`, compare at `0x63b5ed5c`, bytes `b3 f5 61 7f`, `cmp.w r3,#0x384`. | For event `0x341`, this handler increments a halfword at `+0x6a2`; when its guard is true, `bls` at `0x63b5ed60` takes the `<=900` path, while `>900` proceeds through another status update. Changing the value would delay that local transition. No movie-stop link is established. | **High** for local instruction flow; **low** for duration/movie meaning. The event and state fields are unlabelled. Do not patch. |
+| 3 | H2 — thermal shutdown | **None identified.** | Warning and shutdown text exists, but no threshold compare, gated flag, or event-post path could be tied to it. A patch effect cannot be established. | **Medium-low** for absence in current maps; removing a future-confirmed thermal gate would remove temperature protection. |
+| 4 | H3 — mode/menu availability | **None identified.** | A few mode-like selectors exist, but no model/region/menu predicate was tied to an otherwise supported recording mode. No patch effect is justified. | **Low** semantic confidence for unlabelled selectors; forcing one could corrupt an unrelated state dispatch. No walled mode was considered. |
+
+### H1 — stop-event and duration/size evidence
+
+XTF-Forge found the strings `recording_stop_command` (`0x63ebb595`),
+`recording_stop_comp_v` (`0x63ebbb86`), `recording_stop_comp_a` (`0x63ebbb9c`),
+`SET_HSMOVIE_REC_TIME[%d]` (`0x63f8d2c2`), `CheckSetHSmovieRecTime` (`0x63f941df`), and
+`clipDurationPtm64_low/high` (`0x63eb4ac6` / `0x63eb4af7`). It also found encoder event type-name
+strings for `recording_stop_command` at `0x63ecb13e` (audio), `0x63ecb827` (`sm_output_`), and
+`0x63ecc865` (video). The corresponding absolute pointer words sit in data/type metadata near
+`0x646d6cec`, `0x646d6fb0`, `0x646d7080`, and `0x646da7c4`; they are not code sites. The generic
+handler array at `0x646d719c` remains low-confidence as an event table, has no mapped
+encoder/sequencer labels on its 1,152 exact handler targets, and XTF-Forge `re xrefs` returned
+zero references to its base. These bytes establish stop-event names, not the counter-to-stop path.
+
+The compare scan checked the requested durations (1,800 / 1,799 / 1,740 / 3,600 seconds and
+54,000 / 43,200 / 45,000 / 108,000 frames) and file-size boundaries. It found 766 compares to the
+candidate constant set across the mapped functions, but none connects a duration/size counter to a
+recording-stop handler. Most 1,800 (`0x708`) hits are generic loop or selector code: for example,
+`0x637ba5da` bytes `b6 f5 e1 6f` compare `r6` with `0x708`, after `0x637ba5c2` bytes `78 36`
+advance `r6` by `0x78`; the branch at `0x637ba5de` bytes `ed d1` loops back to `0x637ba5bc`. The
+paired `0x637ba60c` compare uses `0xe10` after the same `+0x78` stride. This is an indexed walk,
+not an elapsed-time check. The `0x63b616c8` counter gate below is a stronger byte-level lead, but
+its relationship to recording remains unproven.
+
+At `0x6396c584` bytes `b1 f5 e1 6f` compare `r1` with `0x708`; the following branches feed a
+`TBH` selector at `0x6396c5d6` bytes `df e8 11 f0`. A similar `0x708` compare at `0x6396d99a`
+feeds a `TBB` selector at `0x6396d9ec` bytes `df e8 01 f0`. Both functions are unlabelled and
+have no string xrefs; their values and branch shape do not identify a recording-time cap. The
+4-GiB sentinel `0xffffffff` appears in 709 compare hits, but none is tied by the map or strings to
+movie/file-size handling; it is too common to identify a split limit on its own. No size-limit
+compare that posts a stop event was confirmed.
+
+#### H1 event-counter leads
+
+The `0x63b61618` function (mapped size 362, no name or string xrefs) compares the first halfword
+of its `r0` message at `0x63b61668` (`33 88; b3 f5 50 7f`, `cmp.w r3,#0x340`) and branches on
+equality at `0x63b6166c` (`05 d0`) to the counter path. It loads `[r4,#0x5f6]` at `0x63b6167a`
+(`b4 f8 f6 35`), increments it at `0x63b6167e` (`01 33`), and stores it at `0x63b61680`
+(`a4 f8 f6 35`). The caller `0x63b591c0` calls it at `0x63b591e0` (`08 f0 1a fa`) only after
+the state byte `[r4,#0x64]` compares equal to 1 (`0x63b591d6`, `b8 f1 01 0f`; `bne` at
+`0x63b591da`, `04 d1`, skips the call). Its outer caller `0x63bb7098` calls `0x63b591c0` at
+`0x63bb7178` (`a2 f7 22 f8`). All three functions are unlabelled and have no string xrefs.
+
+The threshold is guarded. It is reached only when `[r7+1] != 2`, `[r7] != 0`, and not both
+`[r6+0x6b4] == 2` and `[r6+0xd80] == 0`; the corresponding load/branch sequence is
+`0x63b616ac`–`0x63b616c2`. If the guards bypass the compare, execution goes straight to the flag
+path. At `0x63b616c4` (`b4 f8 f6 35`) the handler reloads the counter, then `0x63b616c8`
+(`b3 f5 e1 6f`) compares it with 1,800. `bls.w` at `0x63b616cc` (`40 f2 92 80`) branches to
+`0x63b617f4` when the count is at most 1,800. That address is outside the mapped function extent;
+its raw bytes `bd e8 f0 81` decode as `pop.w {r4,r5,r6,r7,r8,pc}`, but the function-map owner is
+unresolved. When the count is greater than 1,800, fallthrough sets `1` at `[r4,#0x5f3]` and
+`[r4,#0x5f4]` (`0x63b616d4` / `0x63b616d8`, both `84 f8 ...`). The path later resets `+0x5f6`
+at `0x63b6177a` (`a4 f8 f6 35`). Thus the bytes prove a guarded event counter and a two-flag
+transition, not a time unit or recording stop. Raising `0x708` would defer this transition for
+some counts; it does not establish longer recording.
+
+A sibling handler, `0x63b5ea64`, checks event IDs `0x340` and `0x341`. On the `0x341` route it
+increments a halfword at `[r4,#0x6a2]` (`0x63b5ed4c` `b4 f8 a2 36`, `0x63b5ed50` `01 33`, and
+`0x63b5ed56` `a4 f8 a2 36`). If `r7 == 1`, it compares that counter with 900 at `0x63b5ed5c`
+(`b3 f5 61 7f`); `bls` at `0x63b5ed60` (`15 d9`) takes the `<=900` path to `0x63b5ed8e`, and
+counts above 900 continue through a different status update. This is a second unlabelled event
+counter, not an identified movie-duration limit.
+
+The `+0x5f6` field is accessed in 11 mapped function extents, including the counter handler. The
+other 10 are `0x6361e5ac`, `0x6398bf42`, `0x639a9978`, `0x639b3740`, `0x639b3e84`, `0x639b8f98`,
+`0x63ba2dde`, `0x63ba65fc`, `0x63c1b898`, and `0x63d978ee`; they have no usable labels here, and
+some access the offset as a byte while this handler uses a halfword. That prevents assigning a
+global field meaning from the offset alone. No branch from either counter gate was proven to post
+`recording_stop_command` or reach a movie stop handler, so neither is a patch recommendation.
+
+### H2 — thermal evidence
+
+The image contains `Env:THERMAL_SHUTDOWN:(%d - %d) > %d` at `0x63f950db`,
+`Env:THERMAL_CAUTION:(%d - %d) > %d` at `0x63f950ff`,
+`Abs:THERMAL_SHUTDOWN: %d > %d` at `0x63f951dc`,
+`Abs:THERMAL_CAUTION:%d > %d` at `0x63f951fa`, plus `send THERMAL_CAUTION on/off` and
+`send THERMAL_SHUTDOWN` at `0x63f95216` / `0x63f95263`. These are byte-backed strings; their
+format text alone does not prove a compare. XTF-Forge `re xrefs` returned zero references to
+`0x63f950db`; the local direct/literal-fed scan found no code function referring to the thermal
+strings, and none of the 436 MMIO pages has a thermal/temperature candidate label. Consequently,
+no threshold value, compare instruction, warning flag, hard-stop flag, or event branch can be
+reported. The separate caution and shutdown names suggest two stages exist in the image, but the
+bytes traced here do not prove their control flow or thresholds.
+
+### H3 — mode/menu evidence
+
+The map contains generic mode helpers such as `select_mode_params` (`0x6397e47c`) and
+`decode_mode_to_params` (`0x638d0afc`), but neither carries recording-menu, model, or region evidence.
+The enum-like selectors at `0x6396c230` and `0x6396d898` likewise have no class or string context
+that ties them to mode availability. They remain unclassified and are not patch candidates. The
+settled 10-bit path and other already-closed hardware-walled modes were not reopened.
+
+**Scope:** The negative result covers the pinned image, the 59,400 existing function extents,
+known dispatch/MMIO maps, and the requested constants plus conservative register-constant
+propagation. It does not prove the absence of an indirect counter alias, an unanchored function,
+or a runtime-created event path. The known `0x63938454` DMA-overrun hazard was not touched.
+
+## Wave 4 — Job I: command-table attribution
+
+Driver: `research/deep_analysis/scripts/wave4.py --job-i`. The ignored output is
+`research/deep_analysis/command_table_attributed.json`; `.gitignore` now names it explicitly. The
+map contains all 3,456 slots, with `row = slot_index // 3`, callback position `slot_index % 3`,
+and callback offsets `+0x0`, `+0x4`, and `+0x8`.
+
+| Contiguous row cluster | Category / class | Exact mapped functions | Result |
+|---|---|---:|---|
+| `0–1151` | Unattributed | 1,152 | Every `handler_name`, `category`, and `class_hint` is null in the current join. No subsystem cluster can be assigned. |
+
+The 1,152 mapped handler targets are unique exact starts in `functions.json`; none carries a
+`name`, `name_candidate`, `category`, or `class_hints` entry. The other 2,304 slot targets consist
+of 2,223 success stubs and 81 thunk destinations without an exact function start. Callback
+resolution is entirely at `+0x8`: all 1,152 `+0x0` entries are success stubs; `+0x4` has 1,071
+success stubs and 81 unresolved thunk destinations; all 1,152 `+0x8` entries resolve to mapped
+functions. This is positional evidence only; the bytes and current labels do not identify these
+positions semantically as enter/handle/exit.
+
+Wave 3 Job D byte evidence divides the array into 32 consumer slices of 36 rows each. For consumer
+group `g = 0..31`, its contiguous rows are `36*g .. 36*g+35`; each slice has 36 mapped `+0x8`
+targets and 72 remaining callback slots without exact mapped functions. All 32 slices are
+unattributed by subsystem/class. The cluster report therefore remains one all-unattributed range,
+with the 32 structural slices preserved as row metadata in the generated map.
+
+**Confidence:** high for slot arithmetic, callback offsets, unique function-start joins, and
+row-slice counts; none for subsystem/state names. The requested join cannot name which camera
+states these handler triads serve until those 1,152 handler functions receive usable labels.
+
+## Wave 5 — record-cap trace
+
+> **PARTLY REFUTED — see "Wave 10", "Wave 15 R4/R6", and "Wave 19 Q1" below.** Retracted negatives:
+> `SET_HSMOVIE_REC_TIME[%d]`, `CheckSetHSmovieRecTime`, and `clipDurationPtm64_low/high` all have
+> mapped owners (`0x63be403c`, `0x63be61c0`, `0x6366f1f4`); `0x63b617f4` is inside `0x63b61618`;
+> `0x63dc09d0`, `0x63b2dd70`, and `0x63b2deac` are exact mapped functions; `0x64738ed0` sits in a
+> struct at `0x64738ec0` with 5 PIC refs. Verdict B (`NOT CONNECTED`) survives on corrected evidence.
+
+Image: `av-cam.bin`, 18,449,784 bytes, SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, base `0x635c6000`.
+The hash was checked before the byte reads. `scripts/wave5.py` reproduces the mapped call-site,
+field-offset, and string-xref checks. XTF-Forge's research command could not open its local
+database, and its native disassembler reported that the hub runtime is not enabled; the trace
+therefore uses the repository venv's Capstone 5.0.7 and the pinned raw image. The result agrees
+with Wave 4 H1 and does not contradict docs/03, docs/06, or docs/09.
+
+### T1 — event source and cadence
+
+The byte-verified local handler path is:
+
+| Edge | Byte/map evidence | Confidence |
+|---|---|---|
+| `0x63bb7098 -> 0x63b591c0` | Direct call at `0x63bb7178`, bytes `a2 f7 22 f8`. | **High** for the call. |
+| `0x63b591c0 -> 0x63b61618` | At `0x63b591d6`, `b8 f1 01 0f` compares `[r4+0x64]` with 1; `04 d1` at `0x63b591da` skips the call unless equal. The call is `08 f0 1a fa` at `0x63b591e0`. | **High** for the guarded call; **low** for any recording meaning of the state byte. |
+| `0x63b591c0 -> 0x63b5ea64` | Direct call at `0x63b593ba`, bytes `05 f0 53 fb`; the caller sets `r8=0x12` at `0x63b593b6`. | **High** for the call; no HSmovie meaning established. |
+| Incoming dispatch to `0x63bb7098` | `functions.json` shows no direct callers and `in_table:false`. A data word at `0x64738ed0` is `0x63bb7099` (Thumb pointer); no dispatch table is attributed at that address, and no attributed command-table handler resolves to `0x63bb7098`. | **Low / unresolved indirect edge.** The pointer word alone does not identify its owner or invocation cadence. |
+
+The candidate `0x340`/`0x341` construction sites do not close that incoming edge. At
+`0x636c6cc4` / `0x636c6cd0`, code loads the constants and calls `0x636c5bc0`. That helper builds a
+16-byte record: its first halfword comes from the two byte stores at `0x636c5be6` / `0x636c5bea`,
+while the caller's `0x340` / `0x341` argument is copied to record offset `+0xe` by
+`0x636c5bfc` (`ad f8 0e 70`). The counter handler reads its event id from the *first* halfword
+(`ldrh r3,[r6]` at `0x63b61666`), so these queue records are not byte-proven messages for that
+handler. The queue helper's direct mapped edge ends at `0x636c5ab0`; the mapped direct-call graph
+from this sender does not reach `0x63b591c0`.
+
+Two other sites pass the ids directly in `r0` to unanchored `0x63b2dd70`: `0x63b34b5c` passes
+`0x340` at `0x63b34b8a` / `0x63b34b90`, and `0x63b2f08c` passes `0x341` at `0x63b2f0de` /
+`0x63b2f0e8`. The helper is outside the function map. Its bytes loop over 0x62 pointer entries
+(`cmp r7,#0x62` at `0x63b2ddaa`) with a call to unanchored `0x63ad4b28`, then call
+`0x63d4686e`, `0x63b2b7a8`, `0x63dac5ec`, and unanchored `0x63b2deac`. No byte or map edge from
+this helper reaches `0x63bb7098` or `0x63b591c0` in the mapped direct-call graph; its exact higher-level role remains
+unconfirmed. The call edges to `0x63b2dd70` and the helper's decoded calls are **high confidence**;
+the missing connection from this helper to the counter dispatcher is **unproven**, and its
+higher-level semantics remain low confidence. These sites are not evidence of a periodic post.
+
+**Cadence is unresolved.** No proven poster feeds the handler path, so the 1,800 and 900 values
+cannot be converted to seconds or frames. The incoming callback slot is unowned, and there is no
+verified timer period, frame/vsync source, or recording-state string xref on the candidate senders.
+
+### T2 — threshold, flags, and stop path
+
+The previously reported compare bytes recheck at `0x63b616c8`: `b3 f5 e1 6f` is
+`cmp.w r3,#0x708`. `bls.w` at `0x63b616cc` (`40 f2 92 80`) returns to `0x63b617f4` for counts
+`<=1800`; above 1800 falls through to byte stores of 1 at `0x63b616d4` and `0x63b616d8`
+(`+0x5f3` and `+0x5f4`). `0x63b617f4` is outside the mapped extent of `0x63b61618` (size 362,
+ending at `0x63b61782`); its bytes `bd e8 f0 81` decode as `pop.w {r4,r5,r6,r7,r8,pc}`. The
+owner is therefore **unmapped/unresolved**, not a proven second handler. The `>1800` continuation
+stays in `0x63b61618`: it calls `0x63b615a8` at `0x63b61754`, calls `0x63b63ac4` at
+`0x63b6175e`, sets `[r4+0x80]`, clears the halfword at `+0x5f6` at `0x63b6177a`, and returns at
+`0x63b6177e`. Those two helpers have no mapped callees or string xrefs. No stop command or encoder
+stop routine is reached in this byte-visible path. **Confidence: high** for both direct call edges
+and the local stores/return; helper semantics beyond their mapped bodies remain unproven.
+
+The direct-offset scan finds one potentially relevant `+0x5f3` read at `0x63bb63c0`:
+`97 f8 f3 35` loads a byte from `[r7+0x5f3]`, then `84 f8 66 30` copies it to an output record's
+`+0x66`. It does not branch on the value. Its mapped caller is `0x63bd5f40`, which next calls
+`0x63bb6554` and unanchored `0x63dc09d0`; the source pointer passed in `r1` is global-derived in
+that caller, and aliasing it to H1's `r4` state pointer is not proven. **Confidence: high** for the
+direct calls at `0x63bd5f9a`, `0x63bd5fa4`, and `0x63bd5fae`; **low** for any behavior behind the
+unmapped `0x63dc09d0` target. The generic accessor at
+`0x63c1b898` reads and writes offsets `+0x5f3`, `+0x5f4`, and `+0x5f6` as alternating byte/key
+pairs; it does not establish those offsets as stop flags. The direct-offset scan also finds
+`+0x5f4` reads in `0x635d6230`, `0x6361a3ec`, `0x6361a46c`, `0x63740220`, `0x63740b04`,
+`0x6374d73c`, `0x637d15d8`, `0x6383dcbe`, `0x639345d8`, `0x6398c32a`, `0x639b8f98`,
+`0x63a53978`, `0x63ba65fc`, `0x63bbcc34`, `0x63be6f0c`, `0x63c1b898`, `0x63cb1086`, and
+`0x63d2b150`. Those are raw offset matches; their base-pointer identity with the H1 object is not
+established. No reader-to-recording-stop edge is proved.
+
+The `+0x5f6` field is not exclusively the H1 counter. In addition to its halfword increment and
+two zero stores in `0x63b61618`, direct accesses occur in ten other mapped functions; some use
+byte width. `0x6361e5ac` initializes a run of bytes including `+0x5f6` to `0xff` (`ff 23`,
+`movs r3,#0xff` at `0x6361e688`, followed by byte stores through `0x6361e6c0`), not zero. The
+other ten mapped functions are `0x6361e5ac`, `0x6398bf42`, `0x639a9978`, `0x639b3740`,
+`0x639b3e84`, `0x639b8f98`, `0x63ba2dde`, `0x63ba65fc`, `0x63c1b898`, and `0x63d978ee`.
+`0x639a9978`
+copies a byte from its stack frame into `+0x5f6`; `0x639b3740` / `0x639b3e84` copy halfwords;
+`0x63d978ee` copies a byte field. `0x63ba2dde` writes byte 0 or 1 depending on a branch after
+reading `[r4+0x1b5]`
+(`0x63ba2e54` / `0x63ba2e5e`), without a byte-proven record-start label. The in-handler zero at
+`0x63b6169c` is also guarded by state bytes, not a named start/open event. **No reset at a proven
+record-start event was found**, and the mixed-width writes weaken a single global field meaning.
+
+`0x63938454` is absent from the mapped direct-call closure of the counter handlers and candidate
+senders. It was not modified.
+
+### T3 — HSmovie cross-check
+
+The mapped string xref list has no owners for `SET_HSMOVIE_REC_TIME[%d]` (`0x63f8d2c2`) or
+`CheckSetHSmovieRecTime` (`0x63f941df`); the same is true of the `recording_stop_*` and
+`clipDurationPtm64_*` anchors. The `+0x6a2` direct-offset scan finds 21 accesses across 16
+functions, including the `0x63b5ea64` counter handler and unrelated byte/halfword accesses. On
+event `0x341`, the handler increments the halfword at `+0x6a2` (`0x63b5ed4c`, `0x63b5ed50`,
+`0x63b5ed56`) and tests `r7 == 1` at `0x63b5ed52`; only then does it compare against 900 at
+`0x63b5ed5c` (`b3 f5 61 7f`). No verified HSmovie state link reaches this guard. The high-speed
+interpretation remains unsupported.
+
+### Verdict B — NOT CONNECTED
+
+The bytes prove two guarded event counters and local state transitions; they do not prove elapsed
+recording time, a cadence, or an automatic stop. The event-source chain breaks at the unowned
+callback slot `0x64738ed0 -> 0x63bb7098` (**low confidence / indirect**), and the flag-reader chain
+ends at a record-copy path with an unanchored downstream helper (**unproven stop edge**). Static
+string references do not bridge either chain to the movie-stop names. No patch site is justified.
+
+A read-only runtime trace would need to capture: (1) the callback/queue target and timestamps for
+messages whose first halfword is actually `0x340` or `0x341`; (2) the handler arguments and
+`[state+0x64]`; (3) `[state+0x5f6]`, `[state+0x5f3]`, and `[state+0x5f4]` with the identity of the
+state pointer; (4) any resulting stop-event post or encoder/sequencer stop dispatch; and (5) on
+the `0x341` path, `[state+0x6a2]`, `r7`, the active mode, and timestamp deltas. This is needed to
+settle both event cadence and whether the flags cause a stop.
+
+## Wave 6 — `av_command_table` at `0x64739ca0`
+
+Driver: `research/deep_analysis/scripts/wave6.py`. The pinned image hash was rechecked before use.
+The record bytes verify a 16-byte stride and field offsets `command_id +0`, handler pointer `+4`,
+flag word `+8`, and checker pointer `+12`, all little-endian 32-bit fields. The 322 records are
+not sorted by ID, confirming that the ID is explicit rather than derived from the row index. IDs
+are unique and span `0x4000` through `0x4161`; the half-open array range is
+`0x64739ca0..0x6473b0c0` (last record begins `0x6473b0b0`). The flag values are 276 zero and 46
+one. All eight supplied ID/handler/checker/flag tuples match. The image stores handler values as
+odd Thumb pointers; the supplied handler addresses are the corresponding even instruction
+addresses. Checker values are emitted as encoded in the table. Output is the ignored local
+`research/deep_analysis/av_command_table.json`.
+
+### K2 — target anchors and batches
+
+The distinct set contains 533 handler/checker targets. All 533 now resolve to function starts in
+`functions.json`; 215 starts were absent from the prior map and were added after their first bytes
+decoded as a PC-literal-load wrapper (200), `bx lr` return stub (8), or `movs` / `bx lr` success
+stub (7). The other 318 were already mapped. None had a non-null confidence or an existing name,
+so none was excluded for that reason. `batches/avcmd.jsonl` contains 300 distinct targets and
+`batches/avcmd2.jsonl` contains 233; both corresponding `.ready` markers were written. Each record
+uses the Wave 1 seven-key schema and lists command IDs by handler/checker role.
+
+### K3 — flag and indexed consumer
+
+**K3a (low confidence / semantics unresolved):** The bytes establish only a 0/1 flag word at `+8`.
+Both flag groups have non-null handler and checker pointers; flag 0 is not a “checker absent” value.
+There is no verified consumer yet to show whether the flag gates a checker, changes dispatch, or
+marks command permissions. Sample pairs do not reveal a consistent meaning: for flag 1, command
+`0x4002` handler `0x63be403c` stores the request byte to the state location formed for offset
+`+0x110`, and checker `0x63be61c0` reads that location after comparing its input with 1. For flag 0,
+command `0x4000` checker `0x63be6120` also compares its input with 1 after a helper call. These
+examples show checker behavior, not a flag-dependent branch. The flag’s operational meaning
+remains unresolved.
+
+**K3b (unresolved):** The Wave 6 scan found no exact table-base literal in mapped code, no
+PC-relative literal whose loaded value or relative addend resolves to `0x64739ca0`, and no
+same-register MOVW / MOVT pair constructing that address. It therefore does not establish an
+indexed consumer, ID lookup method, ID bound, or consumer site. No runtime registrar/write loop was
+identified. The records are already present at this address in the pinned file image, establishing
+static prepopulation only; this does not prove that startup code never rewrites them. This result
+is separate from the `0x646d719c` event-handler table in Wave 3/4. The bounded scan is high
+confidence for checked mapped function extents and low confidence as a claim that no unanchored
+consumer exists.
+
+The Wave 6 bytes do not contradict docs/03, docs/06, or docs/09; those documents do not identify
+this distinct command table or claim its consumer / registrar is known.
+
+### K4 — command-ID map and a whole-image reachability scan (post-wave-6)
+
+Driver: `research/deep_analysis/scripts/fold_av_names.py`, which joins the Wave 6 table to the
+merged labels and emits the ignored local `av_command_map.json` plus the committed
+`AV_COMMANDS.md`.
+
+**The 533 new names carry no information.** All 322 handler and 322 checker names are ID-derived
+placeholders of the form `av_cmd_<id>_handler` / `av_cmd_<id>_check`, so a command-ID → name map
+restates the table. Category assignment is equally uninformative: 296 of 322 records land in
+`rtos`, 25 in `sequencer`, 1 in `power`. The informative label content is the summary text, which
+describes 240 handlers as storing a byte or word to a state-struct offset and many checkers as
+validating a specific field offset (`0x214`, `0x7fc`, and similar). 11 handler summaries and 115
+checker summaries describe a stub. 120 of 322 records mention at least one hex offset in prose.
+`AV_COMMANDS.md` therefore tabulates summaries and prose-derived offset hints rather than names,
+and marks the hints as unverified. Extracting those offsets by static decode is Wave 7 Job L2.
+
+**Reachability (byte scan over the whole image, all alignments, not only mapped code).** The
+32-bit value `0x64739ca0` occurs zero times anywhere in the image, and no word-aligned word points
+into the table interior `0x64739ca0..0x6473b0c0`. The table is thus reached neither by a stored
+pointer nor by any literal-pool entry, which extends the Wave 6 K3b negative from mapped code to
+the entire image: the address must be computed at runtime, or its consumer is not in this image.
+The base `0x646d719c` likewise occurs zero times, but exactly two aligned words point into that
+array's interior — `0x646d766c` stored at `0x63ea5c7c` (base + `0x4d0`, slot 308) and `0x646d7300`
+stored at `0x63f68368` (base + `0x164`, slot 89). The nearest referenced anchor at or below the
+command table is `0x647390a0`, displacement `+0xc00`, with a single reference stored at
+`0x6475dfc0`; the `0x646c28xx` and `0x64738exx` anchor clusters below it are single-reference data
+pointers of unestablished relevance.
+
+These are negative results about stored 32-bit words only. They do not exclude split or computed
+immediate construction, an `ADR`/`ADD pc` short-range reference, a base-plus-displacement load
+through a region pointer, or the address arriving as a call argument. High confidence as a claim
+about stored words (exhaustive scan); it is not a claim that no consumer exists.
+
+## Wave 7 — table reachability and per-command offsets
+
+Driver: `research/deep_analysis/scripts/wave7.py`. The pinned image hash was rechecked before use.
+An earlier Codex-authored draft of this script disassembled all 59,615 mapped functions before
+performing any analysis, did not finish, and produced nothing; the committed script decodes only
+the 644 handler/checker targets and uses byte-pattern search in place of disassembly sweeps.
+
+### L1b — immediate construction (negative, self-validated)
+
+No `MOVW`/`MOVT` encoding of either address half exists anywhere in the image, for any destination
+register `r0`-`r12`: `0x9ca0` / `0x6473` for the command table and `0x719c` / `0x646d` for the
+`sfmc_enc` array all return zero byte-pattern hits. The search enumerates the Thumb-2 T3 `MOVW`
+and T1 `MOVT` encodings (`imm16 = imm4:i:imm3:imm8`, `hw1 = 0xF240`/`0xF2C0 | i<<10 | imm4`) for
+each register and matches exact bytes, so it covers cross-register pairs and unmapped regions,
+both outside the Wave 6 same-register/mapped-code scan. The script self-tests the encoder by
+reproducing the bytes of real `MOVW`/`MOVT` instructions in the image (12 matched, 0 mismatched);
+a zero result is therefore a property of the image, not of a broken encoder. High confidence.
+
+### L1a — withdrawn, and a method warning
+
+An L1a attempt asked whether any anchor whose displacement to the table is encodable
+(`<= 4095`) is a literal-pool entry, by disassembling a 4 KB window before each candidate. It
+reported zero, but a positive control — rediscover 12 known PC-relative literal loads sampled from
+`functions.json` extents — **failed 12 of 12**. A window starting at an arbitrary address desyncs,
+and capstone stops at the first undecodable pair, so the scan returned a false negative. The same
+defect invalidates whole-image linear sweeps: `md.disasm(img, BASE)` terminates at the first data
+byte, and an earlier sweep that appeared to show "no `MOVT` anywhere in the firmware" was
+truncated and must not be cited. Any revived L1a must build its literal map from known function
+extents. No L1a conclusion is supported by this wave.
+
+### L1 reframing — the runtime address is probably not the flash VA
+
+The table's own records store flash VAs (record 0 is `0x4000`, `0x63be4c71`, `0x0`, `0x63be6121`),
+confirming `0x635C6000` as the correct base for code pointers. A zero-based reading was tested and
+refuted: neither file offset `0x1173ca0` nor `0x111119c` occurs as a word anywhere.
+
+However, the literals that code actually loads are low addresses — `0x8ccc6c`, `0x910042`,
+`0xbd6fa4`, and a per-command ascending series from about `0x00a1b730` — all below the code base
+and within the image size. Code runs at `0x635C6xxx` while the data it dereferences lives in a low
+RAM region. The most economical explanation of a flash VA that appears nowhere in any form is that
+const data is copied flash-to-RAM at init by a *region* copy, and the dispatcher indexes the RAM
+copy at `ram_dest + (0x64739ca0 - region_start)`, so the exact VA is never materialized. This is a
+hypothesis, not a result. The decisive next test is to locate the boot-time copy/region descriptor
+table, recover the flash-to-RAM delta for the region containing `0x64739ca0`, and search for the
+table's RAM address. Until then the consumer remains unidentified and the Wave 6 K3b question open.
+
+### L2 — per-command store offsets
+
+All 644 targets decoded: 311 non-stub handlers and 11 stubs, 207 non-stub checkers and 115 stubs,
+consistent with the summary-derived stub counts in K4. Handler stores number 485 word, 337 byte,
+and 53 halfword. 581 distinct offsets are written, spanning `-0x4` to `0x998`; 66 offsets are
+written by more than one command. The two hottest are `0x540` and `0x541`, each written by 41
+different commands, followed by `0x0` (26), `0x4` (22), `0x8` (15) and `0xc` (12). Output is the
+ignored local `av_command_offsets.json`.
+
+**Unreliable field — state base.** The `state_base_src` field must not be trusted. Register
+provenance is tracked only through single `LDR`/literal steps, and for 289 handlers it resolves to
+a literal that is *distinct per command* and ascends monotonically (`0x00a1b730`, `0x00a1b7fa`,
+`0x00a1b8c2`, ...). Those are far more likely per-command descriptor or debug-string pointers —
+the K4 summaries describe many handlers as "stores byte, optional debug log" — than a state struct
+base. The offsets themselves come from each store's own displacement and are unaffected. Whether
+the 322 commands share one state struct is therefore still unresolved, and the ascending series
+near `0x00a1b730` is a separate lead worth identifying.
+
+### L3 — flag semantics (still unresolved)
+
+The contingency numbers do not separate the groups. Checker stubs: flag 0 is 106 stub / 170
+non-stub (38%), flag 1 is 9 / 37 (20%). Handlers that store: flag 0 259 of 276, flag 1 44 of 46.
+Offset band of the highest offset written: flag 0 is 167 high / 68 mid / 24 low / 17 none, flag 1
+is 33 / 4 / 7 / 2. Both groups are dominated by the same shape — a word store to a high offset
+through a non-stub handler — and the flag-1 sample (46) is too small for the modest stub-rate
+difference to carry weight. No verified consumer reads the `+8` word, so its meaning stays
+unresolved, as in Wave 6 K3a. Settling it needs the L1 consumer, not more sampling.
+
+## Wave 8 — flash-to-RAM mapping and the dispatcher
+
+Driver: `research/deep_analysis/scripts/wave8.py`; all new decoding starts at entries in
+`functions.json`. Startup verified branch `deep-analysis` and the firmware SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`. The validated `litmap.py`
+self-test printed `SELFTEST PASS`; build reported 129,257 loads and 102,215 distinct values.
+
+### M1 — bounded literal-use scan; no region map found
+
+The scan used the existing map, not a fresh image sweep: 132 distinct flash-VA literal values,
+253 load sites in 183 decoded functions. Positive control passed: it decoded the known literal
+load at `0x646b777c` from function start `0x646b7424` and recovered pool value `0x6375af3d`.
+Literal-site use buckets were 18 call-argument candidates, 9 destination-like, 6 single-pointer,
+and 220 other. “Call-argument candidate” is a syntactic classification, not proof of a copy.
+
+The clearest repeated candidate is function `0x63ad43f4`: its literal loads, adjacent immediate
+arguments, and calls to `0x63ad5840` give these triples (source at the LDR-literal pool value;
+destination from `r4 + displacement`; length from `movs r2,#0x20`):
+
+| src | dst | len | evidence (source load / destination add / length immediate / call) |
+|---|---|---:|---|
+| `0x64722b34` | `0x643a6914` | `0x20` | `0x63ad4422 / 0x63ad442a / 0x63ad4428 / 0x63ad4432` |
+| `0x64722b54` | `0x643a6934` | `0x20` | `0x63ad4436 / 0x63ad443a / 0x63ad4438 / 0x63ad443e` |
+| `0x64722b74` | `0x643a6954` | `0x20` | `0x63ad4442 / 0x63ad4446 / 0x63ad4444 / 0x63ad444a` |
+| `0x64722b94` | `0x643a6974` | `0x20` | `0x63ad444e / 0x63ad4452 / 0x63ad4450 / 0x63ad4456` |
+| `0x64722bb4` | `0x643a6994` | `0x20` | `0x63ad445a / 0x63ad445e / 0x63ad445c / 0x63ad4462` |
+| `0x64722bd4` | `0x643a69b4` | `0x20` | `0x63ad446a / 0x63ad4466 / 0x63ad446c / 0x63ad446e` |
+
+These are six adjacent source blocks from `0x64722b34` through `0x64722bf4`, sent to fixed
+destinations in the flash VA range `0x643a6914` through `0x643a69d4`. The arguments have a
+copy-like shape, but callee `0x63ad5840` was not independently established as a copy routine.
+None of these source ranges contains `av_command_table` at `0x64739ca0`; no RAM destination or
+region descriptor array was recovered. This is a bounded negative for the literal-use sites and
+direct call shapes examined, not proof that no descriptor-driven or non-literal copy loop exists.
+No table RAM address or RAM delta can therefore be computed. The six calls and the 18 syntactic
+call-argument sites are the identified uses relevant to copy triage; remaining literal sites stay
+in their conservative categories above.
+
+With no region descriptor recovered, the remaining table-reachability explanations are ranked
+weakly: (1) a pointer arrives in a call argument or global established by an unmapped caller;
+(2) the consumer is in another core/image that shares this table or its copy; (3) this table is
+unused in this firmware build. The ranking reflects only that the mapped literal scan found no
+table address and no copy region; it is not positive evidence for any hypothesis. To settle (1),
+identify the indexed consumer and trace incoming arguments/callers through the unmapped boundary.
+To settle (2), map the companion core/images and find a consumer using the same 16-byte record
+shape or a shared-memory pointer. To support (3), establish the full set of firmware images and
+show no consumer/reference path across them; static absence in this image alone is insufficient.
+
+### M2 — dispatcher unvalidated
+
+The initial M2 positive control failed because the script read consecutive byte offsets rather
+than the four fields at `+0,+4,+8,+12`. Per the scan rule, that line was stopped; no indexed
+consumer scan was run and no dispatcher conclusion is supported. The `0x40xx`, `+4` handler,
+16-byte stride, and literal-322 sites remain unexamined in Wave 8. The control result is **FAIL**.
+
+### M1 corrections and a validated three-way negative (post-wave-8 verification)
+
+The Wave 8 M1 lead was checked by disassembling the cited function, and three of this wave's
+premises need correcting.
+
+**The six "copy triples" are string copies, not a region copy.** Callee `0x63ad5840` is a bounded
+string copy: it moves bytes with `ldrb r6,[r3],#1` / `strb r6,[r0],#1` and terminates on NUL via
+`cbz r6`, with `r2` as a maximum. The six `bl` sites therefore copy at most `0x20` bytes each and
+stop at a NUL; they are not a flash-to-DRAM region map. Wave 8 was right not to claim the callee
+was a copy routine. This lead is closed.
+
+**The destinations are RAM inside the image's VA span.** `0x63ad43f4` builds `r4 = 0x643a680c`
+with `movw r4,#0x680c` / `movt r4,#0x643a` and then forms each destination as `add.w r0,r4,#imm`
+(`0x108`, `0x128`, ... giving `0x643a6914` onward). Those addresses read as all zeros in the image,
+so `0x643a6xxx` is zero-filled, writable RAM that falls inside the nominal VA range rather than
+flash content. The flash/RAM split is thus not simply "0x635C6000+ is flash, 0x200000-0x1200000 is
+DRAM".
+
+**`MOVW`/`MOVT` is a primary addressing idiom here, and `litmap` cannot see it.** The function above
+uses `movt r4,#0x6469` and `movt r4,#0x643a` directly. `litmap.py` records only PC-relative literal
+loads, so every MOVW/MOVT-constructed address is invisible to it. The Wave 8 kickoff's claim that
+the 132 flash-VA literals are the "complete candidate set" for a copy source was therefore wrong:
+it is complete only for literal-pool references. Any future scan must cover both idioms.
+
+**The strengthened negative.** The correction above makes the MOVW/MOVT result load-bearing, so it
+was re-run with positive controls against halves now known to be present. `MOVT #0x6469` returns 23
+hits including the known site `0x63ad43fe`, and `MOVT #0x643a` returns 200 hits including the known
+site `0x63ad4424`; the controls pass. `MOVT #0x6473` and `MOVT #0x646d` each return **zero** hits
+across all destination registers `r0`-`r12`. Because `ADD` imm12 tops out at 4095 and
+`0x64739ca0 - 4095 = 0x64738ca1` is still in the `0x6473` page, any construction of the table
+address requires `MOVT #0x6473`. No code in this image constructs an address in the `0x6473xxxx` or
+`0x646dxxxx` pages at all.
+
+Three independent, separately controlled mechanisms are now all negative for both tables: the
+address is never a stored 32-bit word (exhaustive byte scan, any alignment), never a literal-pool
+value (validated `litmap`), and never built by `MOVW`/`MOVT` (byte-exact, encoder and search both
+controlled). Meanwhile the same idioms are used heavily for neighbouring pages — 200 `MOVT` hits
+for `0x643a` alone — so the absence is a property of these two pages, not of the compiler's style.
+
+This substantially raises Wave 8's hypothesis (2): the consumer of `av_command_table` is most
+likely not in this image, with the table read by another core or DMA engine, or reached only
+through a pointer originating outside the mapped code. It is now low-probability that a consumer
+exists in this image and was simply missed by all three scans. Confirming this requires the
+companion images or a live RAM trace; static analysis of `av-cam.bin` alone has been exhausted on
+this question.
+
+## Wave 9 — PC-relative addressing: the dispatcher, and real command names
+
+Drivers: `research/deep_analysis/scripts/picmap.py` and `scripts/av_names.py`.
+
+### The mechanism every prior wave missed
+
+This firmware is position independent. Code does not hold absolute data addresses; it loads a
+PC-relative *offset* from a literal pool and adds PC:
+
+```
+0x63be403c  ldr r2, [pc, #0x24]   ; literal = 0x00a1b730   <- an offset, not an address
+0x63be4040  add r2, pc            ; r2 = 0x00a1b730 + (0x63be4040 + 4) = 0x645ff774
+```
+
+Resolution rule: for `add rD, pc` at site `A` following `ldr rD,[pc,#imm]` with value `V`, the
+target is `V + A + 4`. `LDR` literal aligns PC to 4; the `ADD` does not.
+
+This retrospectively explains Waves 6-8 completely. The command table's absolute address is never
+a stored word, never a literal-pool value, and never built by `MOVW`/`MOVT` because absolute data
+addresses are never materialised anywhere in this image. All three earlier negatives were true and
+all three were beside the point. The "ascending per-command literal series near `0x00a1b730`"
+flagged in Wave 7 was simply PC-relative offsets ascending with the handlers' own addresses; it is
+not a descriptor array.
+
+`picmap.py` resolves 86,214 PC-relative references to 31,571 distinct targets. Its self-test
+reproduces a hand-recomputed resolution and requires that resolved pointers yield printable C
+strings — 1,850 do, which a wrong PC rule would not produce.
+
+### The dispatch layer (answers Wave 6 K3b)
+
+`0x64739ca0` is referenced from four sites: `0x63bdf984`, `0x63be4aec`, `0x63be5868`, `0x63be58e2`.
+
+**`0x63bdf97c` — command-ID to index lookup.** A linear scan: index in `r3`, `r1 = r3 << 4`
+(16-byte stride confirmed), `ldrh r2,[r2,r1]` reads the command id as a **halfword** at `+0`,
+compares against the requested id, and on no match increments and tests `cmp.w r3, #0x142` — a hard
+bound of **322**, matching the record count exactly. On failure it logs and returns `0xFFFF`. So the
+lookup is a linear scan with an explicit 322 bound, not a hash or a positional index.
+
+**`0x63be5850` — the dispatcher.** It calls the lookup, rejects `>= 0x142`, forms the record at
+`table + index*16`, then:
+```
+ldr  r3, [r5, #0xc]   ; checker pointer (+12)
+ldrb r1, [r5, #9]     ; the byte at +9
+blx  r3               ; checker(arg, byte@+9)
+ldr  r3, [r5, #4]     ; handler pointer (+4)
+blx  r3               ; handler(arg)
+```
+The checker runs **first**, receiving the `+9` byte as its second argument; the handler runs only
+after. This is the dispatch path for all 322 commands.
+
+**`0x63be4adc` — the `+9` byte is runtime state.** It looks up an id and executes
+`strb r2,[r3,#9]` with `r2 = 1`, writing 1 into byte `+9` of the record. So the 4-byte field Wave 6
+read as a word at `+8` is really at least two bytes: the static flag at `+8` (276 zero / 46 one in
+the image) and a separate runtime-mutable byte at `+9` that this function sets and the dispatcher
+feeds to the checker. Wave 6's `+8` word reading was not wrong about the bytes, but the field is not
+a single word, which is why L3's contingency tables could not separate the groups — they were
+testing the wrong byte.
+
+**A second, previously unknown table.** `0x63be58a2` parses a command id from a packet
+(`(byte[3] << 8) | byte[2]`), subtracts `0x4000`, bounds it with `cmp.w r8, #0x162` (354, the full
+id span `0x4000..0x4161`), then computes `r8 = r8 * 5` and reads `ldrb r5,[r6,#4]` from a
+PC-relative base. That is a **5-byte-stride attribute table indexed directly by `id - 0x4000`**,
+distinct from the 16-byte record table and not previously identified. Its base and contents are not
+yet dumped.
+
+`0x646d719c` (the `sfmc_enc` array) resolves from 12 sites spaced exactly `0x1b0` apart
+(`0x636966ba`, `0x63696a22`, `0x63695fea`, ...), a strided access pattern worth its own pass.
+
+### Real command names and parameter names
+
+Resolving the debug strings each handler and checker references gives the firmware's own names.
+493 of 644 targets carry strings. `AV_COMMAND_NAMES.md` (committed) holds the map: **269 of 322
+commands have a recovered name**, 207 have a checker function name, and 207 have parameter names.
+Name prefixes: `SET` 211, `PID` 45, `ZOOM` 3, `FOCUS` 2, and singletons including `BRACKET` and
+`FATAL`. The subsystem tag in the error strings is `LiroSeq`, matching the existing `liro` batch.
+
+Examples, all firmware strings rather than inferred labels:
+
+| ID | name | checker fn | parameters |
+|---|---|---|---|
+| `0x4000` | `SET_MOVIE_FORMAT` | `CheckSetMovieFormat` | `mov_size_req`, `frate_req`, `mov_aspect_req`, `mov_sizeh_req`, and proxy/raw fields |
+| `0x4002` | `SET_HSMOVIE_REC_TIME` | `CheckSetHSmovieRecTime` | `hsrec_time` |
+| `0x4003` | `SET_ZM_DRIVE` | `CheckSetZoomDrive` | `zoom_speed`, `zoom_drive`, `zoom_trigger` |
+| `0x400c` | `SET_WB_MODE` | `CheckSetWBMode` | `wb_mode`, `wb_adjust_LB`, `wb_adjust_CC`, `wb_color_temp` |
+| `0x400e` | `SET_DRIVE_MODE` | `CheckSetDriveMode` | `drive_mode`, `drive_speed`, `burst_count_max` |
+
+The `0x4000` handler string enumerates `size`, `fr`, `asp`, `sizeh`, `proxy`, `proxysize`,
+`proxyfr`, `raw`, `rawsize` — the movie-format control surface, with its own parameter checker.
+These supersede the ID-derived placeholders recorded in K4; `AV_COMMANDS.md` is now the weaker
+document of the two.
+
+### What this changes
+
+Every prior "no reference exists" conclusion in this project was reached with scans that could not
+see PC-relative addressing, which is this image's primary data-addressing idiom. Any such earlier
+negative should be re-tested with `picmap.py` before being relied on. In particular the Wave 8
+conclusion that the consumer is "most likely not in this image" is **withdrawn**: the consumer is
+`0x63be5850`, in this image, reached by the mechanism the scans were blind to.
+
+## Wave 10 — re-opening the two closed questions with PC-relative xrefs
+
+Driver: `research/deep_analysis/scripts/picxref.py`. Both questions were closed using scans that
+could not see PC-relative addressing, so their evidence was re-examined rather than their verdicts
+assumed.
+
+### Control — the gap in Wave 5 is closed
+
+Wave 5 recorded that "the mapped string xref list has no owners for `SET_HSMOVIE_REC_TIME[%d]`
+(`0x63f8d2c2`) or `CheckSetHSmovieRecTime` (`0x63f941df`)", and its Verdict B chain broke there.
+Both owners resolve immediately once PC-relative references are followed: `0x63f8d2c2` is
+referenced from `0x63be4058` inside handler `0x63be403c`, and `0x63f941df` from `0x63be61de`
+inside checker `0x63be61c0` — the command `0x4002` pair. The missing-owner finding was an artifact
+of the scan, not a property of the firmware. This serves as the positive control for this wave.
+
+### The single shared request state struct at `0x645ff774`
+
+Wave 7's L2 could not identify the handlers' state base and flagged 289 "distinct" literal bases as
+unreliable. They are one struct. Every such literal is a PC-relative offset that resolves to the
+same address: command `0x4002` uses `0xa1b730 + 0x63be4044` and command `0x4003` uses
+`0xa1b7fa + 0x63be3f7a`, both giving **`0x645ff774`**. The offsets Wave 7 extracted (`-0x4`
+through `0x998`) are offsets into this one `LiroSeq` request struct, and the "ascending series" was
+never a descriptor array. Wave 7's offset data is therefore usable as a single-struct field map;
+its `state_base_src` field remains wrong and should be ignored.
+
+### `SET_HSMOVIE_REC_TIME` — stored, with no consumer that forms the base
+
+Handler `0x63be403c` reads the request byte at `+8` and executes `str.w r1,[r2,#0x110]`, so
+`hsrec_time` is a 4-byte field at **`0x645ff774 + 0x110` = `0x645ff884`**. Unlike the format
+commands it posts no event; it stores and logs only.
+
+Across every function that forms the `0x645ff774` base PC-relatively, `+0x110` has **one write and
+zero reads**. No code that constructs this base consumes the stored high-speed record time.
+
+**Limitation, stated plainly:** `picxref.py` tracks only functions that form the base themselves,
+following register copies and displacement adds within one function. A consumer that receives the
+struct pointer as a call argument, reads it through a saved global, or is reached by a tail call
+would not appear. This is therefore a bounded negative over base-forming functions, not a proof
+that nothing reads `hsrec_time`. It does narrow the remaining search to pointer-passed consumers,
+which is a far smaller problem than Wave 5 faced.
+
+The `~29-minute` limit remains **not connected**, as in Verdict B. What changed is that the chain
+no longer breaks at an unattributable string: the field, its address, its width and its writer are
+now known, and the next step is a defined one — find who receives `0x645ff774` as an argument.
+
+### `SET_MOVIE_FORMAT` — the command layer exposes no bit-depth parameter
+
+Handler `0x63be4c70` compares each requested byte against current state and, on any difference,
+packs the fields and posts an event:
+
+| state offset | request byte | role (from the handler's own format string) |
+|---|---|---|
+| `+0x20` | `[8]` | `size` |
+| `+0x24` | `[9]` | `fr` (frame rate) |
+| `+0x2c` | `[0xa]` | `asp` (aspect) |
+| `+0x30` | `[0xd]` | `sizeh` |
+| `+0x34` | `[0xe]` | proxy group |
+| `+0x38` | `[0xf]` | proxy group |
+| `+0x3c` | `[0x10]` | proxy / raw group |
+
+On mismatch in the first group it calls `0x6396a2dc` with `r0 = 4`, `r1 = 0x2044` and two packed
+words (`byte[4] | byte[5]<<8 | byte[6]<<16 | byte[7]<<24`, and a second word combining bytes 8, 9,
+`0xa`, `0xd`). The second group posts the same way with `r1 = 0x2042`. So **event IDs `0x2044` and
+`0x2042`** carry movie-format changes into the pipeline — a concrete, previously unrecorded entry
+point. The same fields are read by `0x63be4afc` (`SET_MOVIE_EE_INIT`, `0x4109`) and `0x63be50bc`
+(`SET_STREAMING_FORMAT`, `0x411d`), which are the format group's other participants.
+
+The parameter set is `size`, `fr`, `asp`, `sizeh`, `proxy`, `proxysize`, `proxyfr`, `raw`,
+`rawsize`. **There is no bit-depth or 10-bit parameter.** `CheckSetMovieFormat` validates only
+`mov_size_req`, `frate_req`, `mov_aspect_req` and `mov_sizeh_req`. This is independent evidence,
+reached through the previously blind mechanism, that the command layer offers no 10-bit internal
+knob to set: the earlier "hardware-walled" conclusion is consistent with what the command surface
+actually exposes.
+
+This does **not** re-close the deeper question. FINDINGS already records at Job C2/T3 that "the
+10-bit negative is still open" because no explicit writer of the tracked depth byte
+(`McAvcYcData+0x36`) was found and a zero-only claim was never established. Wave 10 adds that the
+depth byte is not reachable from the `av_command_table` surface; it says nothing new about the
+codec-side object. Events `0x2044`/`0x2042` and the consumers above are the route by which a
+format change reaches the encoder, and are where that question should be taken next.
+
+The per-command low-address series and its targets were not analyzed in this wave. No label batch
+was emitted. As no flash-to-RAM delta was recovered, any RAM-usable offset translation remains
+unknown; if a region is later found, the translation is `ram = dst + (flash_va - src)`.
+
+
+## Wave 11 - pointer-passed consumers and the format event path
+
+Driver: `research/deep_analysis/scripts/wave11.py`. Firmware SHA-256 verified as `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; branch `deep-analysis`.
+
+### Tool selftests and scan control
+
+- `litmap.py selftest`: SELFTEST PASS; 2,142 sampled loads, zero value mismatches, zero second-pass misses, zero changed values, zero misaligned literal targets. Its known-answer value appeared at 9 sampled sites.
+- `picmap.py selftest`: SELFTEST PASS; hand-computed `0x63be4040 -> 0x645ff774` matched and 1,850 resolved targets were printable C strings.
+- N1 base-form positive control passed: the consolidated access set contains `str.w` at `0x63be4046`, function `0x63be403c`, offset `+0x110`; reads at `+0x20/+0x24` in `0x63be4afc`; and a read at `+0x24` in `0x63be50bc` (also reads at `+0x20/+0x24` in `0x63be4c70`).
+
+### N1 - consumer result is not closed
+
+The attempted whole-image argument-register propagation in `wave11.py` is invalidated: it did not kill stale register facts on all destination writes and emitted false call candidates. Its 361 candidates are discarded. No pointer-passed consumer census or consolidated cross-function field map is claimed.
+
+Validated base-forming accesses characterize nearby fields: `+0x100` written by `0x63be079c`; `+0x10c` written by `0x63be3fb4`; `+0x110` written by `0x63be403c`; and `+0x114/+0x118/+0x11c/+0x120` written by `0x63be5040`. No base-forming reader was recorded for these offsets. There is no verdict on whether an argument-passed consumer reads `+0x110`, and no duration/stop decision can be connected to it from this pass. This pointer-passed search is unvalidated.
+
+Residual blind spots include pointers saved to globals and reloaded elsewhere, pointers stored in structure fields, interprocedural flow beyond the tracked direct-call shapes, and indirect/vtable callees. Even direct-call tracking is not reliable until register writes, call clobbers, branches, and function boundaries are modeled correctly. Depth-three forwarding was not completed; no claim about what such a cap hides is made.
+
+### N2 - movie-format event path
+
+The immediate scan found five instruction sites using `0x2044`/`0x2042`: `movw` at `0x63be4cd8` (`0x2044`) and `0x63be4d06` (`0x2042`) in `SET_MOVIE_FORMAT` (`0x63be4c70`); `0x63be4b70` (`0x2044`) in `0x63be4afc`; and `0x636fd17e`/`0x636fd280` (`0x2044`) in `0x636fcfbc`. No `0x2042` immediate was found outside the movie-format handler by this function-anchored immediate scan. This does not establish that all consumers compare inline constants; an event table may encode IDs as data.
+
+At `0x6396a2dc`, bytes begin `push {r0-r6,lr}; uxtb r5,r0`; the helper reads a halfword at `global+6`, tests a bit selected by the low byte of `r0`, and either exits early or packages the four inputs into a 12-byte stack record (two halfwords and two words) before invoking helpers at `0x635e38c8`, `0x63969488`, `0x6396a2ac`, and the `0x635e38xx` family. This supports an event/message submission wrapper that can filter by event type. Queue put versus direct dispatch and a symbolic API name remain unresolved from this disassembly. Evidence-based call shape is `(u8 event_group, u16 event_id, u32 payload0, u32 payload1)`; confidence medium for widths, low for semantic API label.
+
+For `0x2044`, argument `r3` packs request bytes `[4]`, `[5]`, `[6]`, `[7]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. Argument `r2` packs `[0xd]`, `[0xa]`, `[9]`, `[8]` in that lane order: `sizeh`, `asp`, `fr`, `size`. For `0x2042`, argument `r2` is request byte `[0xe]` zero-extended (the `proxy` field); argument `r3` packs `[0x14]`, `[0x11]`, `[0x10]`, `[0xf]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. The names associated with `[0xf]` and `[0x10]` are `proxyfr`/`raw` per the command strings; the packed `[0x11]`/`[0x14]` fields remain unclear. The 2042 path does not reuse the earlier word: it explicitly loads `[0xe]` into `r2` before the call.
+
+Wave 9 records 12 PC-relative references to the `sfmc_enc` array target `0x646d719c`, spaced `0x1b0` apart. This pass established no link from the immediate sites above to that array. The two `0x2044` sites in `0x636fcfbc` need targeted function/table analysis to tell whether they are consumers or unrelated producers.
+
+### N3 - 5-byte command attribute table
+
+The base resolves from `0x63be58be` (`ldr r7,[pc,#0xc0]`) plus `add r7,pc` at `0x63be58c4`: literal `0x003ad9ee` + (`0x63be58c4 + 4`) = `0x63f932b6`. The function bounds index at `0x162` (354), scales by 5, and reads byte `+4`. `av_command_attrs.json` contains all 354 records for IDs `0x4000..0x4161`.
+
+Byte-position distributions:
+
+- Byte 0: values `0..97` occur twice each; `98..255` occur once each (low index byte).
+- Byte 1: `0x40` 256 times; `0x41` 98 times.
+- Bytes 2 and 3: zero in all 354 records.
+- Byte 4: zero 5 times; one 349 times.
+
+Byte +4 does not by itself identify the 16-byte table's static flag: among IDs present in local `av_command_table.json`, `(attr+4=1, static=0)` occurs 271 times, `(1,1)` 46 times, and `(0,0)` 5 times; 32 attribute IDs have no corresponding record in that map. Correlation with command-name prefixes was not computed and remains open.
+
+### N3 verification and the five gated commands (independent check)
+
+The resolved base was recomputed by hand: `0x3ad9ee + (0x63be58c4 + 4)` = `0x63f932b6`, matching.
+Re-reading all 354 records straight from the image reproduces `av_command_attrs.json` exactly, and
+the record layout is **`{command_id:u16, zero:u16, enable:u8}`** — byte 0/1 are the id little-endian
+(hence byte 0's "0..97 twice, 98..255 once" distribution over the contiguous span `0x4000..0x4161`),
+bytes 2-3 are always zero, and byte `+4` is the only payload.
+
+Byte `+4` is an **enable gate**: `0x63be58a2` reads it with `ldrb r5,[r6,#4]`, tests `cmp r5,#0`
+and branches away to `0x63be592a` when zero, skipping the lookup and dispatch entirely. Exactly
+five commands are gated off, and all five have real handler/checker records in the 16-byte table:
+
+| ID | enable | name / checker evidence |
+|---|:-:|---|
+| `0x411b` | 0 | unnamed |
+| `0x411d` | 0 | `SET_STREAMING_FORMAT` |
+| `0x411e` | 0 | unnamed |
+| `0x4121` | 0 | checker `CheckSetMovieAFLockOnRange` |
+| `0x4122` | 0 | checker `CheckSetMovieAFRefocusPoint` |
+
+These are implemented commands with code behind them, switched off by a single byte. `0x411d`
+(`SET_STREAMING_FORMAT`) is also one of the two readers of the movie-format fields `+0x20`/`+0x24`
+identified in Wave 10, so a disabled command still participates in the format group's state.
+
+**Scope limit, important.** The gate is read only on the `0x63be58a2` path, which parses a command
+id out of a packet (`(byte[3] << 8) | byte[2]`). The main dispatcher `0x63be5850` does **not**
+consult the attribute table; it goes straight from the `0x63bdf97c` lookup to checker and handler.
+So "disabled" means rejected on the packet-parsed entry path, not globally unreachable. Which
+callers use which path is not established here.
+
+## Wave 12 — the five gated commands
+
+Driver: `scripts/wave12.py`, using Capstone and `functions.json` function starts. Firmware hash
+verified as `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; branch
+`deep-analysis`. No firmware-derived maps or firmware bytes were added.
+
+### Tool checks and positive controls
+
+- `litmap.py selftest`: **SELFTEST PASS**; 2,142 sampled loads, no mismatches, second-pass misses,
+  changed values, or misaligned targets; known value loaded at nine sites.
+- `picmap.py selftest`: **SELFTEST PASS**; hand check at `0x63be4040` resolves to `0x645ff774`,
+  and 1,850 resolved targets are printable strings.
+- `picxref.py` has no `selftest` command (invoking it prints usage). Its bounded table-base analysis
+  was controlled by the requested table reader: it found `0x63be58a2` reading width 1 at base
+  offset `+4`.
+- `wave12.py` decoder control: command `0x4002` handler `0x63be403c` reads request byte `[8]` at
+  `0x63be4042` and stores it with `str.w` (4 bytes) to `LiroSeq +0x110` at `0x63be4046`.
+- Attribute-table PIC scan control: formed base `0x63f932b6` at `0x63be58c4`; the validated
+  `picxref.py base` analysis confirms the `ldrb` at `0x63be58ca`, offset `+4`.
+
+### P1 — behavior and fields
+
+The byte loads listed below are request bytes read by handlers/checkers. Accesses to `LiroSeq` are
+shown as operation, width, and offset. `0x411b` and `0x411e` share one handler, so the image alone
+does not show distinct behavior for those two records.
+
+| ID | Byte evidence | Supported capability / confidence |
+|---|---|---|
+| `0x411b` | Handler `0x63dc5ff8` is `movs r0,#1; bx lr`; no request bytes, state accesses, or strings. Checker `0x63dc6116` likewise has no resolved strings or direct byte loads. | No command-specific operation recoverable; **high** confidence in the trivial handler, low confidence about any capability beyond the shared checker. |
+| `0x411d` | Handler `0x63be50bc` reads bytes `[4..10]` (including `[8..10]`); compares `[8..10]` to `LiroSeq +0x48/+0x4c/+0x50` (4-byte reads at each offset), and later reads `+0x24` (4 bytes), `+0x34` (4 bytes), and `+0x48/+0x4c/+0x50` again. It references `SET_STREAMING_FORMAT[streaming:%d streamingsize:%d streamingfr:%d]` and an invalid-params variant. On its first changed-parameter path it calls `0x6396a2dc` with group 4, event `0x2049`, `r3 = [4] | [5]<<8 | [6]<<16 | [7]<<24`, and `r2 = [8]<<16 | [9]<<8 | [10]`. | Controls streaming format parameters `streaming`, `streamingsize`, `streamingfr`; **high** for name, reads, and event packing. |
+| `0x411e` | Same handler and checker as `0x411b`: trivial success handler, no direct request-byte loads, state accesses, or resolved strings. | No distinct operation recoverable; **high** for shared handler identity. |
+| `0x4121` | Handler `0x63be161c` reads request `[8]` and stores 4 bytes at `LiroSeq +0x67c`; string `MovieAFLockOnRange[%d]`. Checker `0x63be92d0` compares request `[8]` with that field and names it `movie_af_lock_on_range_level`; function name string `CheckSetMovieAFLockOnRange`. | Sets a movie AF lock-on range level; **high** for parameter name and one-byte request input, medium for behavior implied by the command name. |
+| `0x4122` | Handler `0x63be15c8` reads `[8],[9]` into a 2-byte value stored at `+0x680`, reads `[0xa],[0xb]` into a 2-byte value stored at `+0x682`, then increments one-byte counter `+0x684`. String `SetMovieAFRefocusPoint[%d, %d, %d]`. Checker compares those pairs and names `RefocusPoint_X` and `RefocusPoint_Y`; checker name `CheckSetMovieAFRefocusPoint`. | Sets movie AF refocus point X/Y plus a changing byte at `+0x684`; **high** for X/Y parameter names and byte layout, medium for the third logged value's role. |
+
+No `0x4121` or `0x4122` handler posts event `0x6396a2dc`. Their handlers only update the shared request-state fields and conditionally log via `0x6396abc0`. `0x411d` posts `0x2049`, not the `0x2044/0x2042` pair described for `SET_MOVIE_FORMAT` in Wave 10.
+
+The shared checker at `0x63dc6116` was decoded but has no resolved strings or direct byte loads in the bounded function body. `0x4121`/`0x4122` parameter names come directly from their checker strings. No further command name for `0x411b` or `0x411e` was recovered, including from their shared handler/checker.
+
+### P2 — caller paths and bypass question
+
+The caller list for `0x63be58a2` in `functions.json` is empty. Its recorded callee is `0x63bdf97c` (the ID lookup), not the reverse. Function-anchored direct-branch decoding found no direct branch to `0x63be58a2`; the same scan positively finds the repeated calls to `0x63be5850` below. Indirect or otherwise unmodeled entries remain possible, so caller identity and transport are **unresolved**.
+
+For `0x63be5850`, `functions.json` names `0x63dc578c` as its caller. Function-anchored direct-branch decoding confirms repeated calls from that function (sites throughout `0x63dc5798..0x63dc5fd2`), serving as a positive control for direct-call detection. That caller has no resolved string. One level upstream, `0x63be41b8` calls `0x63dc578c` at `0x63be41ba`; its strings are `CNT[%d]`, `SET_AF_LIGHT[%d]`, and `SET_WB_MODE[%d: %d: %d: %d: %d]`, which do not identify the transport. The scan found no PIC-formed references to either code address; that zero is not relied upon because these are code calls, not necessarily formed data pointers.
+
+**Bypass verdict: unresolved.** The dispatcher itself does not consult the attribute table (Wave 9), and its recorded callers include a separate function, `0x63dc578c`. But bytes recovered here do not establish that this caller accepts the same external request packet or command IDs. Thus the static evidence does not settle whether an external request can reach the five commands through `0x63be5850` while avoiding the packet-path gate. Do not infer that the gate is either globally effective or bypassable from the caller names alone.
+
+### P2c/P3 — attribute table reader and mutability
+
+The only PIC-formed reference into `0x63f932b6..0x63f939a0` (354 × 5 bytes) is the table base formed in `0x63be58a2`. `picxref.py base 0x63f932b6` finds exactly one access: `ldrb`, width 1, offset `+4`, at `0x63be58ca`. No other reader or writer was found by this bounded function-anchored PIC xref scan.
+
+No code reference forming an interior address in the table range, store through the table base, or second reader was found. No copy source covering this region was identified. The scan does not track arbitrary pointer arithmetic passed into generic copy routines or unknown runtime pointers; therefore the byte is **constant-only in the mapped code evidence, medium confidence**, and no RAM initialization copy is evidenced. Static analysis here cannot rule out an indirect writer or a RAM copy through an untracked descriptor. This does not establish runtime writability.
+
+Wave 12 found no contradiction with the Wave 9–11 findings or their stated docs/03, docs/06, and docs/09 checks. No label batch was needed.
+
+### P1 correction — the gated set is three commands, not five
+
+Checked against `av_command_table.json`: `0x411b` and `0x411e` both use handler `0x63dc5ff9`, and
+that handler is **shared by five command ids** — `0x4040`, `0x409d`, `0x40c3`, `0x411b`, `0x411e`.
+It is the `movs r0,#1; bx lr` success stub, and all five of those ids also share the stub checker
+`0x63dc6117`. So `0x411b` and `0x411e` are not implemented features that were switched off; they
+are id slots with no implementation behind them, and their enable byte being zero carries no
+capability meaning. Three of the five gated ids have real code: `0x411d`, `0x4121`, `0x4122`.
+
+### P1 extension — are the three gated commands' fields consumed?
+
+Using the validated `picxref.py base 0x645ff774` access map, the gated commands' own state fields
+divide sharply:
+
+| field | written by | read by (base-forming functions) |
+|---|---|---|
+| `+0x67c` (`movie_af_lock_on_range_level`) | `0x63be1626` (handler `0x4121`) | none |
+| `+0x680` / `+0x682` (`RefocusPoint_X` / `_Y`) | `0x63be15d8` / `0x63be15ec` (handler `0x4122`) | none |
+| `+0x684` (counter) | `0x63be15f4` | `0x63be15e8`, its own handler only |
+| `+0x48` / `+0x4c` / `+0x50` (streaming) | handler `0x411d` | `0x63be243a`, `0x63be50c6`+, and `0x63be5140`/`0x63be5146`/`0x63be514c` |
+
+So `SET_STREAMING_FORMAT`'s state **is** consumed by code outside its own handler, while the two
+movie-AF fields are written and never read by any base-forming function — the same shape as
+`hsrec_time` at `+0x110` in Wave 10. Subject to the standing limitation that this xref sees only
+functions that form the base PC-relatively (a pointer-passed consumer would be invisible), the two
+movie-AF commands look like state that nothing downstream acts on, which is consistent with a
+feature that was not wired through on this body. The streaming command is wired up and gated.
+
+That makes `0x411d` (`SET_STREAMING_FORMAT`, with event `0x2049` and consumed state) the only one
+of the five whose gate plausibly suppresses working behaviour. Confidence medium: it rests on a
+bounded xref, and P2's bypass question is still unresolved, so it is not established that the gate
+is the only thing standing between the command and execution.
+
+The 32 attribute IDs with no 16-byte record are `0x4008`, `0x400b`, `0x401f`, `0x4041`-`0x4045`,
+`0x4049`-`0x404c`, `0x4069`, `0x407e`, `0x4081`, `0x4086`, `0x4088`, `0x408a`, `0x4092`, `0x4094`,
+`0x409b`, `0x409f`, `0x40a4`, `0x40c4`-`0x40c6`, `0x40d3`, `0x40d6`, `0x4118`, `0x411c`, `0x413d`,
+`0x413e`. The attribute table is contiguous over the full id span while the command table is sparse,
+so these are ids the attribute table reserves but that carry no handler.
+
+Note for any mod work: this table lives at `0x63f932b6`, inside the image as const data, so flipping
+an enable byte is a firmware patch rather than a RAM poke unless the table is copied to RAM at init,
+which is not established. No patch is proposed here.
+
+## Tooling — validated scanners
+
+Read this section before writing a new firmware scan. All tools must start decoding at known function
+starts in `functions.json`; a whole-image Capstone sweep and a fixed window before a target are known
+to desynchronize and create false negatives.
+
+| Tool | Sees | Does not see | Self-test | Why it exists |
+|---|---|---|---|---|
+| `scripts/litmap.py` | PC-relative literal loads, their pool slots and values, from known function extents | Register dataflow beyond the literal load; calls and consumers | `python scripts/litmap.py selftest` | Reusable, anchored map of literal-pool values |
+| `scripts/picmap.py` | `ldr literal` followed by `add rD,pc`, resolving PIC references | General pointer propagation, memory consumers, call chains | `python scripts/picmap.py selftest` | Resolve position-independent data references and strings |
+| `scripts/picxref.py` | Base-forming PIC references, local register copies/displacements and accesses, `bx lr` getter thunks, and (Wave 17) `add rD,pc; b.w` argument thunks | Pointer-passed readers, global reloads, indirect calls. Register-indexed `[rB,rI]` accesses are reported with `offset=None`, so a row write through a scaled index is counted but not placed | `python scripts/picxref.py selftest` (15 gates) | Bounded local access census for a resolved base |
+| `scripts/recscan.py` | Sized copy/fill calls with their recovered src/dst, field accesses by displacement range, the complete access map of an array addressed `base + stride*i` (through `mla`, `muls`+`adds`, register-indexed and re-based pointers), every call a row pointer escapes into, and (Wave 18) records reached through a **call return value** — `bl 0x…` gives `r0` the root `ret(0x…)`, so a base handed back by an accessor is tracked like a PIC base | Interprocedural flow: a base arriving as an argument is a symbolic root, never resolved. `copies` only knows the routines in its `COPY_FNS`. A register that merely survives into an unrelated call is reported as an escape (e.g. `__aeabi_uidiv` at `0x635dff40`). Two distinct `ret(0x…)` bases from the same callee are one symbol, so a count over them is a count of *sites*, not of objects | `python scripts/recscan.py selftest` (15 gates, incl. the neighbouring-field positive control and the Wave 18 call-return control) | Field map of a record whose base is not a resolvable constant |
+| `scripts/ptrtrack.py` | Anchored local register facts, local accesses/calls, PIC sites, registered table field target sets | No CFG fixpoint, stack-slot tracking, interprocedural argument propagation, or table-callee continuation; global reload handling is incomplete | `python scripts/ptrtrack.py selftest` (Wave 14 corrected controls; currently exits nonzero) | Local evidence extractor and explicit gate for the not-yet-validated interprocedural queries |
+| `scripts/gotxref.py` (Wave 24) | **Addressing channel 5**: loads of a *slot* of a PIC-resolved base — `ldr rB,[pc]; ldr rO,[pc]; add rB,pc; ldr rT,[rB,rO]` — in both register-offset and immediate-offset form. Resolves slot → value and value → slot → loader | Only `ldr`-shaped loads from a base the same function forms; a base arriving as an argument is invisible, as is an `addw rX,rGOT,#hi` / `ldr [rX,#lo]` split. Stores *into* a slot are not tracked. It reports loaders, not dispatchers | `python scripts/gotxref.py selftest` (6 gates, incl. the hand-disassembled control site `0x635e3c74` and an invented-slot negative) | Finds what installs a pointer the other four channels cannot see at all |
+
+## Wave 13 — interprocedural pointer tracking
+
+Firmware SHA-256 was verified as `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; current branch was `deep-analysis`. The new scanner decoded from function starts and stopped at recorded extents (with an 8192-byte per-function cap). Its local cache is `ptrtrack.json` (ignored), keyed by the verified firmware hash. Table metadata is data-driven in `ptrtrack_registry.json`.
+
+### Q2 controls — blockers remain
+
+The selftest prints each control and returns nonzero when any fail. Run: `python scripts/ptrtrack.py selftest`.
+
+| Control | Result | Evidence |
+|---|---|---|
+| PIC `0x63be4040 -> 0x645ff774` | PASS | Resolved target matches hand calculation |
+| Handler store `+0x110`, site `0x63be4046` | PASS | `str.w`, width 4, function `0x63be403c` |
+| `+0x20/+0x24` reads in `0x63be4afc` | PASS/PASS | Both local reads present |
+| `+0x20/+0x24` reads in `0x63be50bc` | FAIL/PASS | `+0x24` exists; this pass did not recover the required `+0x20` read |
+| Requested `+0x48/+0x4c/+0x50` labels | FAIL/FAIL/FAIL | The addresses as supplied do not match the scanner’s access-site records; the independent local record for function `0x63be50bc` has reads at sites `0x63be50c6` (`+0x48`), `0x63be50d4` (`+0x4c`), `0x63be50dc` (`+0x50`), and repeats at `0x63be5140/46/4c`. The label mismatch must be reconciled before this is counted as a pass. |
+| Attribute table gate read | PASS | `ldrb` width 1, `0x63be58ca`, table base `0x63f932b6 + 4` |
+| Repeated direct calls to dispatcher | PASS | 163 recorded calls from `0x63dc578c` |
+| Indirect checker/handler table fields | PASS (local table content control) | 322 records each match raw image words; checker field has 215 unique targets, handler field 318 unique targets. This verifies registry extraction, not a complete interprocedural dispatch graph. |
+| Lookup bound `Const(0x142)` | PASS | Compare at `0x63bdf98e` |
+| Invented absent-base negative | PASS | Zero accesses at `0x12345678` |
+
+**Q2 gate: FAIL.** The missing `+0x20` and unresolved requested address labels prevent treating the full controls as passed. The tracker therefore did not proceed to Q3. No Q3 conclusion below should be inferred from this wave.
+
+### Q1 implementation status and Q3 reach
+
+This is not the complete engine required by the Wave 13 specification. The module docstring lists the implementation and blind spots directly. In particular, the prototype does not yet build a CFG/fixpoint, track stack slots, or propagate argument abstractions across calls; its access `chain` is local to a function. Consequently the `consumers` and `callers` commands are not valid substitutes for the requested interprocedural queries. The Q2 local table check enumerates 322 raw field values, but does not prove those calls are reachable through the dispatcher.
+
+Q3a (`hsrec_time`), Q3b (movie-AF fields), Q3c (gated packet path and transport), Q3d (format consumers), Q3e (event queue consumer), Q3f (`sfmc_enc` dispatch), and Q3g (10-bit object construction and aliases) were **not reached**, because the full Q2 control set did not pass. Prior Wave 9–12 findings remain the only supported conclusions; this wave neither contradicts nor supersedes them.
+
+No label batch was emitted. No firmware bytes or firmware-derived cache/map were committed.
+
+## Wave 14 — corrected control audit and tracker status
+
+Branch `deep-analysis`; firmware SHA-256 verified as
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`. Rebuilt the cached local
+scan after suppressing 184 function entries whose starts fall inside an earlier recorded function
+extent. This includes the known +2 duplicates such as `0x63be50be` and `0x63be403e`; the cache
+reports `duplicate_function_entries_collapsed`. The lower function start is retained.
+
+The selftest now checks the corrected function/site/offset/width facts individually, including the
+late `+0x20/+0x24` writes in `0x63be4c70`. It no longer claims `0x63be50bc` reads `+0x20`.
+Those corrected local accesses pass. PIC resolution, the attribute byte, repeated direct calls,
+the `0x142` compare and the absent-base negative also pass. For the registered command table, the
+field values match the firmware bytes: 322 checker records (215 unique targets) and 322 handler
+records (318 unique targets). This is table extraction only; it does not prove execution into those
+targets.
+
+### Control discrepancy and gate
+
+The requested `0x63be234c` / `0x63be243a` / `+0x48` read is not supported as an access to
+`0x645ff774`. Anchored bytes decode as:
+
+```
+0x63be2430  ldr r2, [r0, #0x2c]
+0x63be2432  ldrb.w r1, [r2, #0x46]
+0x63be2436  ldrb.w r0, [r2, #0x47]
+0x63be243a  ldrb.w r2, [r2, #0x48]
+```
+
+Thus the byte access at the specified site exists, but `r2` is a pointer loaded from the caller
+object at `[r0+0x2c]`; the bytes do not establish that it aliases `0x645ff774`. The old
+`picxref.py` linear holder follows a stale base across this register-defining `ldr`, the exact
+class of stale-fact failure that must not be used to force a pass. The address/base part of this
+control is therefore marked FAIL (control likely misattributed), pending an independent alias
+proof.
+
+The R2 indirect-call control also remains incomplete. The scanner extracts and byte-verifies all
+322 checker and handler words from the record fields, but does not enqueue those callees with
+inherited arguments. Its continuation rows fail explicitly. Consequently R2 does not pass and no
+R3 query was run. This Wave 14 edit does not claim the requested CFG/fixpoint, stack-slot, global
+store/reload, or interprocedural worklist implementation; `consumers` and `callers` remain
+unsuitable for those queries. The prototype must not be described as a completed engine.
+
+R3a–R3g were not reached because the interprocedural continuation gate failed. The earlier
+Wave 9–12 findings remain the supported answers; this wave establishes no new consumer verdict.
+No generated firmware map was committed. The generated cache remains gitignored.
+
+### Wave 14 follow-up â€” `picxref.py` had the same stale-fact bug, now fixed
+
+> **PARTLY RETRACTED — see "Wave 15" below.** The defect described here was real and the fix
+> was necessary, but the fix introduced the opposite bug (reads hidden instead of added), and the
+> "could only add, never hide" argument in this section is **wrong**. Two specific statements
+> below are retracted: that `+0x50` has no recorded access, and that every "no reader" negative
+> survives unchanged. Do not cite this section's conclusions without reading Wave 15 R1–R4.
+
+Wave 14's control discrepancy was correct and it found a real defect in `picxref.py`, which
+produced parts of the Wave 10, 11 and 12 access maps. At `0x63be234c` the bytes are:
+
+```
+0x63be2430  ldr    r2, [r0, #0x2c]     <- r2 REDEFINED from a caller object
+0x63be2432  ldrb.w r1, [r2, #0x46]
+0x63be2436  ldrb.w r0, [r2, #0x47]
+0x63be243a  ldrb.w r2, [r2, #0x48]
+```
+
+`picxref.py` never dropped a register from its tracking set when an instruction overwrote it, so a
+base held in `r2` survived its own redefinition and subsequent `[r2,#imm]` accesses were attributed
+to `0x645ff774`. This is the identical stale-fact failure that invalidated Wave 11's N1, in the tool
+that was used to check it.
+
+Fixed by invalidating every register an instruction writes before interpreting it, using capstone's
+`regs_access()`, while preserving only the four forms that legitimately establish or propagate a
+base (`add rD,pc`; `mov` of a tracked register; `add rD,rS,#imm` from a tracked register; the
+literal load feeding an `add pc`). Calls now also clobber `r0-r3` and `r12`.
+
+**Directional consequence, which bounds the damage.** The bug could only ever ADD accesses that do
+not exist; it could not hide a real one. Every conclusion of the form "offset X has no reader"
+therefore survives unchanged and is now better supported, while any conclusion resting on the
+PRESENCE of a particular access needed rechecking.
+
+Post-fix verification: the `+0x110` write by `0x63be403c` at `0x63be4046`, the `+0x20`/`+0x24` reads
+by `0x63be4afc` and `0x63be4c70`, and the `+0x48` read by `0x63be50bc` at `0x63be50c6` all still
+pass; the `0x63be234c` artifact is gone. The map is now 912 accesses, smaller and more conservative.
+
+**Wave 12's streaming-versus-AF distinction is WITHDRAWN.** After the fix, `+0x48` and `+0x4c` are
+read only within `0x63be50bc` (and its `+2` duplicate entry), and `+0x50` has no recorded access at
+all â€” the former `0x63be50dc` read was also an artifact. The only reader outside the handler had
+been the `0x63be234c` artifact. So all three real gated commands are uniform: each writes state
+that no base-forming function outside its own handler reads, exactly like `hsrec_time` at `+0x110`.
+The Wave 12 claim that `SET_STREAMING_FORMAT` is "wired up" while the movie-AF commands are not is
+not supported, and nor is the claim that `0x411d` is the only gated command whose gate plausibly
+suppresses working behaviour. Whether any of the three has a consumer at all remains open pending
+the interprocedural engine.
+
+Unaffected: `hsrec_time` at `+0x110` still shows one write and zero reads, so Verdict B's "NOT
+CONNECTED" is undisturbed. The movie-AF fields `+0x67c`, `+0x680`, `+0x682` likewise still show
+writes with no outside reader, and `+0x684` is still read only by its own handler.
+
+
+## Wave 15 — independent audit results, and the corrections they force
+
+An external reviewer (Antigravity) was given `AUDIT_REQUEST.md` and the image, and returned
+`AUDIT_RESPONSE.md`. It is the most productive wave so far, because it found a defect I had
+introduced one wave earlier and had explicitly reasoned my way into trusting.
+
+Everything below marked **verified here** was re-derived from the image bytes in this session
+rather than accepted from the audit. The audit's remaining claims are marked as its own.
+
+### R1 — the wave-14 "directional" argument was wrong, and it was wrong about my own fix
+
+Wave 14 stated: *"The bug could only ever ADD accesses that do not exist; it could not hide a
+real one. Every conclusion of the form 'offset X has no reader' therefore survives unchanged."*
+
+That was true of the bug being fixed and false of the fix. The fix invalidated every written
+register **before** the instruction's memory access was recorded, so `picxref.py` silently
+dropped every `ldr rD,[rD,#imm]` — the very common case where a load's destination is also its
+base. 17 real accesses disappeared.
+
+**Verified here.** `0x63be50dc: ldr r3, [r3, #0x50]` is present in the bytes:
+
+```
+0x63be50da  ldrb   r2, [r4, #0xa]
+0x63be50dc  ldr    r3, [r3, #0x50]
+0x63be50de  cmp    r2, r3
+```
+
+So the wave-14 sentence *"`+0x50` has no recorded access at all — the former `0x63be50dc` read
+was also an artifact"* is **retracted**. The read is real; my tool had stopped being able to see
+it. The lesson is narrower and more uncomfortable than "tools have blind spots": I reasoned about
+the direction of a bug's effect, concluded my negatives were safe, and did not test the claim.
+A directional argument about a tool is not a substitute for a known-answer test on that tool.
+
+### R2 — `picxref.py` rewritten, with a selftest that gates on the regression
+
+The per-instruction order is now explicit and the class of bug is gone, not the instance:
+
+1. record memory accesses against the **pre**-instruction register state
+2. compute the binding this instruction creates, also from the pre-state
+3. invalidate every register the instruction writes
+4. apply the new binding
+
+Pre/post-indexed writeback, `ldm` with its base in the register list, and same-register loads are
+now correct by construction. Also fixed, all found by the audit: bases carry an accumulated
+displacement so `add rD,rS,#imm` no longer misattributes later offsets (`sub` too); `ldrsb`/
+`ldrsh` report width 1/2 instead of 4; `ldm`/`stm`/`ldrd`/`strd` are decoded; register-indexed
+`[rB,rI]` accesses record `offset=None` instead of a false `0`; the 837 spurious `+2` duplicate
+entries in `functions.json` are collapsed.
+
+`picxref.py selftest` now has 10 known-answer gates, including the dropped `+0x50` and `+0x34`
+reads as explicit regression gates. **A zero result from this tool means nothing unless it
+passes.** The old version had no selftest at all — that is how this survived two waves.
+
+The access map for `0x645ff774` went from 912 accesses to **1,392**.
+
+### R3 — the getter channel, which every earlier wave was blind to
+
+`0x63be5844` is a three-instruction thunk (**verified here**):
+
+```
+0x63be5844  ldr    r0, [pc, #4]
+0x63be5846  add    r0, pc          -> r0 = 0x645ff774
+0x63be5848  bx     lr
+```
+
+Callers obtain the struct base as a **return value**, so no `add pc` appears in their own body
+and `picxref` saw nothing. This was not a small gap: **1,611** such thunks exist image-wide
+(detected by byte pattern `0x48xx / 0x4478 / 0x4770`, each confirmed by disassembly). They are
+invisible to `functions.json` as well, because they are leaves with no `push {...,lr}` — the
+first version of the detector iterated `functions.json` and found **zero** getters, including the
+one the audit had just named. `picxref` now binds `r0` after a `bl` to a detected getter.
+
+Consequence: the "no outside reader" negatives of waves 10–12 were **unvalidated**, not merely
+imprecise. They had been drawn with a tool blind to the dominant access channel.
+
+### R4 — Verdict B survives, on a corrected and much stronger basis
+
+`hsrec_time` at `0x645ff774+0x110` **does have a reader**. Wave 5's and wave 14's "one write,
+zero reads" is retracted. **Verified here**, the reader in full:
+
+```
+0x63be61c0  push   {r4, r5, r6, lr}      <- 0x4002 checker, CheckSetHSmovieRecTime
+0x63be61c6  bl     #0x63be5844           <- r0 = 0x645ff774
+0x63be61ce  ldr.w  r2, [r0, #0x110]      <- the stored value
+0x63be61d2  ldrb   r3, [r4, #8]          <- the value in the request packet
+0x63be61d4  cmp    r2, r3
+0x63be61d6  beq    #0x63be61e8           <- equal: return, do nothing
+0x63be61e4  b.w    #0x6396abc0           <- differs: tail-call the logger
+```
+
+The only consumer of the field reads it to compare it against the request and complain to the
+log when they disagree. It is an echo check inside the setter's own validation path; nothing acts
+on the value. **Verdict B's substance — nothing in this image consumes `hsrec_time` — holds.**
+
+The audit flagged one remaining channel, and it was a real hole. `0x63be5770` does
+`memcpy(dst=r0, src=0x645ff774, 0x9dc)` (**verified here**: `movw r2,#0x9dc`,
+`blx #0x63ad2a58`, src base recomputed to `0x645ff774`), so the whole struct including `+0x110`
+is replicated. Its one caller `0x63952c52` passes `r0 = 0x640e0998` (**verified here**). So the
+decisive question became whether `0x640e0998+0x110` is read.
+
+It is not. `picxref base 0x640e0998` reports 119 instances and **421 accesses, none at
+`+0x110`** — the snapshot is consumed at `+0x0..+0x16`, `+0x280`, and a large cluster from
+`+0x9e4` up. The copy channel is closed.
+
+Both results are **cap-insensitive**: identical at `--cap 0x10000` as at the 8,192 default.
+70 `functions.json` entries exceed the old cap, so this is now a flag and a measured exposure
+rather than an unexamined constant.
+
+The same structure holds for the movie-AF fields: `+0x67c` (`0x4121`) and `+0x680`/`+0x682`
+(`0x4122`) each have exactly one write by their handler and one read by their own checker via the
+getter (**verified here** at `0x63be92de` and `0x63be9318`). Uniform with `hsrec_time`.
+
+### R5 — `0x63be5850` is not the dispatcher; the gate-bypass question is settled
+
+Wave 9 called `0x63be5850` "the dispatcher". The audit refutes this: all 163 direct calls to it
+sit inside `0x63dc578c`, itself reached only from `0x63be41b8` — which is command `0x4074`'s
+handler. It is that one command's internal bulk-replay helper, and none of the five gated IDs
+appears among its 163 hardcoded calls (the audit's claim; the 163 count was previously confirmed).
+
+The real external packet dispatcher is `0x63be589c`. Wave 12 found "0 callers" because
+`structural_map.py` anchors on `push {...,lr}` and so recorded the function 6 bytes late, at
+`0x63be58a2`, past the `ldr`/`ldr`/`add pc` that opens it. **Verified here**:
+
+```
+0x63be589c  ldr    r3, [pc, #0xd8]       <- true prologue
+0x63be58a0  add    r3, pc
+0x63be58a2  push.w {r4, r5, r6, r7, r8, lr}   <- what functions.json recorded as the start
+0x63be58b4  sub.w  r8, r1, #0x4000       <- id - 0x4000
+0x63be58b8  cmp.w  r8, #0x162            <- bound 354: the ATTRIBUTE table, not the 322 cmd table
+0x63be58c0  add.w  r8, r8, r8, lsl #2    <- x5: the 5-byte record stride
+0x63be58ca  ldrb   r5, [r6, #4]          <- the enable byte
+0x63be58cc  cmp    r5, #0
+0x63be58ce  beq    #0x63be592a           <- disabled: refuse
+```
+
+and its caller (**verified here**):
+
+```
+0x6392655e  mov    r0, r4
+0x63926562  bl     #0x63be589c           <- in 0x6392651c, the RTOS queue task, on msg[0] == 5
+```
+
+**The gate-bypass question of waves 11–12 is answered: no.** External packet requests enter
+through `0x63be589c` and are gated by `0x63f932b6` before dispatch; `0x63be5850` is not an
+alternative entry an external request can reach. The five zero-enable IDs are unreachable from
+outside without changing the table.
+
+The audit also reports that `0x63be589c` reads the long-unexplained static flag at command-table
+`+8` (`0x63be58fc: ldrb r3,[r5,#8]`), calling `0x637edfb0` when it is zero — the consumer waves
+6, 7 and 11 looked for and could not find. Not independently re-derived here.
+
+### R6 — waves 1–5 contain real false negatives from PIC blindness
+
+This was the largest unaudited surface and it did not survive. `structural_map.py` indexed only
+literal-pool values and `MOVW`/`MOVT` pairs, never `ldr` + `add pc`, so every wave-1–5 negative
+resting on `string_xrefs`, `dispatch.json` referrers or `mmio.json` is unreliable.
+
+**Wave 4 H2 (thermal) is refuted. Verified here** — the claim was zero code references to the
+thermal strings and no identifiable threshold compares:
+
+```
+0x63bed58e  subs    r5, r5, r4
+0x63bed592  ldrsh.w r3, [r3]
+0x63bed596  cmp     r5, r3           <- the threshold compare
+0x63bed598  ble     #0x63bed5ae
+0x63bed5a2  add     r0, pc           -> 0x63f950db  "Env:THERMAL_SHUTDOWN:(%d - %d) > %d"
+0x63bed5a8  bl      #0x6396abc0
+```
+
+Threshold compares, warning/stop branches and the string references all exist. The audit lists
+five further thermal sites and resolves `clipDurationPtm64_low/high` (wave 4/5 "no mapped
+owners") to `0x6366fc2e` and `0x6366fc62`.
+
+### R7 — `functions.json` is the root defect, and it is upstream of everything
+
+Three distinct faults, all with confirmed consequences:
+
+- **Anchors on `push {...,lr}`** → functions whose prologue loads a literal first are recorded
+  late (`0x63be589c`→`0x63be58a2`, `0x63be50bc`→`0x63be50be`), which both hides their callers and
+  loses the `add pc` that establishes their base. Leaf functions with no `push` — all 1,611
+  getter thunks — are absent entirely.
+- **Sizes stop at the first `bx lr`/`pop {pc}`** → reachable code past an early return is cut
+  off. **Verified here**: `0x63be4c70` (`SET_MOVIE_FORMAT`) is truncated at the `pop` at
+  `0x63be4e56`, discarding a tail that writes nine `0x645ff774` fields:
+  `0x63be4e68 str.w lr,[r3,#0x20]` … `0x63be4e8a str r2,[r3,#0x44]`.
+- **837 spurious `+2` duplicate entries**, now collapsed in `picxref`.
+
+### R8 — two smaller admissions
+
+- **`litmap.py selftest` is tautological.** Its "second pass" re-calls the same deterministic
+  function on the same 400 functions, and its known-answer check compares `sample[0][2]` against
+  `sample`. It cannot fail. `SELFTEST PASS` from it has never meant anything.
+- **The prose claim that this image never materializes absolute data addresses is wrong.**
+  Function-anchored `MOVW`/`MOVT` pairs account for **315** `flash_VA_range` constructions
+  against `litmap`'s 253. PIC is the dominant idiom, not the only one.
+
+### Status after the audit
+
+| Question | Before | Now |
+|---|---|---|
+| Gate bypass (waves 11–12) | unresolved after two waves | **settled: no external bypass** |
+| Verdict B, `hsrec_time` | NOT CONNECTED, "zero reads" | **NOT CONNECTED, corrected basis; copy channel closed** |
+| Movie-AF `+0x67c/+0x680/+0x682` | no outside reader (unvalidated) | checker-only reader, uniform with `hsrec_time` |
+| `0x63be5850` = dispatcher | asserted | **refuted**; real dispatcher `0x63be589c` |
+| Wave 4 H2 thermal | closed, no references | **refuted**; compares and strings found |
+| Waves 1–5 generally | unaudited | **unreliable where they rest on wave-1 maps** |
+| 10-bit `McAvcYcData+0x36` | open | still open, and its wave-2.5 negative was PIC-blind |
+
+The two original research questions are now in different states than I reported. The record limit
+(Verdict B) is confirmed static-dead on better evidence. The 10-bit negative is **not** safe: it
+was reached with the same blind tooling that produced the thermal false negative, so
+"HARDWARE-WALLED (closed)" is downgraded to open pending a re-derivation with `picmap`/`picxref`.
+
+## Wave 16 — tooling rebuilt on correct function boundaries (partial)
+
+Work by Antigravity (commit `dc19f6b`), handed back mid-wave in `HANDOFF_CLAUDE.md`, then
+checked here. This section records only what is verified or selftest-backed. P3, P4 and the rest
+of P7 are **not finished**; see "Open" at the end.
+
+Provenance labels used below:
+
+- **verified here** — re-derived from the image bytes in this session.
+- **selftest-backed** — produced by a tool whose known-answer selftest passed in this session.
+- **Antigravity, not re-derived** — reported in the handoff, not independently checked yet.
+
+All five selftests pass as of this write-up: `structural_map.py` 9/9, `litmap.py` 16/16,
+`picmap.py`, `picxref.py` 10/10, `ptrslice.py` 5/5.
+
+### P1 — `structural_map.py` rebuilt (selftest-backed)
+
+The old builder scanned the whole 18.4 MB image for `push {...,lr}` bytes, so it found "functions"
+in data. Antigravity bounded Thumb discovery to `.text` (`0x635C6000..0x63DCE15C`; `.init_array`
+starts at `0x63dce15c`, and a separate ARM32 block sits at `0x64696c00..0x6469bc00`). It also
+unioned four anchor sources: push prologues, stored Thumb pointers, CFG-decoded `BL`/tail-`B.W`
+targets, and backward walks from a push to the true prologue. Extents now come from an
+intra-function CFG walk instead of stopping at the first return, and `ldr`+`add pc` resolution was
+added.
+
+| Metric | Before | After |
+|---|---|---|
+| Functions | 59,615 | **112,059** |
+| Entries over 8,192 bytes | 70 | 15 (max 20,712) |
+| Garbage canary `0x640453e8` (6.6 MB) | present | **absent** |
+| Reachable from tables | 13,315 (22.4%) | 74,638 (66.6%) |
+| Functions with `string_xrefs` | 17 | 8,444 |
+| Getter thunks in the map | 0 of 1,611 | 1,611 of 1,611 |
+| Overlapping `+2/+4/+6` duplicates | 837 | 0 |
+
+The selftest checks the wave-15 handoff controls as known answers:
+
+- `0x63be589c` is present (size 218) and `0x63be58a2` is gone.
+- `0x6392651c` now calls `0x63be589c`.
+- `0x63be50bc` is present and `0x63be50be` is gone.
+- `0x63be4c70` now ends at `0x63be4e9c`, so it includes the tail that was cut off.
+- Both getters are present.
+- All nine regression functions are intact.
+
+Labels were re-merged at gate 0.5: 1,190 named, 453 candidates, and 24 lost because their old
+anchors shifted.
+
+### P5 — `litmap.py` selftest replaced (selftest-backed)
+
+The old selftest could not fail (§Wave 15 R8). It now checks 14 hand-verified
+`(function, site, literal)` triples plus two negative controls: the `add` at `0x63be4040` must not
+be reported as a load, and `0xDEADBEEF` must be absent. The old 400-function check survives as
+`litmap.py smoke` and is no longer called a selftest. The rebuild at cap `0x10000` gives **163,693**
+literal loads and 125,396 distinct values (was 129,257 and 102,215).
+
+**Every `litmap` "SELFTEST PASS" recorded before this wave carried no information.**
+
+### P2 — `picmap.py` / `picxref.py` fixes and re-runs (selftest-backed; map numbers Antigravity, not re-derived)
+
+`picmap.py` now:
+
+- forgets a pending literal when its register is overwritten or clobbered by a call — the
+  stale-fact class that hit `picxref` twice;
+- decodes along CFG spans;
+- collapses only overlapping duplicates;
+- checks four hand-verified sites instead of one.
+
+Rebuilt map: **111,335 resolutions, 36,034 distinct targets** (was 86,214 / 31,571).
+
+`picxref.py` changed in two ways:
+
+- **Duplicate collapse.** The wave-15 version dropped any entry 2, 4 or 6 bytes after another
+  entry. That would also have dropped real functions sitting right after short stubs (1,347
+  two-byte stubs and 25,124 four-byte stubs exist). It now drops an entry only if the previous one
+  actually overlaps it.
+- **Decoding.** It now decodes along CFG spans. **Linear decoding had stopped at `0x63952e18`
+  inside `0x639526ac`, discarding 8,166 bytes even at `--cap 0x10000`.** So the wave-15 statement
+  that the results were "cap-insensitive" was true of the cap but not of decoding; the wave-15
+  counts were undercounts.
+
+Re-run at cap `0x10000`:
+
+| Base | Wave 15 | Wave 16 | `+0x110` |
+|---|---|---|---|
+| `0x645ff774` | 645 instances, 1,392 accesses | **673, 1,449** | write `0x63be4046`, read `0x63be61ce` (checker) — unchanged |
+| `0x640e0998` (snapshot) | 119, 421 | **254, 756** | still **0** accesses |
+
+The snapshot also still shows no accesses at `+0x67c`, `+0x680`, `+0x682` or `+0x684`.
+
+The claim-by-claim reconciliation table for waves 10–15 is **not written yet**.
+
+### P6 — `ptrslice.py`, targeted backward slicer (selftest-backed)
+
+A backward slicer with these features:
+
+- an instruction-level CFG;
+- register aliases normalised (`sb`=`r9`, `sl`=`r10`, `fp`=`r11`, `ip`=`r12`);
+- stack-slot spill tracking;
+- PIC, `MOVW`/`MOVT` and getter resolution;
+- caller expansion over `BL`/`B.W`;
+- **`depth_exceeded` reported as its own outcome, never as "not found".**
+
+Its five selftest gates are known answers from waves 14–15: the getter chain, the argument pass
+into the struct copy, the `+0x110` writer, `depth_exceeded` at depth 1, and the upstream trace of
+the codec sink.
+
+### Verdict B — a third `+0x110` site, still not connected
+
+`ptrslice.py audit-offset 0x645ff774 0x110 --depth 4` checked 439 `[reg,#0x110]` sites across all
+112,059 functions and found three that hit this struct. The third is new. **Verified here:**
+
+```
+0x63926590  push   {r4, lr}
+0x63926592  bl     #0x63be5728          ; init/reset routine
+0x63be5728  ldr    r0, [pc, #4]
+0x63be572a  add    r0, pc               ; r0 = 0x645ff774
+0x63be572c  b.w    #0x63bea53c          ; tail call, not bx lr
+   ...
+0x63bea5c2  str.w  r5, [r0, #0xec]
+0x63bea5c6  str.w  r5, [r0, #0x110]     ; hsrec_time
+0x63bea5ca  str.w  r5, [r0, #0x114]
+```
+
+This is a bulk field initialiser, so it adds a **writer**, not a reader. Verdict B is unchanged:
+the only reader is still the `0x4002` checker's echo comparison at `0x63be61ce`. The audit of the
+snapshot base `0x640e0998` at `+0x110` found **0** sites. Each audit hit one `depth_exceeded`
+path, which was re-sliced at depth 10 and resolves to `[r1+0x79c]+0x104`, a different object
+(Antigravity, not re-derived).
+
+**New blind spot for `picxref`:** `0x63be5728` has the getter shape but ends in a tail call
+(`b.w`) rather than `bx lr`. `picxref.py`'s getter scan requires `bx lr`, so it cannot see these
+thunks. `ptrslice.py` can. Any `picxref`-only negative remains subject to this.
+
+### P3 — 10-bit depth byte: producer found, writer search not finished
+
+The codec sink is unchanged (**verified here**). `0x636898d0` packs fields from its input record
+`r1`:
+
+- `+0x2f` is the comp/mode byte, mapped to 1, 2 or 3, otherwise 0.
+- `+0x36` is the depth byte, normalised to a 0/1 flag and stored to output `+0x14` at
+  `0x63689918`–`0x63689920`.
+
+Wave 2.5 mapped `r1+0x36` to source byte `P+0xb2`, where `P = *(this+0x10)` in the
+`sfmc_enc_timing` object, and this still holds. Wave 2.5 left two questions open: **who creates
+`P`** (T1) and **whether `P` aliases the fixed table `0x64356e58`** (T2). This wave answers T1.
+
+**The constructor (verified here).** `0x6475aedc` holds `0x646a8640` at `GOT+0x7628`, which is the
+`sfmc_enc_timing` vtable minus 8.
+
+```
+0x63651850  push.w {r0,r1,r2,r4,r5,r6,r7,r8,sb,lr}   ; sfmc_enc_timing constructor
+0x63651856  ldr.w  sb, [sp, #0x28]                    ; first stack argument
+0x63651878  str.w  sb, [r4, #0x10]                    ; this+0x10 = P
+0x6365187e  stm.w  r4, {r3, r6, r7, r8}               ; this+0 = vtable (GOT word + 8)
+```
+
+**Who supplies `P` (Antigravity, not re-derived).** The only caller is `0x636519ec`, reached from
+`0x63651b58`, `0x63651ca0` and `0x63c22992`. It sets `P = r4 + 0xa78`, an object embedded in a
+larger one, and constructs it with `0x63650e08`, which calls `0x63c49aa6(P+8, ...)`.
+
+**`P`'s record region starts zeroed (verified here).** Inside `0x63c49aa6`, with `r4 = P+8`:
+
+```
+0x63c49b1a  add.w  r0, r4, #0x70          ; P+0x78
+0x63c49b3e  movs   r2, #0xd0
+0x63c49b42  blx    #0x63ad313c            ; memset
+```
+
+This covers `P+0x78..P+0x148`, exactly the `0xd0` bytes the copy-out helper `0x63c48faa` later
+copies toward the codec. So the depth byte `P+0xb2` is **zero at construction**. Whether anything
+later sets it nonzero is the remaining question.
+
+**Wave 2.5 T3 table row corrected (verified here).** Wave 2.5 said the `0x636b17ac` caller passes
+`this+4`, reading the depth byte from `this+0x3a`. It does not:
+
+```
+0x636b18f8  mov    r0, r4                 ; arg0 = this (old r4)
+0x636b18fa  add    r4, sp, #0x20          ; r4 redefined
+0x636b1906  adds   r3, r4, #4             ; r3 = sp+0x24, not this+4
+0x636b1908  bl     #0x636af830
+```
+
+So all three codec paths pass **stack buffers**: `sp+0xc` from `0x63c641da`, and `sp+0x24` from
+both `0x636b17ac` and `0x636b199c`. `ptrslice.py` traced all three upstream to these buffers.
+This is the same stale-register misreading that has hit this project's tools three times, made
+here by hand.
+
+**The fixed table `0x64356e58` (Antigravity, not re-derived).** The rebuilt `picmap` finds 26
+references (wave 2 found 4). It also finds references to `0x64356e40`/`44`/`48`. The words at
+`0x64356e48..0x64356e58` form a 4-word array just before the table, and `0x64356e44` is only
+`base - 4` for a pre-indexed loop.
+
+**Alias status (T2):** `P` is now known to be `r4+0xa78` inside a larger constructed object, not a
+PC-relative global. That **argues against** `P+0x7c` aliasing `0x64356e58`, but it does not prove
+it. That needs `r4` resolved, and `r4` is not resolved.
+
+> **Resolved in "Wave 18" below, and this directional argument happened to point the right way —
+> for the wrong reason.** The proof did not need `r4` at all; it came from the *descriptor* the
+> record is deserialized through. Correctly treated as non-probative here, per §4.
+
+**Status: open.** No writer that sets `P+0xb2` nonzero has been identified. Under §4 R1 that is
+**not** a negative: the mandatory positive control has not been run. That control is finding a
+writer of the neighbouring comp byte `P+0xab`, which the codec uses as a 1/2/3 mode and so must be
+written somewhere. "HARDWARE-WALLED (closed)" stays downgraded, as recorded in Wave 15.
+
+### P7 — the command-table `+8` flag (partly verified)
+
+**Verified here** — the dispatcher's check and the setter it calls:
+
+```
+0x63be58f4  add.w  r0, r5, #9
+0x63be58f8  bl     #0x63be5734            ; runs for every command, before +8 is checked
+0x63be58fc  ldrb   r3, [r5, #8]           ; static flag
+0x63be58fe  cmp    r3, #0
+0x63be5900  bne    #0x63be5970            ; flag != 0 -> return 1
+0x63be5902  bl     #0x637edfb0            ; flag == 0 -> ...
+0x637edfb0  ldr    r3, [pc, #8]
+0x637edfb4  add    r3, pc                 ; -> 0x6467cb86
+0x637edfb6  strb   r2, [r3]               ; = 1
+```
+
+**Antigravity, not re-derived:**
+
+- `0x6467cb86` is read only via `0x637ecce0` and cleared only via `0x637ecd04`. Both are called
+  only from `0x637f34e0`, which carries the `LC::SCAN_TIMEOUT` string.
+- When the byte is set, that function calls `0x638204c4` and `0x637ecba0(0xa)`, then clears it.
+- In the 322-record table, 276 commands have `flag=0` and 46 have `flag=1`.
+  - The `flag=0` group is the active controls: `SET_MOVIE_FORMAT`, all 45 `PID_*`, and the
+    `ZOOM_*`, `FOCUS_*`, `SET_AF_*` and `SET_STROBE_*` families.
+  - The `flag=1` group is passive settings: `SET_HSMOVIE_REC_TIME`, `SET_WB_*`, `SET_DRIVE_MODE`,
+    `SET_TC_*`, colour mode, NR, contrast, saturation, sharpness, brightness, and others.
+
+**Working reading, not established:** a `flag=0` command marks activity that the `SCAN_TIMEOUT`
+logic consumes, so active controls reset or redirect a timeout and passive settings do not. What
+`0x638204c4` and reason code `0xa` mean has not been checked. Wave 6's question (b) is
+**narrowed, not closed**.
+
+### Open after Wave 16
+
+| Item | State |
+|---|---|
+| P3 writer of `P+0xb2`, with the `P+0xab` positive control | not done |
+| P3 alias: resolve `r4` in `0x636519ec`, compare `P+0x7c` to `0x64356e58 + n*0x3c` | not done |
+| P7 meaning of `0x638204c4` / reason `0xa` | not done |
+| P2 claim-by-claim reconciliation of waves 10–15 | not written |
+| P4 re-audit of wave 1–5 negatives | not started |
+| `picxref` tail-call thunk blind spot (`ldr r0; add r0,pc; b.w`) | known, unfixed |
+| Re-derive Antigravity's map counts (P2 table) independently | not done |
+
+## Wave 17 — the YC pin record: the positive control P3 required, and what it settles
+
+Everything marked **verified here** was re-derived from the image bytes in this session.
+**selftest-backed** means a tool whose known-answer selftest passed in this session produced it.
+The pinned image hash was rechecked before any byte read; branch `deep-analysis`.
+
+All six selftests pass: `structural_map.py` 9/9, `litmap.py` 16/16, `picmap.py`, `picxref.py`
+**15/15** (was 10), `ptrslice.py` 5/5, and the new `recscan.py` 13/13.
+
+### S1 — `picxref`'s tail-call thunk blind spot is closed, and the negatives survive it
+
+Wave 16 recorded this as known and unfixed: `0x63be5728` has the getter shape but ends in `b.w`,
+so `find_getters` (which requires `bx lr`) could not see it, and the function it tail-calls never
+forms the base itself. `ptrslice.py` found the third `+0x110` writer through it; `picxref` could
+not. `picxref.py` now has `find_arg_thunks`, and it reproduces that finding independently.
+
+The detector needs three filters, and saying why matters more than the code:
+
+| Filter | Why | Effect |
+|---|---|---|
+| register must be `r0`-`r3` | AAPCS argument registers; a base left in `r4`-`r12` across a tail call is callee-saved, not an argument | — |
+| branch target must be an exact `functions.json` start | the dominant raw hit is an in-function `b.w` jumping forward over an inline literal pool (`0x63be0e66` forms the base and branches 12 bytes to `0x63be0e72`), already counted via its own `add pc` | 3,241 raw shapes → 312 |
+| thunk must sit outside the callee's extent | a backward local jump is not a call into the function | — |
+
+Unfiltered the scan reported **3,330** "thunks", 11 of them for `0x645ff774`, all but one spurious.
+That is the same over-broad reading that this project has now made four times; it is recorded here
+because the filtered count is only trustworthy next to the unfiltered one.
+
+**Verified here**, the one real case:
+
+```
+0x63be5728  01 48        ldr r0, [pc, #4]      ; pool 0x63be5730 = 0x00a1a046
+0x63be572a  78 44        add r0, pc            ; 0xa1a046 + 0x63be572e = 0x645ff774
+0x63be572c  04 f0 06 bf  b.w #0x63bea53c       ; tail call, not bx lr
+0x63bea5c6  c0 f8 10 51  str.w r5, [r0, #0x110]
+```
+
+312 argument thunks exist image-wide; exactly **1** forms `0x645ff774` and **0** form the snapshot
+base `0x640e0998`. The `0x645ff774` census grows from 1,449 accesses to **2,032** (selftest-backed).
+
+**Every new access is a write, from the bulk initialiser `0x63bea53c`. No new reader appears.**
+
+| offset | before | after |
+|---|---|---|
+| `+0x110` (`hsrec_time`) | 1 write, 1 read | 2 writes, **1 read** (still only the `0x4002` checker's echo at `0x63be61ce`) |
+| `+0x67c`, `+0x680`, `+0x682` | 1 write, 1 read | 2 writes, 1 read (own checker) |
+| `+0x684` | 1 write, 1 read | 2 writes, 1 read (own handler) |
+
+So **Verdict B is undisturbed**, and the movie-AF uniformity holds, now measured by a tool that can
+see the channel it was previously blind to rather than by an argument about why the gap was safe.
+Wave 14's mistake was exactly that kind of argument, so this distinction is the point.
+
+### S2 — `recscan.py`, because the codec record has no resolvable base
+
+`P` is `r4+0xa78` inside a larger constructed object, not a PC-relative global, so `picxref` and
+`litmap` cannot reach the record at all, and an offset-only store scan over 112,059 functions
+returns noise — Wave 2 ran that scan and correctly refused to conclude from it. `recscan.py`
+answers four bounded questions instead: `copies <size>`, `fields <lo> <hi>`, `rows <base> <stride>`
+and `pair <offA> <offB>`. Its selftest gates on the two copy-out gate reads, the `0xd0` memset, the
+`+0x2f` row write, three separate addressing forms, two negative controls, and the codec sink's own
+two-field read as a shape control.
+
+### S3 — the codec record's producer chain (verified here)
+
+The record the codec reads is a **0x3c-byte row**, and its producer is now identified end to end.
+Only 13 calls in the whole image copy or fill exactly `0xd0` bytes (selftest-backed), which is what
+made this tractable. Three write `this+0x70`, and **all three are zeroing** — `0x63c48ff6`,
+`0x63c4905c` and the constructor `0x63c49aa6`. Nothing bulk-populates the record.
+
+The populator is `0x63c491c8`, and it is explicit:
+
+```
+0x63c491ca  04 46        mov   r4, r0            ; this = the P+8 object
+0x63c491d0  0d 46        mov   r5, r1            ; source object
+0x63c491d4  04 f1 74 01  add.w r1, r4, #0x74     ; out-param = this+0x74
+0x63c491d8  d9 f7 d3 fe  bl    #0x63c22f82
+0x63c491e0  84 f8 70 00  strb.w r0, [r4, #0x70]  ; valid flag = that call's return
+```
+
+`this+0x74` is exactly the codec's record base: the copy-out at `0x63c48fc2` sends `this+0x70`
+to `sp+8`, and the caller passes `sp+0xc` on, so codec `r1` = `this+0x74` = `P+0x7c`. The object
+holds a series of (flag byte, payload) pairs — `+0x70`/`+0x74`, `+0xb0`/`+0xb4`, `+0xd0`/`+0xd4` —
+and the copy-out gate tests the first two flags, `[this+0x70]` and `[this+0xb0]`, before copying.
+
+Inside `0x63c22f82` the row is produced and handed over:
+
+```
+0x63c22f84  95 b0        sub  sp, #0x54          ; a 0x54-byte value object
+0x63c22f8c  98 f6 cc fe  bl   #0x63abbd28        ; ctor: memset(temp+0x14, 0, 0x3c)
+0x63c22f94  6a f1 58 fb  bl   #0x63d8d648        ; fill temp from a descriptor lookup
+0x63c22f98  28 b9        cbnz r0, #0x63c22fa6    ; lookup failed -> return 0
+0x63c22f9e  69 f1 0b ff  bl   #0x63d8cdb8        ; copy temp's row -> out
+0x63c22fa2  01 24        movs r4, #1             ; return 1
+```
+
+`0x63d8cdb8` copies **0x3c bytes from `r0+0x14` to `r1`**, and `0x63d8cd96` immediately before it
+is the mirror, copying 0x3c bytes **into** `r0+0x14`. `0x63d8cd96` is the helper Wave 2 found at
+`0x63956c38` taking `0x64356e58 + index*0x3c` as its source. So the codec record and the
+`0x64356e58` rows are the same 0x3c-byte type, moved by the same pair of helpers.
+
+### S4 — Wave 2's "read-only" verdict is refuted: `0x63955c24` writes the array
+
+`picxref base 0x64356e58` now reports 26 formations and, against Wave 2, **writes**:
+
+```
+0x63955cfe  ldr.w r3, [pc, #0x5a8]   ; 0x00a0114c
+0x63955d04  movs  r1, #0x3c
+0x63955d06  muls  r1, r5, r1         ; index * 0x3c
+0x63955d08  add   r3, pc             ; 0xa0114c + 0x63955d0c = 0x64356e58
+0x63955d0a  adds  r2, r3, r1         ; &row[index]
+0x63955d0c  strb  r0, [r3, r1]       ; row[index] +0x0 = 1   (valid)
+```
+
+and at `0x6395627c`, on the failure path, the same byte is set to 0. Wave 2 saw four formations
+instead of 26, and no writes, because `structural_map.py` was PIC-blind and the two owning
+functions were mis-recorded. This is the fifth wave-1-to-5 negative to fall to PIC blindness, as
+Wave 15 R6 predicted.
+
+### S5 — the positive control P3 required, and the complete row map
+
+Wave 16 made this mandatory: no negative on the depth byte counts until a writer of a
+**neighbouring** field is found by the same method. It is found (**verified here**):
+
+```
+0x63955e94  94 f8 3c 10  ldrb.w r1, [r4, #0x3c]   ; source flag
+0x63955e9a  41 b1        cbz    r1, #0x63955eae
+0x63955ea4  00 fb 05 22  mla    r2, r0, r5, r2    ; r0 = 0x3c -> &row[index]
+0x63955ea8  82 f8 2f 30  strb.w r3, [r2, #0x2f]   ; comp = 1
+   ... else branch:
+0x63955eb8  83 f8 2f 10  strb.w r1, [r3, #0x2f]   ; comp = 0
+```
+
+That is the comp byte the codec reads at record `+0x2f` and maps to 1, 2 or 3. The control passes.
+
+Getting the rest of the row needed three addressing forms the obvious scan misses, each of which
+would on its own have produced a false negative:
+
+- `mla rD,#0x3c,index,base` — the row pointer itself.
+- a **re-base**: `0x63955ef6 add.w r3, r2, #0x30` then `0x63955efa strh r0, [r3, #4]` is a write to
+  row `+0x34`, not `r3+4`. Grepping for `[r2,#...]` sees 31 stores and misses this one.
+- `muls` + `adds`, and register-indexed `[r3,r1]`, used for the low fields.
+
+With all of them tracked, the array has **48 accesses, all in `0x63955c24`** (selftest-backed):
+
+| | row bytes |
+|---|---|
+| written | `0x0`, `0x4`-`0x9`, `0xc`-`0x11`, `0x13`-`0x35`, `0x38`-`0x39` |
+| never touched | `0x1`-`0x3`, `0xa`, `0xb`, `0x12`, **`0x36`, `0x37`**, `0x3a`, `0x3b` |
+
+**The depth byte at `+0x36` is never written**, while the comp byte at `+0x2f`, the halfword at
+`+0x34`/`+0x35` immediately before it, and the halfword at `+0x38`/`+0x39` immediately after it all
+are. `+0x36`/`+0x37` is a two-byte hole in an otherwise unbroken written run from `0x13` to `0x35`.
+
+A row pointer handed to a callee would escape this census, so those are reported too. There are
+exactly two, and neither writes the row: `0x63956c40` passes it to `0x63d8cd96` as the copy
+**source**, and `0x63955d5e` passes `r2` into `0x635dff40`, which is `__aeabi_uidiv` (a `clz`
+reciprocal divide) — a register that merely survived into an unrelated call, not an argument.
+
+Image-wide, `recscan pair 0x2f 0x36 --exact` finds 36 bases carrying both fields as byte accesses,
+23 of them writing `+0x36`. None has a `0x3c` stride (the two strided ones are `0xc8` and `0x86c`).
+So no other record of this shape has its depth byte written either. Without base tracking the same
+query returns 712 bases, because a word access at `+0x2c` overlaps `+0x2f`; Wave 2's 105-function
+offset scan was this measurement, and its refusal to conclude was correct.
+
+### S6 — what the array is: `SyncYCOut.cpp` YC pin parameters
+
+Both owning functions reference `SyncYCOut.cpp` (`0x63f207d8`), and `0x639563c0` references
+`PIN_YC_FACE face param error`, `EE / REC / PROXY / 4K EE PIN_OUT_STATE is not READY`,
+`EE PIN send err_code[%d] frc_count[%d] inc_count[%d] disp_info[%d]`, `[RECPin] vx[%d] vy[%d]`,
+`EV SYNC_EE_PIN_START` and `SendYCPin[%d] is error %x!` (**verified here**).
+
+So `0x64356e58` is the **per-pin YC output parameter array** of `SyncYCOut.cpp` — one 0x3c-byte
+`McAvcYcData` row per output pin (EE, REC, PROXY, 4K EE). `0x63955c24` is its builder, called as
+`build(pin_index, src, out_flag)`: `r5` is the pin index from `r0`, and `0x63955c34`
+(`ldr.w r2,[r3,r0,lsl #2]`) indexes a per-pin pointer table, returning early with the flag cleared
+when that entry is null. It bounds nothing itself; its three callers are `0x63944628`,
+`0x63944f78` and `0x63956380`.
+
+That the codec's depth byte comes from a YC **output pin** descriptor, built per pin from a source
+object's flag bytes, is the clearest statement of the 10-bit question's shape the project has had.
+
+### S7 — where the 10-bit question now stands
+
+Established, with a passing positive control:
+
+1. The record region is zeroed at construction — `memset(P+0x78, 0, 0xd0)` at `0x63c49b42`, plus two
+   further reset methods — so the depth byte starts at 0 (**verified here**, confirms Wave 16).
+2. The record is a `McAvcYcData` row moved by `0x63d8cd96` / `0x63d8cdb8`.
+3. The only code in this image that populates such rows is `0x63955c24`, and it writes the
+   neighbouring comp byte but never `+0x36`.
+4. The array is `.bss`, so its image bytes say nothing; this was never evidence either way.
+
+**Still open, and it is one specific thing.** `0x63c22f82` fills its temp through
+`0x63d8d648` → `0x63d8d204`, which is a generic lookup over a descriptor at `arg0+4`, reading a
+base at `+0x18`, an offset at `+0x1c` and a size at `+0xc`. That descriptor's base is **not** shown
+to be `0x64356e58`. The type match (0x3c row, same helper pair, same `+0x2f`/`+0x36` layout) is
+strong but it is not the alias proof Wave 2.5 T2 asked for, and it is not claimed as one.
+
+So: the depth byte is zero-initialised and has no writer in the one YC-pin populator this image
+contains, found by a method that locates its neighbour. That is the first **controlled** negative
+on this question in seventeen waves. It is not yet a proof, because the descriptor that feeds the
+codec's copy is not tied to the array. `"HARDWARE-WALLED (closed)"` stays downgraded, as Wave 15
+left it — but it is now downgraded with evidence rather than for want of any.
+
+### S8 — P7: what the `+8` flag reaches (verified here)
+
+Wave 16 left the downstream of `LC::SCAN_TIMEOUT` unchecked. Both targets are two-instruction
+PIC setters:
+
+```
+0x638204c4  02 4b  ldr r3,[pc,#8] ; 0x00e5ceac
+0x638204c6  01 22  movs r2,#1
+0x638204c8  7b 44  add r3,pc      ; 0xe5ceac + 0x638204cc = 0x6467d378
+0x638204ca  1a 70  strb r2,[r3]   ; flag = 1
+
+0x637ecba0  01 4b  ldr r3,[pc,#4] ; 0x00a26a92
+0x637ecba2  7b 44  add r3,pc      ; 0xa26a92 + 0x637ecba6 = 0x64213638
+0x637ecba4  18 60  str r0,[r3]    ; reason word = 0xa
+```
+
+`0x638204d4` is the matching clear of `0x6467d378`. Censuses (selftest-backed):
+`0x6467d378` has 2 writes and 4 readers (`0x638204ec`, `0x638204f8`, `0x63820510`, `0x6382057c`);
+`0x64213638` has 2 writes and 2 readers (`0x637ecb94`, a getter, and `0x637ee078`). So the `flag=0`
+path sets a byte flag and records reason `0xa` in a word, both of which are read elsewhere — these
+are a latched state and a last-reason code, not dead stores. The format string of `0x637f34e0` is
+`LC::SCAN_TIMEOUT %d, %d, %d, %d, %d, %d, %d, %d` (`0x63f032da`). None of the six functions carries
+a name or further string, so **what the flag and reason `0xa` mean is still not named.** Wave 6's
+question (b) stays narrowed, not closed.
+
+### Open after Wave 17
+
+| Item | State |
+|---|---|
+| P3 alias (Wave 2.5 T2): tie `0x63d8d204`'s descriptor base to `0x64356e58` | the one thing blocking a proof |
+| P3: which of `0x63c491c8`'s four callers runs, and the pin index used | not done |
+| P7: name `0x6467d378` and reason `0xa` from their four readers | readers found, semantics unnamed |
+| P2 claim-by-claim reconciliation of waves 10–15 | not written |
+| P4 re-audit of wave 1–5 negatives | not started; S4 is the fifth confirmed casualty |
+| Re-derive Antigravity's Wave 16 map counts independently | not done |
+| `picxref` register-indexed accesses report `offset=None` | known; `recscan rows` covers it for strided arrays |
+
+(Superseded by "Open after Wave 18" at the end of this file.)
+
+## Wave 18 — the alias is settled: the codec's record is **not** `0x64356e58`
+
+Wave 2.5's T2 question — does the codec's `P+0x7c` record alias the fixed table `0x64356e58`? —
+has been the single blocker on a proof since wave 2, and Wave 17 closed with it as the only
+"one thing blocking a proof". It is now answered, in the negative. The two are the same
+`McAvcYcData` type with the same 0x3c layout (which is exactly why every wave that compared
+field offsets found them agreeing), but they are **different instances, in different storage
+classes, written by different producers.**
+
+### S1 — the descriptor's backing store is a serialized SDF blob, magic `SSYC`
+
+`0x63d8d204(r0=desc, r1=out)` does not index an array. It reads a buffer base from `[desc+0x18]`,
+an offset from `[desc+0x1c]` and a magic pointer from `[desc+0xc]`, and hands them to
+`0x63d8d57e`, which **walks a linked list of entries, matching each entry's id against a key.**
+The magic pointer is set by the descriptor's ctor `0x63644a38` to `0x63ed0b63`, and the four
+bytes there are `'SSYC'`. Its string neighbours name the class and the compilation unit:
+
+```
+0x63ed0b63  "SSYC"
+            "22SdfDataStructureYcBase"
+            "SdfMemMgr.cpp"
+            "[SDF][ERROR]"
+```
+
+So the record the codec reads is **sub-structure id 0 of a serialized `SdfDataStructureYcBase`
+blob**, deserialized into the caller's 0x3c-byte buffer — not an element of a table.
+
+### S2 — the blob format, recovered from its own walker
+
+Read off `0x63d8d57e` and its accessors; all offsets relative to the blob base:
+
+| Where | Field | Read at |
+|---|---|---|
+| blob `+0x00` | magic, 4-byte `memcmp` against `[desc+0xc]` | `0x63d8d48a` |
+| blob `+0x0c` | entry count | `0x63d8d4a6` |
+| blob `+0x10` | offset of the first entry | `0x63d8d4ae` |
+| entry `+0x04` | id, compared against the key | `0x63d8d4b8` |
+| entry `+0x0c` | payload offset | `0x63d8d4c8` |
+| entry `+0x14` | next-entry offset (0 terminates) | `0x63d8d4dc` |
+
+### S3 — no such blob exists in `av-cam.bin`
+
+With the header layout in hand, every `'SSYC'` occurrence in the image can be tested as a
+candidate blob base. There are 14, and **none of them is one**:
+
+- three are literal-pool words loading the constant `0x43595353` (`0x636019c4`, `0x637158c6`,
+  `0x63aadd3a`) — i.e. the magic compared as an immediate, not a header;
+- one is the magic string `0x63ed0b63` itself;
+- one is inside a method name;
+- nine are rows of a format-tag table at `0x647529d7` (`SSHV` / `SSYC` / `SDSV` …).
+
+Each candidate's `+0xc`/`+0x10` fail the count/offset sanity test. **The blob is built at runtime
+and is not firmware content**, so the record's *values* are not determinable from this image by
+any method. That is a hard limit on the 10-bit question, and it is worth stating plainly: no
+further static work on this image can read the depth byte's value. Only its *writers* are
+answerable statically — which is what S5–S6 do.
+
+### S4 — where the buffer comes from: a memory-manager handle, not an address
+
+The setter is `0x63d8d1f0(desc, base, size, off)`:
+
+```
+0x63d8d1f6  81 61  str r1,[r0,#0x18]   ; blob base
+0x63d8d1f8  c3 61  str r3,[r0,#0x1c]   ; offset
+0x63d8d1fa  02 62  str r2,[r0,#0x20]   ; size
+0x63d8d200  b.w 0x63d8d1c0             ; tail call: re-reads them and computes base+offset
+```
+
+Two independent callers reach it with the same shape, and both get `base` from
+`0x63c0cddc(handle, 0x10, 2)`:
+
+- **the codec path** — `0x63c22f4c(src, p)` copies a 0x14-byte buffer descriptor into `src+0x28`
+  and calls `setBuffer(src+4, p[+8], p[+0x10], p[+0xc])`. Its caller `0x63c21494` fills that
+  descriptor: `0x63644688(obj+0x1b4, sp+4)` yields a handle/size pair in `sp+0x2c`/`sp+0x30`,
+  and `0x63c0cddc([sp+0x2c], 0x10, 2)` at `0x63c214c6` turns the handle into the base.
+- **the VDF path** — `0x6371ecfc` does `0x63c0cddc([r4+0xe0], 0x10, 2)`, takes the size from
+  `[r4+0xe4]`, passes offset 0 and `desc = r4+0x14`, and zeroes the buffer's first byte at
+  `0x6371ed1e` before populating it.
+
+`0x63c0cddc` is **not** an alignment helper (an earlier reading of it in this session was wrong
+before it was disassembled): it is a two-key dispatcher that selects an arm by `(r1=kind,
+r2=sub)` and tail-calls into the memory manager's vtable —
+`*(table + 0x6964)` → `[+0x14]` → `[+0x30c]` → `blx` (`0x635e3c50`, `0x635e3c6c`). So the blob's
+base is a **runtime value obtained by a virtual call on a memory-manager object.**
+
+That is the structural refutation of the alias, independent of any field census.
+`0x64356e58` is a link-time `.bss` address, formed PC-relative at 26 sites and written by one
+`.text` function. The codec's record is at a base that does not exist until a memory manager
+hands it over through a vtable. **Nothing can make those the same storage.**
+
+### S5 — two more producers of this record, both in VDF
+
+`recscan`'s `pair` had been blind to all of them, because the record arrives as a *return value*
+and the tool had no root for `r0` after a call. Adding call-return roots (S7) exposed them:
+
+| Function | Name | Does |
+|---|---|---|
+| `0x63739a58` | `VDF::VdfInputCmdUpdateYuvPin::changeSSYCData` | writes `+0x2f` at `0x63739aa6`, plus `+0x2c`, `+0x31`, halves `+0x1a`/`+0x22`/`+0x2a`; reads `+0x32` |
+| `0x637317b8` | `VDF::VdfInputCmdEscapeDispMem::Execute` | writes `+0x2f` at `0x637319c8` and `0x637319ce` |
+| `0x6373c838` | `VDF::rc_resize_prm_gen(…, RC_RESIZE*)` | reads `+0x2f` at `0x6373c938` |
+
+All three reach the payload the same way: `0x6371d5c8` opens an accessor over the control
+buffer, and `0x63ca6390(acc, idx)` returns `[acc+4] + entry[idx].payload_offset`. `r4 =
+payload(id 0)` — **the same id `0x63c22f82` looks up on the codec path.** So these functions and
+the codec are reading the same sub-structure of the same kind of blob.
+
+### S6 — the measurement: three writers of the comp byte, zero touching the depth byte
+
+Image-wide sweep over `ret(0x63ca6390)`-rooted bases, from known function starts:
+
+```
+=== count of ret(0x63ca6390) bases in each sweep ===
++0x2f : 4
++0x36 : 0
+=== owning functions of the +0x2f writers ===
+0x637317b8 (size 866)  ==>  write w1 +0x2f  at 0x637319c8  (strb.w [r0])  base=ret(0x63ca6390)
+0x637317b8 (size 866)  ==>  write w1 +0x2f  at 0x637319ce  (strb.w [r0])  base=ret(0x63ca6390)
+0x6373c838 (size 574)  ==>  read  w1 +0x2f  at 0x6373c938  (ldrb.w [r5])  base=ret(0x63ca6390)
+```
+
+The positive control is intrinsic here and did not have to be constructed: the method that finds
+**four** accesses to the comp byte at `+0x2f` finds **none** to the depth byte at `+0x36`, on the
+same bases, in the same sweep. Combined with Wave 17's result on the other instance — where
+`0x63955c24`'s complete 48-access row map writes `+0x2f` but leaves `+0x36` among the eight bytes
+never touched — the position is now:
+
+> **Two independent `McAvcYcData` producers exist in this image. Both write the component byte at
+> `+0x2f`. Neither writes the depth byte at `+0x36`.**
+
+That is two controlled negatives by two different methods on two different instances. It is still
+not a proof that the field is unused — S3 shows the blob's contents are outside this image, and a
+third producer could live in code this image does not contain — but the claim "no writer of
+`+0x36` has been found by a method demonstrated to find its neighbour" is now true twice over.
+
+### S7 — the tooling change, and why it was load-bearing
+
+`recscan` grew call-return roots: after `bl 0x…`, `r0` is bound to the symbolic root
+`ret(0x…)`. Before this, a record obtained from an accessor had no root at all, so
+`changeSSYCData` — a function that writes the very field under investigation — was **invisible to
+`pair`**. This is the Wave 14 failure mode again in a new place: a tool's zero is worth nothing
+until the tool is shown to find the positive case, and here the tool could not have found it.
+
+Two further fixes went in with it:
+
+- field loads now carry root `"MEM"` instead of `None`. `None` had meant "resolved absolute", so
+  every value loaded from memory was being treated as a resolved base; `stores --off 0x18` fell
+  from 1,819 noise rows to 104, and an `mla` on a memory-rooted base is no longer misread as an
+  array index.
+- the call detector is bounded by the owning function's extent, so an intra-function `b.w` over
+  an inline literal pool is no longer counted as a call (this had inflated the row-pointer
+  escape count from 2 to 9 in Wave 17's map).
+
+`recscan.py` now passes **15/15** gates, the last two being "call-return base: `0x63739aa6`
+writes `+0x2f` on `ret(0x63ca6390)`" and the negative "`changeSSYCData` writes nothing at
+`+0x36`". `picxref.py` holds at 15/15.
+
+### S8 — what this costs the earlier waves
+
+Wave 2.5's T2 is closed, but not in the direction the question assumed, and that invalidates the
+*reasoning* of anything that treated the codec record and the array as one object. Reviewing the
+chain: no wave actually asserted the alias as fact — wave 2.5 raised it as a question and waves
+15 and 17 both named it as the open blocker — so nothing needs retracting. What changes is that
+the array's field map (Wave 17 S5–S7) is now known to be evidence about **SyncYCOut's per-pin
+output parameters**, not about the codec's input record. The codec's record needed its own
+census, and S5–S6 are it.
+
+### Open after Wave 18
+
+| Item | State |
+|---|---|
+| P3 alias (Wave 2.5 T2) | **closed** — not an alias; different storage classes, different producers (S4) |
+| P3: can the depth byte's *value* be read statically? | **no** — the blob is runtime-built and absent from the image (S3). This line of attack is exhausted |
+| P3: is there a writer of `+0x36` anywhere? | two controlled negatives on two instances (Wave 17 S5–S7, Wave 18 S6). Remaining gap: code outside this image |
+| P3: which of `0x63c491c8`'s four callers runs, and the pin index used | **resolved in Wave 19 Q4** |
+| P7: name `0x6467d378` and reason `0xa` from their four readers | **resolved in Wave 19 Q5** |
+| P2 claim-by-claim reconciliation of waves 10–15 | **completed in Wave 19 Q2** |
+| P4 re-audit of wave 1–5 negatives | **completed in Wave 19 Q1** |
+| Re-derive Antigravity's Wave 16 map counts independently | **deferred to a non-Antigravity session (Q3)** |
+| `picxref` register-indexed accesses report `offset=None` | known; `recscan rows` covers it for strided arrays |
+| `recscan` merges two distinct objects returned by one callee into one `ret(…)` symbol | known; S6's counts are per-site, which is what the shape test needs |
+
+## Wave 19 — Q1/Q2/Q4/Q5/Q6: size-4 soundness, waves 1–5 & 10–15 audits, codec config, and `LC::SCAN_TIMEOUT` (2026-12-02)
+
+Firmware SHA-256 verified as
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; branch `deep-analysis`.
+Provenance labels: **verified here** (re-derived from image bytes or raw map files in this
+session); **selftest-backed** (produced by a tool whose enumerated selftest passed in this
+session).
+
+### Q6 — Housekeeping and tool gates (selftest-backed / verified here)
+
+All six active tools pass their selftests: `structural_map.py` 9/9, `litmap.py` 16/16,
+`picmap.py` **16/16** (upgraded), `picxref.py` 15/15, `recscan.py` 15/15, and `ptrslice.py` 5/5.
+
+- **`ptrtrack.py` retired.** Moved `scripts/ptrtrack.py` and `ptrtrack_registry.json` to
+  `attic/` (`git mv`) and deleted the 66.8 MB gitignored `ptrtrack.json` cache so no future wave
+  cites it by accident.
+- **`picmap.py` upgraded to 16 enumerated gates.** Replaced the non-enumerated `SELFTEST PASS`
+  check with 13 hand-verified PIC sites (the 4 original `0x645ff774`/`0x647538b4`/`0x63f8d281`
+  resolutions, 4 thermal strings in `0x63bed528`/`0x63bed924`, `clipDurationPtm64_low/high` in
+  `0x6366f1f4`, `0x64356e58` at `0x63955d08`/`0x63955ea2`, and `0x63952f18 -> 0x640e0998` past
+  `0x63952e18` to gate CFG spans across literal pools), plus printable C strings >= 1,000
+  (`1,882` in first 3,000 functions), non-add/absent-target negative, and a synthetic
+  overwritten-pending-literal negative control. Passes **16/16**.
+- **All 15 entries > 8,192 bytes in `functions.json` verified as real functions (verified here).**
+  Twelve have 90–99% CFG span coverage across 16–280 spans (max `20,712` bytes at `0x63aef810`,
+  `cov=20,232`). The three with small `cov` vs `size` — `0x635d0170` (`size=11,340`, `cov=268`),
+  `0x638bf6d8` (`size=9,262`, `cov=66`), and `0x6395d4d4` (`size=8,386`, `cov=54`) — are all
+  legitimate 32-bit offset switch functions using `adr rB, #8; ldr.w rT, [rB, rIdx, lsl #2];
+  add rB, rT; bx rB` (`r3 <= 0x35`, `r4 <= 0x7b`, `r0 <= 0xff`) with `bhi.w` default blocks at
+  the tail of the function (`trace_cfg_lite` only walks `tbb`/`tbh` switch tables).
+
+### Q1 Step 1 — Size-4 anchor soundness in `functions.json` (verified here)
+
+`functions.json` contains `112,059` entries: `1,422` of size `2` and `25,128` of size `4`. Both
+small-stub positive controls match: `0x63dc6116` (`size=2`, `bx lr`, stored Thumb ptr) and
+`0x63dc5ff8` (`size=4`, `movs r0,#1; bx lr`, stored Thumb ptr).
+
+A random sample of **200** size-4 entries (`random.Random(20261202)`) classifies as:
+
+| Classification | Count (n=200) | Rate |
+|---|---:|---|
+| Real 2-insn constant-return stub (`movs; bx lr`) | 89 | 44.5% |
+| Real 4-byte `b.w` branch thunk | 88 | 44.0% |
+| Real other 2-insn `bx lr` stub (with caller/table/stored-ptr provenance) | 22 | 11.0% |
+| False anchor (`0x635c97ea`: second halfword `0xb53c` of `b.w` at `0x635c97e8`, + `pop`) | 1 | 0.50% |
+
+False-anchor rate in the `n=200` sample: **0.50%** (95% Wilson CI: **[0.09%, 2.78%]**).
+
+An exhaustive check over all **25,128** size-4 entries confirms this:
+- `25,019 / 25,128` (**99.57%**) have incoming callers, pointer-table membership, or stored Thumb
+  pointer provenance AND end in `bx lr` / `b.w` (`12,208` constant-return stubs, `9,747` `b.w`
+  thunks, `3,064` other 2-insn `bx lr` stubs).
+- `36 / 25,128` (`0.14%`) have provenance without a 4-byte return (mostly 8-byte `ldr; add pc;
+  b.w` arg thunks split at `+4`).
+- `73 / 25,128` (**0.29%**, 95% Wilson CI **[0.23%, 0.36%]**) are orphan push/data anchors with no
+  caller, table, or stored-pointer provenance; `59 / 73` are second halfwords of 32-bit `b.w`
+  instructions whose encoding happened to match `0xB5xx`.
+
+Because the false-anchor rate is **0.50% (<< 10%)**, no intrusive filter was added to
+`structural_map.py`, and **Wave 18 S6's image-wide sweep (`0` vs `4` accesses on
+`ret(0x63ca6390)`) is unaffected by anchor noise.**
+
+### Q1 Steps 2–4 — Re-audit of waves 1–5 negatives (selftest-backed / verified here)
+
+Mandatory positive controls passed in the same run on `picmap.json` / `functions.json`:
+- All 5 thermal strings (`0x63f950db`, `0x63f950ff`, `0x63f951dc`, `0x63f951fa`, `0x63f95216`)
+  resolve to owners `0x63bed528` and `0x63bed924`.
+- `0x64356e58` resolves at `26` sites across `0x63955c24` and `0x639563c0`.
+
+| Wave & Claim | Prior Basis | Current Evidence (rebuilt maps) | Verdict |
+|---|---|---|---|
+| W1: 59,400 fns; 22.42% table-reachable; 17 `string_xrefs` | W1 push-only `functions.json` | `112,059` fns; `74,638` (`66.61%`) reachable; `8,444` `string_xrefs` | **Refuted** (W16) |
+| W1: 524 unclassified tables; `0x646d719c` no registrar | W1 literal/`MOVW` `dispatch.json` | `493` `unknown` of `1,478`; `86` with registrar (`70` via PIC); `0x646d719c` has `31` PIC hits (`0x63695000`+) | **Refuted** (`0x646d719c`) / **Updated** |
+| W1: 436 MMIO pages, 420 unnamed | W1 `mmio.json` | `448` reported pages (`539` candidate pages), `441` `unknown`, `81` with tag/class hints, `0` with PIC mode | **Updated** (MMIO remains `ldr_literal`) |
+| W2 Job A: `0x646d719c` 0 `xt-forge` xrefs / no consumer | `xt-forge` / `dispatch.json` | `31` `picmap` hits (`32` copy consumers in W3 D1; `0x636962bc` split at interior anchor `0x6369631a` so `size=94`) | **Refuted** (W3/W9/W19) |
+| W2 Job B: `liro` 0, `boot_rtos` 0, `usb_storage` 0 | W1 17 `string_xrefs` | Rebuilt `DIRECT_PATTERNS` (`meta+str`): `liro` **231**, `boot_rtos` **33**, `usb_storage` **2** | **Refuted** (`liro`/`boot_rtos`) |
+| W2 Job C1: no call sets port mode `[2:0]=7` via `0x639d92c8` | W1 callers of `0x639d92c8` | Direct/1-hop callers still pass mode `5`/`6` (fmt `7` != mode `7`); 2-hop `0x63d5409c -> 0x63d54140` adds 18 callers (`0x63c897e8`, `0x63d3d8bc` pass dynamic `r0` mode with `fmt=7`) | **Survives** (static sites; dynamic `r0` callers noted) |
+| W2 Job C2: `0x64356e58` 4 formations, read-only; `.bss` zero bytes | W1 `functions.json` + `.bss` image | `26` formations; `0x63955c24` writes `48` accesses; `0x64046115..0x64696c80` is `.bss` | **Refuted** (W17) |
+| W2 Job C2: 6 `+0x36` candidates unreachable from codec closure | W1 direct call graph | Still `False` across `459`-function closure from `0x636b12e4`/`0x636af830`; all 6 owners carry `strings=[]` | **Survives** |
+| W2.5 T1: no ctor/allocator for `sfmc_enc_timing+0x10`; 17 methods uncalled | W1 `functions.json` | Ctor `0x63651850 <- 0x636519ec` found (W16); slot 0 `0x636515a0` has callers, slots 1–24 still vtable-only | **Partly Refuted** (W16) |
+| W2.5 T2: `P+0x7c` vs `0x64356e58` alias undecidable statically | W2.5 pointers | Distinct: `SSYC` blob id 0 via `0x63c0cddc` mem-mgr vtable vs `.bss` array | **Refuted** (W18) |
+| W2.5 T3: `0x636b17ac` passes `this+4`; no `+0x36` writer | manual trace + W1 closure | `0x636b17ac` passes `sp+0x24` (W16); `+0x36` writer still negative on controlled SSYC sweep (W18) | **Partly Refuted** (`this+4`) / **Survives** (`+0x36`) |
+| W3 Job D2: no literal/store registrar rewriting `0x646d719c` | literal/direct scan | `31` PIC reads only (`ldr+add pc` -> `memcpy`); no PIC writes into `0x646d719c..0x646da7a0` | **Survives** |
+| W3 Job D3 / W4 I: `81` unmapped `b.w` targets; `0` labeled `+0x8` targets | W1 `functions.json` | **`80/81` now exact** in `functions.json` (only `0x63c4f73c` unmapped); `0/1,233` targets have `string_xrefs`/RTTI | **Partly Refuted** (`80/81`) / **Survives** (attribution) |
+| W3 Job D4: no sibling table with typeinfo `0x646d7020` | W1 `dispatch.json` | Still `0` in `dispatch.json` (`0x646d7020` words are `0x646a7b94` and the `0x646d701c..0x646d7198` `sm_output_` RTTI cluster) | **Survives** |
+| W3 Job E: `usb_storage` 0 (2 seeds) | W1 metadata | `DIRECT_PATTERNS` (`meta+str`): `2` (`0x63be976c`, `0x63bedcfc`) | **Weakly Updated** |
+| W3 Job F: `raw_still` 2; `fs_storage`/`network`/`audio`/`lens_mount`/`menu_ui` all 0 | W1 `string_xrefs` | Rebuilt keyword scan (`meta+str`): `raw_still` **387**, `fs_storage` **1**, `network` **37**, `audio` **813**, `lens_mount` **196**, `dma_irq` **36**, `menu_ui` **98** | **Refuted** (empty shards) |
+| W3 Job G: `4/420` unnamed MMIO pages proposed | W1 `mmio.json` | `441` of `448` `mmio.json` pages remain `block_guess="unknown"` (`81` now carry tag/class hints) | **Updated** |
+| W4 H1: `0x6396c584` / `0x6396d99a` unlabelled, no string xrefs | W1 `string_xrefs` | Inside `0x6396c230` (`APL::APL_SetMovMode`) and `0x6396d898` (`MARBLE: MOV`); 5 of 10 `+0x5f6` fns also carry strings (`Async`, `ShiftQsrfShd`, `SPICA`, `EC_SetExtInfo.cpp`) | **Refuted** (strings) / **Survives** (mixed `+0x5f6`) |
+| W4 H1 / W5 T2: `0x63b617f4` outside extent / owner unresolved | W1 `0x63b61618` (size 362) | **Inside `0x63b61618`** (`size=480`, ends `0x63b617f8`); `0x63b615a8`/`0x63b63ac4` still carry `strings=[]` | **Refuted** (extent) / **Survives** (no stop edge) |
+| W4 H1 / W5 T3: `SET_HSMOVIE_REC_TIME`, `CheckSetHSmovieRecTime`, `clipDurationPtm64`, `recording_stop_*` unowned | W1 `string_xrefs` | `SET_HSMOVIE_REC_TIME` -> `0x63be403c`; `CheckSetHSmovieRecTime` -> `0x63be61c0`; `clipDurationPtm64_*` -> `0x6366f1f4`. `recording_stop_command`/`_comp_v`/`_comp_a` have `0` `picmap`/literal code refs (only stored metadata pointers near `0x646d6cec`, `0x646d7004`, `0x646d7008`) | **Refuted** (`HSmovie`/`clipDuration`) / **Survives** (`recording_stop_*`) |
+| W4 H2: no thermal string refs, compares, or warning/stop paths | `xt-forge` / literal scan | `0x63bed528` & `0x63bed924` carry strings, threshold compares, and `bl 0x63bed3dc`/`0x63bed8e0`/`0x63bed7fc`; `mmio.json` still has `0` thermal blocks (`0xff00e000` matched `Temporary` via `temp`) | **Refuted** (code) / **Survives** (MMIO) |
+| W4 H3: `0x6397e47c`, `0x638d0afc`, `0x6396c230`, `0x6396d898` no string/class context | W1 `string_xrefs` | `0x6397e47c` (`CLP::Set_Async_IFMT_OAC_OB`), `0x6396c230` (`APL`), `0x6396d898` (`MARBLE`); `0x638d0afc` still `strings=[]`; none carries menu/region/model wall evidence | **Refuted** (strings) / **Survives** (no wall) |
+| W5 T1: `0x63bb7098` no direct callers; `0x64738ed0` unattributed | W1 `functions.json` / `dispatch` | `0x63bb7098` still `callers=[]`, but `0x64738ed0` is `+0x10` of a sparse table/struct at `0x64738ec0` PIC-referenced 5× by `0x63bb6180` and `0x63bb6554` | **Partly Refuted** (table PIC-linked) |
+| W5 T1/T2: `0x63b2dd70`, `0x63ad4b28`, `0x63b2deac`, `0x63dc09d0` unmapped | W1 `functions.json` | `0x63b2dd70` (exact, `362` callers), `0x63b2deac` (exact), `0x63dc09d0` (exact) are mapped; `0x63ad4b28` remains unmapped; `0x63b2dd70` (`92` fns) & `0x636c5bc0` (`9` fns) still do not reach `0x63b591c0`/`0x63bb7098` directly | **Refuted** (3/4 anchors) / **Survives** (reachability) |
+
+### Q2 — Claim-by-claim reconciliation of waves 10–15 (selftest-backed)
+
+Positive controls verified in the same run (`picxref.py` 15/15, `picmap.py` 16/16):
+- `0x645ff774` at `--cap 0x10000` and `--cap 8192`: **674 instances, 2,032 accesses**, `2` getters,
+  `1` arg thunk (`0x63be5728 -> 0x63bea53c`).
+- `+0x110` (`hsrec_time`): **2 writes** (`0x63be403c` at `0x63be4046`; `0x63bea53c` at `0x63bea5c6`
+  via arg thunk) and **1 read** (`0x63be61c0` at `0x63be61ce`, `CheckSetHSmovieRecTime` via
+  getter `0x63be5844`). **Verdict B holds — no non-checker consumer exists.**
+- `0x640e0998` (snapshot copy): **254 instances, 756 accesses** at `--cap 0x10000` (vs `236`
+  instances, `733` accesses at `--cap 8192`, because `0x639526ac` is `10,066` bytes > `8192`), `0`
+  getters, `0` arg thunks, **0** accesses at `+0x110`, while `+0x114`, `+0x118`, `+0x11c` are all
+  read in `0x639526ac` (`0x63952f7e`, `0x63952f84`, `0x63952f8e`).
+
+| Wave & Claim | Wave 10–15 Statement | Current Measurement (rebuilt map, `--cap 0x10000`) | Status |
+|---|---|---|---|
+| W10: `0x63be403c`/`0x63be61c0` string owners | `0x63be4058`, `0x63be61de` | Unchanged | **Unchanged** |
+| W10/14/15: `+0x110` (`hsrec_time`) | W10: 1W/0R; W15: 1W/1R (checker echo) | 2W (`0x63be4046`, `0x63bea5c6`), 1R (`0x63be61ce` checker echo) | **Strengthened** (Verdict B holds across all 4 channels) |
+| W10: `SET_MOVIE_FORMAT` `+0x20..+0x3c` | Reads/writes in `0x63be4c70`, `0x63be4afc`, `0x63be50bc` | `+0x20..+0x44` writes in `0x63be4c70` tail (`0x63be4e68..0x63be4e8a`) + `0x63bea53c` init; `+0x20/+0x2c/+0x30` also read by `0x63be6120` via getter | **Strengthened** (extent + getter + thunk complete) |
+| W11 N1: `+0x100/+0x10c/+0x114..+0x120` no base-forming readers | Unvalidated (no getters) | `+0x100` (1W/0R), `+0x10c` (2W/**1R** `0x63be8a1c` via getter), `+0x114` (3W/**1R** `0x63be90ec` via getter), `+0x118/+0x11c` (2W/0R), `+0x120` (3W/**1R** `0x63be90ec` via getter) | **Refuted for `+0x10c/+0x114/+0x120`** (checker reads via getter) |
+| W11 N2: `0x2044`/`0x2042` immediate scan | 5 `0x2044` hits? (`0x636fcfbc`, `0x63be4afc`, `0x63be4c70`); 0 `0x2042` outside `0x63be4c70` | **4** `0x2044` hits (`0x636fcfbc` `0x636fd17e`, `0x636fd238` `0x636fd280` [now split fn], `0x63be4afc` `0x63be4b70`, `0x63be4c70` `0x63be4cd8`), **1** `0x2042` (`0x63be4c70`), **1** `0x2049` (`0x63be50bc`) | **Unchanged** (with `0x636fd238` split & exact 4-hit count) |
+| W11 N3 / W12 P1: 5 gated IDs (`0x411b/1d/1e/21/22`) | 3 real commands, 2 shared stubs (`0x63dc5ff8`/`0x63dc6116`) | Unchanged | **Unchanged** |
+| W12 P1: `+0x67c`, `+0x680/+0x682`, `+0x684` | 1W/0R (`picxref` blind to getters) | 2W/1R each: checkers `0x63be92d0` (`+0x67c`) & `0x63be9304` (`+0x680/+0x682`) via getter; `+0x684` `0x63be15c8` only | **Superseded by W15/W17** |
+| W12 P1/W14/W15 R1: `+0x48/+0x4c/+0x50` | W14 claimed `+0x50` absent; W15 retracted & restored `0x63be50dc` | `+0x48` 2W/3R (`0x63be4c70` `0x63be4e5c` + `0x63be50bc` `0x63be50c6`/`0x63be5140`); `+0x4c` & `+0x50` 2W/2R (`0x63be50bc` only) | **Strengthened** (W15 R1 confirmed; `0x63be4c70` tail `+0x48` read restored) |
+| W12 P2 / W15 R5: `0x63be5850` vs `0x63be589c` | W12 unresolved; W15 settled no external bypass (`0x6392651c -> 0x63be589c`) | Confirmed (`0x63be589c` `size=218`, caller `0x6392651c`, `0x63be58a2` absent) | **Unchanged** |
+| W12 P2c: `0x63f932b6` single access `+4` at `0x63be58ca` | `picxref` saw `+4`; W15 selftest passed | `picxref base 0x63f932b6` reports `1` instance, `0` accesses (because `0x63be58c6` executes `add.w r6, r7, r8`, an indexed add `picxref` does not track); `0x63be58ca` `ldrb r5,[r6,#4]` verified by disassembly | **Unchanged** (tool scope note) |
+| W14: `0x63be243a` `+0x48` is NOT `0x645ff774` (`r2=[r0+0x2c]`) | Marked artifact; `picxref` fixed | Confirmed absent from `0x645ff774` map | **Unchanged** |
+| W15 R4: `0x640e0998` snapshot copy | `119` instances, `421` accesses, `0` at `+0x110` | **`254` instances, `756` accesses**, `0` at `+0x110`, `+0x114/+0x118/+0x11c` read in `0x639526ac` | **Strengthened** (pre-rebuild `421` updated to `756`) |
+
+### Q4 — Codec path live configuration (`0x63c491c8` and `0x63d8cd96`/`0x63d8cdb8`) (verified here / selftest-backed)
+
+1. **Three of `0x63c491c8`'s four callers are live state-machine callbacks; none hardcodes a pin index (verified here).**
+   - `0x63c49482`, `0x6368f910`, and `0x6368f310` sit behind thunks (`0x63c4a636 -> 0x63c4a63c -> 0x63c4a640`, `0x63c4a644 -> 0x63c4a64a -> 0x63c4a64e`, and `0x63c4a660 -> 0x63c4a666 -> 0x63c4a66a`) in slots **22, 24, and 27** (rows 7, 8, 9) of the 61-slot `sfmc_enc_input_yc` state-machine table at `0x646d6bd4`.
+   - That table is dispatched by `0x63690584` <- `0x63c4a482` <- `0x63c48f76` <- `0x6368e6b4` (`enc/sfmc_enc_input_if.cpp`) <- `0x636b0690` (`sfmc_enc_timing::execute_start`), which is called from `sfmc_enc_timing` vtable (`0x646a8648`) methods `0x636b10ac`, `0x636b199c`, and `0x636b1ca4` (via `0x636b073c`/`0x636b08fc`).
+   - The fourth caller `0x6368f070` has `0` direct callers and `0` stored pointers in the image (it starts immediately after a 3-word literal pool at `0x6368f064`).
+   - Every caller receives `r1 = const MSG_PIN_SEND&`, passes it to `0x6368ed94` (`sfmc_enc_input_yc::open_pin_data`), which extracts `[r1+0x28..0x30]` dynamically and populates the stack `'SSYC'` descriptor via `0x63c22d80` -> `0x63644688` -> `0x63c22f4c` -> `0x63d8d1f0` (`setBuffer`). Thus **no static pin index is hardcoded**; the record (`this+0x74` = `P+0x7c`) is populated solely from the incoming `MSG_PIN_SEND`'s runtime `'SSYC'` blob (id 0), whose writers in this image are the Wave 18 VDF handlers (and not any `av_command_table` handler).
+2. **`0x63d8cdb8` / `0x63d8cd96` and the `recscan copies 0x3c` positive control (selftest-backed / verified here).**
+   - `0x63d8cdb8` (`callers=['0x63c22f82']` only) copies `0x3c` bytes **out of** `r0+0x14` (the `0x54`-byte `SdfDataStructureYcBase` value object after `0x63d8d648` deserializes SSYC id 0) into `this+0x74` (`P+0x7c`).
+   - `0x63d8cd96` (`callers=['0x63922c7c', '0x639563c0', '0x63c2f012']`) is the mirror copying `0x3c` bytes **into** `r0+0x14` (`McAvcYcData` -> SDF value object).
+   - **Positive-control check (R1):** `recscan.py copies 0x3c` finds **88** `memcpy`/`memset` calls of size `0x3c` (including the `0x3c`-byte struct zero-initializations in `0x63abbd28`, `0x6368ee64`, `0x63922c7c`, and `vdf_input_cmd_update_yuv_pin`), and **does not** report `0x63d8cdb8` or `0x63d8cd96`, because both helpers implement the copy via inline 15-word `ldm`/`stm` sequences rather than calling `memcpy` (`0x63ad2a58`). The `copies 0x3c` set is therefore incomplete for inline `ldm`/`stm` copies, and `0x63d8cdb8`/`0x63d8cd96` were tied by direct disassembly instead.
+
+### Q5 — Semantics of the `LC::SCAN_TIMEOUT` flag (`0x6467d378`) and reason `0xa` (`0x64213638`) (verified here)
+
+Tracing `0x637edfb0`, `0x637f34e0`, `0x638204c4`/`d4`/`ec`/`f8`/`510`/`57c`, and `0x637ecba0`/`b94`/`e078` closes Wave 6's open question (b):
+
+| Symbol / Global | Role | Verified Behaviour |
+|---|---|---|
+| `0x6467cb86` (`av_cmd_flag0_pending`) | Pending active-command trigger | Set to `1` by `0x637edfb0` (called by `0x63be589c` on `av_command_table` `flag=0` commands — `276/322`: `SET_MOVIE_FORMAT`, all `45` `PID_*`, `ZOOM_*`, `FOCUS_*`, `SET_AF_*`, `SET_STROBE_*` — and by `0x63d3f4c8`). Read (`0x637ecce0`) and cleared (`0x637ecd04`) only by `0x637f34e0` (`LC::SCAN_TIMEOUT`). |
+| `0x64213638` (`lc_scan_timeout_reason`) | Last Lens Control (`LC`) scan-timeout/abort reason code | Written by `0x637ecba0(reason)` across ~23 priority-ordered LC abort conditions in `0x637f34e0` (plus `0x63823a24` `LC_near_1st`). Code **`0xa`** is assigned exclusively at `0x637f3c3c..0x637f3c42` when no higher-priority condition fired (`fp == 0`) AND `0x6467cb86 != 0` — i.e., **command-initiated LC scan timeout/abort**. Read via `0x637ecb94` in `0x637ecbe8` (`<- 0x637ecd70 <- 0x637f44ac/4fc`, explicitly testing `reason == 0xa \|\| reason == 5` to gate a `0x12c`-unit timing/window calculation), `0x637c1c54` (packed into `[r7+#0xf3]` bits `[7:4]`), and `0x637ee078` (`0x646f4ae4` table, packed into LC status packet `+7`). |
+| `0x6467d378` (`lc_cmd_abort_latch`) | Latched reason-`0xa` command-abort flag | Set to `1` by `0x638204c4` **exclusively** on the `reason = 0xa` branch of `0x637f34e0` (`0x637f3c3c`), and cleared by `0x638204d4` on `LC::SCAN_TIMEOUT` reset (`0x637f3cd0`). Consumed by: `0x638204ec` (`0x63805bcc` LC branch gate), `0x63820510` (`0x6381be74` LC state transition gate), `0x638204f8` (`0x6381be74` status mirror), and `0x6382057c` (`0x646f4ae4` table sibling to `0x637ee078`, packed into byte `+6` of the 8-byte LC diagnostic/status packet). |
+
+In short, `av_command_table` `+8 == 0` flags active control commands (`276/322`) that signal `LC::SCAN_TIMEOUT` (`0x637f34e0`) to abort/timeout a pending lens scan with reason `0xa` and latch `0x6467d378 = 1`, whereas `flag == 1` commands (`46/322`, passive parameter settings like `SET_HSMOVIE_REC_TIME`, `SET_WB_*`, `SET_DRIVE_MODE`, `SET_TC_*`) bypass `0x637edfb0` and do not disturb an ongoing LC scan.
+
+### Open after Wave 19
+
+| Item | State |
+|---|---|
+| P3 alias, static `+0x36` value, `+0x36` writers, `0x63c491c8` live callers (Q4) | **closed statically** (remaining `+0x36` gap is code/runtime blobs outside `av-cam.bin`) |
+| Verdict B (`hsrec_time` `+0x110`) | **closed statically** — checker-only echo read confirmed across all 4 channels |
+| P7 (`LC::SCAN_TIMEOUT` flag `0x6467d378` & reason `0xa`, Q5) | **closed** — command-initiated LC scan abort latch & reason code |
+| P2 reconciliation of waves 10–15 (Q2) | **closed** |
+| P4 re-audit of waves 1–5 & size-4 soundness (Q1) | **closed** (size-4 false-anchor rate `0.50%`, CI `[0.09%, 2.78%]`) |
+| Housekeeping (`ptrtrack.py` retired, `picmap.py` 16 gates, 15 large fns checked, Q6) | **closed** |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | **open — deferred to a non-Antigravity / third-agent session per Q3** |
+| `picxref` register-indexed `add rD, rS, rIdx` (`0x63be58c6` on `0x63f932b6`) | known limit (`picxref` tracks `add rD, rS, #imm` only) |
+| `recscan copies` misses inline `ldm`/`stm` copy helpers (`0x63d8cdb8`, `0x63d8cd96`) | known limit (`COPY_FNS` covers `memcpy`/`memset` only) |
+
+---
+
+## Wave 20 — `SSYC` Layout (`dataflowInfraFramework.so`) & Downstream `Imola` Bit-Depth / Profile Trace (verified here)
+
+Cross-referencing the companion Linux ARM shared library
+`D:\a7iii\nflasha15_ext\lib\dataflowInfraFramework.so` against `av-cam.bin`'s `'SSYC'` (`SdfDataStructureYcBase`) serializers and Sony's `Imola` hardware encoder stack closes two follow-ups: what `McAvcYcData+0x36` actually is (`YcBitDepth`), whether anything in `av-cam.bin` populates it, what `input_image_bit_depth` controls downstream, and whether any `Imola` AVC/HEVC table contains 10-bit or 4:2:2 profiles.
+
+### 1. `'SSYC'` Entry 0 identification & `dataflowInfraFramework.so` comparison
+
+In `D:\a7iii\nflasha15_ext\lib\dataflowInfraFramework.so` (unstripped `.dynsym` for Sony's `C_DataflowInfra_Entry_ImageSizeInfo`, which wraps the same `0x54`-byte `C_DataflowInfra_StdData_YC` / `SdfDataStructureYcBase` Entry 0 object with a `0x14`-byte header and `0x3c`-byte payload, so entry offset `E = payload_off + 0x14`):
+
+- `0x2356f` (`SetData_YcCompress(uchar)`): `strb.w r1, [r0, #0x43]` (`payload+0x2f`)
+- `0x235dd` (`SetData_StripWidth(ushort)`): `strh.w r1, [r0, #0x48]` (`payload+0x34`)
+- `0x235f3` (`SetData_YcBitDepth(uchar)`) & `0x235fd` (`GetData_YcBitDepth(uchar*)`): `r0+0x4a` (**`payload+0x36`**)
+- `0x23609` (`SetData_CamFreqCharH(ushort)`): `strh.w r1, [r0, #0x4c]` (`payload+0x38`)
+
+In **`av-cam.bin`**:
+- `C_DataflowInfra_Entry_ImageSizeInfo` (`SdfDataStructureYcBase` Entry 0 setters, `0x63d8cf04..0x63d8cf40` called by `0x6371ecfc`) stop at `+0x48` (`StripWidth`, `payload+0x34`); `SetData_YcBitDepth` / `SetData_CamFreqCharH` are absent.
+- Every `'SSYC'` id-0 serializer in `av-cam.bin` (`0x63922c7c`, `0x63aadbd8`, `0x6371ecfc`, `0x63c2f012`, `0x639563c0` via `0x63d8cd96`) zero-initializes the `0x3c`-byte payload and never writes `payload+0x36`.
+- A firmware-wide scan of `nflasha15_ext` (`libBizFw.so`, `libInfraHdmi.so`, `libObj.so`, `scenario/*.so`) finds `YcBitDepth` symbols/strings exclusively in `dataflowInfraFramework.so` itself; `libObj.so` (`0x1fc0a..0x2001d`) likewise ends its `ImageSizeInfo` setters at `SetData_YcCompress`.
+
+### 2. End-to-end trace of `McAvcYcData+0x36` (`YcBitDepth`) into `Imola`
+
+1. **`enc/sfmc_enc_codec_video.cpp` (`0x636898d0`, called by `0x6368b7f4` `VIDEO_ENC_OPEN` & `0x6368bda8` `VIDEO_ENC_START`):**
+   - `0x63689904`: reads `[r1, #0x2f]` (`YcCompress`), keeps `{1, 2, 3}` else clamps to `0` -> `[r4, #0x18]` (`open_param+0x54` / `start_param+0x44`, `input_image_compress`).
+   - `0x63689918`: reads `[r1, #0x36]` (`YcBitDepth`), clamps nonzero to `1` -> `[r4, #0x14]` (`open_param+0x50` / `start_param+0x40`, `input_image_bit_depth`, logged in `0x6368a5c0`, `0x63a0a7d0`, and `0x63a0ae9c`).
+   - `0x63689922`: **hardcodes `0` -> `[r4, #0x1c]`** (`open_param+0x58` / `start_param+0x48`, `input_image_chroma`).
+2. **`TSKVIDENC` (`0x63a0bef4 -> 0x63d681b6 -> 0x63a0c114`) -> `enc/imola_enc_state.cpp`:**
+   - `action_open_command` (`0x639f45c4 -> 0x639f1e78`) copies `0x88` bytes of `open_param` into `m_open_param` (`[r4+0x6e4..0x76c]`) and matches the `create_ch` ROM table (`0x63e389d8`, `168` rows, `0x28` B/row) plus `create_imola_enc_start_param` ROM tables using only 7 keys: `(stream_type, picture_width, picture_height, coding_frame_rate, input_scan_mode, picture_quality, input_frame_rate)`. `m_open_param+0x50` (`[r4+0x734]`) is never read.
+   - `action_start_command` (`0x639f599c -> 0x63d5c088 -> 0x639f12bc`) copies `0x74` bytes of `start_param` into `m_start_param` (`[r5+0x76c..0x7e0]`).
+   - Inside `create_imola_enc_start_param` (`0x639f12bc`), `input_image_bit_depth` (`[r5+0x7ac]`) is used **only** to choose the input YC buffer pixel format **`InputFormat` (`[r4+0x50]`)** alongside `(input_image_compress [r5+0x7b0], input_image_chroma [r5+0x7b4])` (`0x639f1374..0x639f149c`):
+     - When `compress == 0` and **`chroma == 0`** (hardcoded by `0x63689922`), `0x639f1380 -> 0x639f13b6` sets `InputFormat = 6` **without reading `input_image_bit_depth`**.
+     - `input_image_bit_depth` (`0` or `1`) is read only when `compress == 0 & chroma == 1` (`InputFormat = bit_depth + 4`), `compress == 2` (`InputFormat = bit_depth`), or `compress == 3` (requires `bit_depth == 1`, else `'InputFormat err'`).
+   - **Encoded bitstream `Profile`, `Level`, `ChromaFormat`, and `BitDepth` (`start_ipc+0x88..0x248`) are never computed from `YcBitDepth` / `input_image_bit_depth`**: `0x639f15d8..0x639f1dc4` copies them verbatim from the static ROM table selected at `VIDEO_ENC_OPEN` (`0x639f1e78`) and sends them via `ImolaEncStart` (`0x639e09b0`) -> `0x639e4498` -> `0x639fc0be` -> `0x639fcaa4`.
+
+### 3. Static `Imola` ROM Codec Tables & Reachability (`enc/imola_enc_param.cpp`)
+
+`0x639fd398` decodes `stream_type` (`0..0x16`) via `tbb [pc, r0]` (`0=MP4`, `1=AVCHD`, `4=XAVCS_MP4`, `5=XAVC_MXF_L`, `6=MPEG2_HD422_MXF`, `7=MPEG2_HD420_MXF`, `14=HEVC_MP4`, `17=STREAMING_AVC_BSF`, `20=XAVC_PROXY_AVC`, `22=UNKNOWN`).
+
+| Table | ROM VA & Stride | Rows | `stream_type` Coverage | Observed `Profile`, `Level`, `ChromaFormat`, `BitDepth` (`ImolaEncStart`) |
+|---|---|---|---|---|
+| **Table 1 (AVC)** | `0x63e34054` (`0x64` B) | 148 | `0` (19), `1` (14), `4` (37), `5` (29), `17` (39), `20` (10) | **`st=4` (`XAVCS_MP4`, all 37 rows)**: **`Profile=100` (High), `Level=40/41/42/51`, `ChromaFormat=1` (4:2:0), `BitDepth=0` (8-bit)** (same 8-bit 4:2:0 across `st=0,1,17,20` and `st=5` 4K rows `[37..42]`).<br>**`st=5` (`XAVC_MXF_L`) rows `[43..65]` (`1920x1080`, `1920x540`, `1280x720`)**: **`Profile=122` (High 4:2:2), `Level=41/42`, `ChromaFormat=2` (4:2:2), `BitDepth=1` (10-bit)**. |
+| **Table 2 (HEVC)** | `0x63e33e74` (`0x60` B) | 4 | `14` (`HEVC_MP4`) | `3840x2160` & `1920x1080`: **`Profile=1` (Main), `Level=156` (5.2), `TierFlag=0`, `ChromaFormat=1` (4:2:0), `BitDepth=0` (8-bit)**. |
+| **Table 3 (MPEG-2)** | `0x63e338e0` (`0x54` B) | 16 | `6` (`MPEG2_HD422_MXF`), `7` (`MPEG2_HD420_MXF`) | MPEG-2 MXF configs (`CodecType=0`). |
+
+- **Reachability on A7 III:** Generic switch wrappers `0x63689420` (called only at `0x6368b8b8` in `0x6368b7f4`) and `0x636b1436` (`sfmc_enc_timing.cpp`) contain `case` arms mapping input `fileformat=6` -> `st=5` (`XAVC_MXF_L`) and `0xf` -> `st=14` (`HEVC_MP4`). However, PIC-reference scans across `av-cam.bin` find **zero code references** to `'XAVC_MXF_L'`, `'HEVC_MP4'`, or the enum label `'220_422_10BIT'` (`0x63ebfb97`, part of the shared codec debug string block `0x63ebfb00..0x63ebfc3d`) outside the enum printers (`0x639fd398`), confirming that Table 1 rows `[43..65]` (`High 4:2:2` / 10-bit) and Table 2 (`HEVC_MP4`) are shared Sony Imola/VDF platform table entries rather than active A7 III consumer recording paths.
+
+> **THIS BULLET'S ARGUMENT IS WITHDRAWN — see "Wave 21" below.** The string-reference scan has no
+> discriminating power: the **active** format label `'XAVCS_MP4'` has exactly the same reference
+> profile (2 `picmap` refs, both in the enum printers `0x639fd398` and `0x639fda4c`) as the dormant
+> `'XAVC_MXF_L'`. A method that treats the camera's real recording format as indistinguishable from
+> a dormant one cannot establish dormancy. The **conclusion** about `st=4` survives on better
+> evidence that is already in Table 1 above — all `37/37` `st=4` rows are `Profile=100,
+> ChromaFormat=1, BitDepth=0` — but the reachability of `st=5` is **open**, not settled. Wave 21
+> §3 says what would settle it. Everything else in Wave 20 was independently verified and stands.
+
+### Open after Wave 20
+
+| Item | State |
+|---|---|
+| `SSYC` Entry 0 `+0x36` identity (`YcBitDepth`) & downstream `Imola` consumer trace | **closed statically** (`dataflowInfraFramework.so` `0x235f3` + `av-cam.bin` `sfmc`/`TSKVIDENC`/`imola` end-to-end) |
+| Active `XAVCS_MP4` (`st=4`) 10-bit or 4:2:2 encoder config | **negative** — all `37/37` rows are `Profile=100, ChromaFormat=1, BitDepth=0`; only dormant `st=5` (`XAVC_MXF_L`) HD/FHD rows `[43..65]` carry `Profile=122, ChromaFormat=2, BitDepth=1` |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | **open — deferred to a non-Antigravity / third-agent session per Q3** |
+| Remaining Wave 19 tool-scope limits (`picxref` reg-indexed `add`; `recscan copies` inline `ldm`/`stm`) | **known limits** |
+
+(Superseded by "Open after Wave 21" at the end of this file.)
+
+---
+
+## Wave 21 — independent audit of Wave 20: four claims confirmed, one argument withdrawn
+
+Wave 20 is the first wave to bring evidence from outside `av-cam.bin`, and it answers a question
+open since wave 2. This wave re-derives its load-bearing claims from the bytes, without reusing
+its offsets or its tooling, and reports one defect.
+
+**Verdict: the identification of `+0x36` and the whole downstream trace hold up exactly. The
+`st=5` reachability argument does not, because its method cannot tell the camera's active
+recording format from a dormant one.**
+
+### S1 — `McAvcYcData+0x36` is `YcBitDepth`: confirmed, with a self-check on the mapping
+
+`D:\a7iii\nflasha15_ext\lib\dataflowInfraFramework.so` exists (168,056 bytes, SHA-256
+`ad77c2ffd1497d919b401c0d8582eb5fad4c0cf807e109e1ec3fa87adc389780`), is an ELF32 ARM shared
+object with 26 sections, and carries a **`.dynsym` of 1,394 entries** (there is no `.symtab`, so
+"unstripped" means exported symbols only — which is enough here). Parsed as data, never executed.
+
+All four cited symbols verify to the instruction:
+
+| Symbol | VA | Body |
+|---|---|---|
+| `C_DataflowInfra_Entry_ImageSizeInfo::SetData_YcCompress(uchar)` | `0x2356f` | `strb.w r1,[r0,#0x43]` |
+| `…::SetData_StripWidth(ushort)` | `0x235dd` | `strh.w r1,[r0,#0x48]` |
+| `…::SetData_YcBitDepth(uchar)` | `0x235f3` | **`strb.w r1,[r0,#0x4a]`** |
+| `…::GetData_YcBitDepth(uchar*)` | `0x235fd` | `ldrb.w r3,[r0,#0x4a]` |
+| `…::SetData_CamFreqCharH(ushort)` | `0x23609` | `strh.w r1,[r0,#0x4c]` |
+
+Wave 20's `E = payload_off + 0x14` header offset is not asserted here on trust — it **checks
+itself**. Under that mapping `SetData_YcCompress` lands at `0x43 - 0x14 = 0x2f`, which is
+independently known from `av-cam.bin` to be the comp byte: it is what the codec reads at
+`0x63689904` and what three VDF handlers write (Wave 18 S5–S6). An offset convention that is
+forced to agree with an already-established field on the same structure is a positive control on
+itself. The same mapping gives `0x4a - 0x14 = 0x36` and `0x48 - 0x14 = 0x34`.
+
+**So the field is named, for the first time in the project: `McAvcYcData+0x36` is `YcBitDepth`.**
+
+### S2 — why sixteen waves found no writer: the setter was never linked in
+
+The `Entry_ImageSizeInfo` setter block in `av-cam.bin` is a run of trivial two-instruction
+setters, and it simply stops short. Disassembled here:
+
+```
+0x63d8cf04  strb.w r1,[r0,#0x42]
+0x63d8cf0e  strb.w r1,[r0,#0x43]      ; YcCompress  -- same offset as the .so's setter
+0x63d8cf18  strb.w r1,[r0,#0x44]
+0x63d8cf22  strb.w r1,[r0,#0x45]
+0x63d8cf2c  strb.w r1,[r0,#0x46]
+0x63d8cf36  strb.w r1,[r0,#0x47]
+0x63d8cf40  strh.w r1,[r0,#0x48]      ; StripWidth -- the LAST setter
+0x63d8cf4a  push {r3,r4,r7,lr}        ; a different function begins
+```
+
+There is **no setter for `+0x4a`**. The `+0x43` setter matches the `.so` offset-for-offset, so the
+two binaries hold the same class with the same layout and `av-cam.bin` is two fields short.
+
+This is the mechanism behind every depth-byte negative in waves 2 through 18. The field is not
+missing a *caller*; the accessor method does not exist in this binary. A negative that had been
+suspicious for sixteen waves is now explained rather than merely re-confirmed — and it retroactively
+justifies the Wave 17/18 positive controls, which were finding the neighbour precisely because the
+neighbour's setter *is* linked.
+
+### S3 — the downstream trace: confirmed, and one nuance worth keeping
+
+Re-disassembled at `0x636898d0`:
+
+```
+0x63689904  ldrb.w r3,[r1,#0x2f]   ; YcCompress
+0x63689908  cmp r3,#2 / #3 / #1 ; movne r3,#0
+0x63689916  str r3,[r4,#0x18]      ; input_image_compress
+0x63689918  ldrb.w r3,[r1,#0x36]   ; YcBitDepth
+0x6368991c  cbz r3 ; movs r3,#1    ; clamp nonzero -> 1
+0x63689920  str r3,[r4,#0x14]      ; input_image_bit_depth
+0x63689922  movs r3,#0
+0x63689924  str r3,[r4,#0x1c]      ; input_image_chroma -- HARDCODED 0
+```
+
+And the `InputFormat` selection at `0x639f1374`:
+
+```
+0x639f1374  ldr.w r7,[r5,#0x7b0]   ; compress
+0x639f137a  bne 0x639f13fc         ; compress != 0 -> other arms
+0x639f137c  ldr.w r3,[r5,#0x7b4]   ; chroma
+0x639f1382  bne 0x639f13b6         ; chroma != 1 -> skip the bit_depth load entirely
+0x639f1384  ldr.w r3,[r5,#0x7ac]   ; bit_depth   <-- reached ONLY when chroma == 1
+0x639f138e  adds r3,#4             ; InputFormat = bit_depth + 4
+0x639f13b6  cbnz r3,0x639f13c8     ; r3 = chroma; != 0 -> 'InputFormat err'
+0x639f13b8  adds r3,#6             ; chroma == 0 -> InputFormat = 6
+0x639f13ba  strb.w r3,[r4,#0x50]
+```
+
+Confirmed: with `chroma` hardcoded to 0 and `compress == 0`, `[r5,#0x7ac]` is **never loaded**, so
+`YcBitDepth` does not influence `InputFormat` on that path.
+
+**The nuance, which Wave 20 states correctly and which should not be lost in summary:** `compress`
+is *not* hardcoded — it comes from `YcCompress`, which the codec admits as `{1,2,3}`. On
+`compress == 2` and `compress == 3` the bit-depth value **is** read (`compress == 3` even requires
+it to be 1). So "the depth byte is ignored" is true of the uncompressed path, not unconditionally.
+What is unconditional is the stronger point: output `Profile` / `Level` / `ChromaFormat` /
+`BitDepth` are copied verbatim from the ROM table chosen at `VIDEO_ENC_OPEN` and are never computed
+from `YcBitDepth` at all.
+
+### S4 — the Imola AVC ROM table: confirmed, columns located independently
+
+Rather than take Wave 20's field offsets, the columns at `0x63e34054` (148 rows × `0x64`) were
+located by search: the only byte column whose values all lie in the H.264 `profile_idc` set is
+`+0x25`, and the only column that is a subset of the documented `stream_type` values is `+0x00`.
+That fixes the layout as `stream_type` at `+0x00` and `Profile, Level, ChromaFormat, BitDepth` at
+`+0x25..+0x28`. Row counts per `stream_type` then match Wave 20 exactly: `st=0` 19, `st=1` 14,
+`st=4` **37**, `st=5` **29**, `st=17` 39, `st=20` 10.
+
+| `stream_type` | rows | `Profile` | `ChromaFormat` | `BitDepth` |
+|---|---|---|---|---|
+| `4` `XAVCS_MP4` (the active format) | 0–36, all **37** | `0x64` = 100 High | `1` (4:2:0) | **`0` (8-bit)** |
+| `5` `XAVC_MXF_L` 4K rows | 37–42 | `0x64` = 100 | `1` | `0` |
+| `5` `XAVC_MXF_L` HD/FHD rows | **43–65** (23 rows) | **`0x7a` = 122 High 4:2:2** | **`2` (4:2:2)** | **`1` (10-bit)** |
+| `0`, `17`, `20` | — | `0x4d` = 77 Main | `1` | `0` |
+| `1` `AVCHD` | — | `0x64` = 100 | `1` | `0` |
+
+**Uniformity on the active format is the real result here**, and it needs no string scan: every one
+of the 37 `st=4` rows is 8-bit 4:2:0, so whatever selects a row for `XAVCS_MP4` cannot reach a
+10-bit or 4:2:2 configuration. That is a complete negative over the row space, from the bytes.
+
+### S5 — the withdrawn argument: the reachability scan has no discriminating power
+
+Wave 20 §3's last bullet infers dormancy of `st=5`/`st=14` from finding "zero code references" to
+`'XAVC_MXF_L'`, `'HEVC_MP4'` and `'220_422_10BIT'` outside the enum printers. No positive control
+was stated for that scan, and R10 requires one on the same channel. The control is obvious and
+available: **`'XAVCS_MP4'` is the format the A7 III actually records in.** Running the same scan on
+it:
+
+| Label | string VA | `picmap` refs | referencing functions |
+|---|---|---|---|
+| **`XAVCS_MP4` (ACTIVE)** | `0x63f5aaa7` | **2** | `0x639fd398`, `0x639fda4c` |
+| `XAVC_MXF_L` (dormant) | `0x63f5aab1` | **2** | `0x639fd398`, `0x639fda4c` |
+| `HEVC_MP4` (dormant) | `0x63f5ab10` | 2 | `0x639fd398`, `0x639fda4c` |
+| `MPEG2_HD422_MXF` (dormant) | `0x63f5aabc` | 2 | `0x639fd398`, `0x639fda4c` |
+| `AVCHD` | `0x63f5aaa1` | 2 | `0x639fd398`, `0x639fda4c` |
+| `220_422_10BIT` | `0x63ebfb97` | 2 | `0x636a92e0`, `0x639fd4d0` |
+
+**The active format is indistinguishable from the dormant ones: identical reference count, identical
+pair of owning functions.** The scan therefore supports nothing about dormancy, and the bullet's
+argument is withdrawn in place. (Its factual content is sound as far as it goes — `220_422_10BIT`'s
+`0x636a954a` reference, which Wave 20 placed "outside the enum printers", sits in a run of
+`ldr r0,[pc]; add r0,pc; bx lr` label getters inside `0x636a92e0`, i.e. a third printer. So the
+*observation* was right; only the inference from it fails.)
+
+The deeper reason the method cannot work: in this image these labels are debug/enum text consumed
+only by printers, so reference counts measure **how many printers name a format**, not whether any
+code path selects it. Format selection travels as the small integer `stream_type`, never as its
+name.
+
+**What would actually settle it.** Wave 20 already identified the right place and then argued past
+it: the `case` arms in `0x63689420` and `0x636b1436` that map input `fileformat` to `stream_type`
+(`fileformat=6 -> st=5`, `0xf -> st=14`). The question is whether any reachable caller can present
+`fileformat` 6 or 0xf. That is a value-provenance question for the `fileformat` argument —
+`ptrslice`'s backward-slice shape, with `depth_exceeded` reported distinctly — not a string scan.
+
+Two measurements for whoever takes this, both verified here:
+
+- `0x63689420` is a real function (`size=278`, `callers=['0x6368b7f4']`) with **exactly one call
+  site**, `0x6368b8b8`, re-checked with the caller census capped at `0x8000` and with
+  `0x63be589c -> 0x6392651c` as a passing positive control in the same run. The slice is narrow.
+- **`0x636b1436` is not a function.** It is **absent from `functions.json`** and sits *inside*
+  `0x636b12e4` (`size=1174`, `0x636b12e4..0x636b177a`), one of the `sfmc_enc_timing` closure roots.
+  A caller census on it returns 0 and that number is meaningless — this is R3 (site address vs
+  function address) presenting itself one more time, and it was caught here only by checking
+  containment before believing the zero. Slice `0x636b12e4`'s own `fileformat` parameter instead;
+  it has `callers=[]` and is reached through the `sfmc_enc_timing` vtable `0x646a8648`, so its
+  provenance runs through stored pointers, not `BL` edges.
+
+### S6 — what this changes
+
+Nothing in Wave 20's headline survives on weaker footing than Wave 20 claimed, except `st=5`
+reachability. Restating the 10-bit question as it now stands:
+
+1. **What the field is:** `YcBitDepth`. Settled (S1), by external symbol evidence with a
+   self-consistent mapping check.
+2. **Why no writer exists in this image:** the `SetData_YcBitDepth` accessor was never linked into
+   `av-cam.bin`. Settled (S2). This supersedes "no writer found" as the explanation — the earlier
+   negatives were correct and now have a cause.
+3. **Whether the value could matter if written:** not on the uncompressed path (`InputFormat = 6`
+   without reading it); and never for the output bitstream's `Profile`/`BitDepth`, which come from
+   ROM. Settled (S3).
+4. **Whether the active recording format has any 10-bit/4:2:2 configuration at all:** no — all
+   `37/37` `st=4` rows are 8-bit 4:2:0. Settled (S4), and this is the strongest single fact in the
+   chain.
+5. **Whether the dormant 10-bit `st=5` rows are reachable:** **open.** Wave 20's argument is
+   withdrawn; S5 names the method that would decide it.
+
+`"HARDWARE-WALLED (closed)"` should **not** be restored. The accurate statement is now narrower and
+better supported than either the original claim or its wave-15 downgrade: *the A7 III's active
+encoder configuration space contains no 10-bit or 4:2:2 entry, and the firmware cannot populate the
+bit-depth field because the accessor that writes it is absent from this binary.*
+
+### Open after Wave 21
+
+| Item | State |
+|---|---|
+| `McAvcYcData+0x36` identity | **closed** — `YcBitDepth` (Wave 20 §1, re-verified Wave 21 S1) |
+| Why `+0x36` has no writer in `av-cam.bin` | **closed** — `SetData_YcBitDepth` not linked into this binary (S2) |
+| Downstream effect of `input_image_bit_depth` | **closed** — `InputFormat` only, and not on the uncompressed path; never the output profile (S3) |
+| Active `st=4` 10-bit / 4:2:2 configuration | **closed, negative** — `37/37` rows 8-bit 4:2:0 (S4) |
+| **Reachability of dormant `st=5` / `st=14` rows** | **OPEN** — Wave 20's string-scan argument withdrawn (S5). Decide by slicing `fileformat` provenance into `0x63689420` (one call site, `0x6368b8b8`) and `0x636b1436` |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| Verdict B (`hsrec_time` `+0x110`) | closed statically (Wave 19 Q2) |
+| P7 (`LC::SCAN_TIMEOUT` flag and reason `0xa`) | closed (Wave 19 Q5) |
+| Waves 1–5 re-audit, waves 10–15 reconciliation, size-4 soundness | closed (Wave 19 Q1/Q2) |
+| `recscan copies` misses inline `ldm`/`stm` copies | known limit — **note this also bounds Wave 17 S3's "only 13 calls copy/fill `0xd0` bytes"**, which used the same `COPY_FNS` method |
+| `picxref` register-indexed `add rD,rS,rIdx` | known limit (Wave 19) |
+
+(Superseded by "Open after Wave 22" at the end of this file.)
+
+---
+
+## Wave 22 — the `fileformat` slice: `st=5` is **not** statically excluded
+
+Wave 21 S5 withdrew Wave 20's dormancy argument and named the method that would settle it: slice
+the provenance of the `fileformat` argument into the `stream_type` mapper. That slice is done here.
+
+**Result: every gate that can be checked statically *admits* `st=5`.** The mapper accepts it, the
+`sfmc_enc_timing` switch has an explicit arm for it, and both ROM tables are fully populated for
+it. The one remaining link — who writes the `fileformat` byte — is identified but not resolved,
+and two tool attempts at it are reported as failures rather than as negatives, because their
+controls did not pass.
+
+### S1 — the mapper's full table, decoded
+
+`0x63689420` is not a chain of `case` arms but a `tbb` jump table:
+
+```
+0x63689420  subs r1,#1             ; index = fileformat - 1
+0x63689428  cmp r1,#0x30
+0x6368942a  bhi 0x63689508         ; out of range -> returns 0x16 (UNKNOWN)
+0x6368942c  tbb [pc, r1]           ; table base 0x63689430, 0x31 entries
+```
+
+Decoded (`target = 0x63689430 + 2*byte`; arms are `movs r0,#st`):
+
+| `fileformat` | `stream_type` | | `fileformat` | `stream_type` |
+|---|---|---|---|---|
+| 1 | 1 (`AVCHD`) | | 11 | 0xa |
+| 2 | 0 (`MP4`) | | 12 | 0xb |
+| 3 | — error | | 13 | 0xc |
+| 4 | 3 | | 14 | 0xd |
+| **5** | **4 `XAVCS_MP4`** — the active format | | **15** | **14 `HEVC_MP4`** |
+| **6** | **5 `XAVC_MXF_L`** — the 10-bit 4:2:2 rows | | 16 | 0xf |
+| 7 | 6 | | 17 | 0x14 |
+| 8 | 7 | | 18 | 0x15 |
+| 9 | 8 | | 19–47 | — error |
+| 10 | 9 | | 48, 49 | 0x11 / 0x13, only if `r2 == 4` |
+
+17 of the 49 indices map to a real `stream_type`; the accepted set is
+`{1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}`.
+
+Wave 20's two mapping claims verify exactly (`ff=6 -> st=5`, `ff=0xf -> st=14`). The structurally
+important fact is one Wave 20 did not draw: **`fileformat` 5 and 6 are adjacent accepted inputs in
+the same table.** The active recording format and the 10-bit format differ by one in this byte, and
+the mapper applies no validation that separates them — it is a dense jump table, not a filter.
+
+### S2 — the provenance chain, hand-traced and tool-confirmed
+
+The chain is linear and the argument is passed through untouched at every step:
+
+```
+sfmc_enc_timing_setup  0x636b12e4   sb = r1 (arg2);  fileformat = *(sb + 0x14)
+   vtable slot 2 of sfmc_enc_timing 0x646a8648 (pointer stored at 0x646a8650)
+      |  0x636b175c  mov r1, sb
+      v
+   0x63c641da        r5 = r1
+      |  0x63c641fc  bl 0x63c4724c with r1 = r5
+      v
+   0x63c4724c        r1 untouched; also copies [r1+0x14] to [r0+0x67f8]
+      |  0x63c4726a  bl 0x6368b7f4 with r1 unchanged
+      v
+   0x6368b7f4        r7 = r1;  r5 = [r1+4] (a 0x68-byte block, memcpy'd to this+0x360)
+      |  0x6368b8ae  ldrb r1,[r7,#0x14]   <-- the fileformat argument
+      v
+   0x63689420        tbb -> stream_type
+```
+
+So **`fileformat` is a byte at `+0x14` of the message object passed as argument 2 to
+`sfmc_enc_timing_setup`**, and that object reaches the mapper unmodified.
+
+Positive control for this, passing in the same run: `recscan fields 0x14 0x15` reports all five
+reads of the byte along the chain, each on a `r1@entry` base —
+
+```
+read w1 +0x14 at 0x6368b810  (ldrb [r7])     base=r1@entry
+read w1 +0x14 at 0x6368b81c  (ldrb [r7])     base=r1@entry
+read w1 +0x14 at 0x6368b8ae  (ldrb [r7])     base=r1@entry
+read w1 +0x14 at 0x636b1436  (ldrb.w [sb])   base=r1@entry
+read w1 +0x14 at 0x63c47254  (ldrb [r1])     base=r1@entry
+```
+
+**A conflation to avoid.** At the call site `0x6368b8b0` reads `[r5,#0x36]` and passes it as the
+mapper's `r2`. The offset `0x36` is *not* the depth byte here: `r5 = [msg+4]` is a separate
+0x68-byte request block (`memcpy(this+0x360, r5, 0x68)` at `0x6368b80c`), not the 0x3c-byte
+`McAvcYcData`. The two structures merely share an offset number. `r2` is consulted only by the
+`fileformat` 48/49 arms.
+
+### S3 — `0x636b1436` is a switch on the same byte, with an explicit arm for 6
+
+Wave 21 S5 established that `0x636b1436` is an interior label of `0x636b12e4`, not a function. Its
+body is a switch on the very byte this wave is tracing:
+
+```
+0x636b1436  ldrb.w r7,[sb,#0x14]     ; fileformat
+0x636b143a  cmp r7,#7   ; beq 0x636b14c2
+0x636b1440  cmp r7,#4   ; beq 0x636b147c
+0x636b1446  cmp r7,#1   ; beq 0x636b14bc
+0x636b144a  cmp r7,#2   ; bne 0x636b1484
+0x636b1450  cmp r7,#5   ; beq 0x636b14c0      <-- the active format
+0x636b1454  cmp r7,#6   ; bne 0x636b1484      <-- 10-bit; falls to 0x636b14c2, shared with 7
+0x636b145a  cmp r7,#0x11 ...
+```
+
+So `fileformat == 6` is an **anticipated input with its own comparison**, handled beside `== 5`.
+This is firmware that expects to see the value, not firmware that rejects it.
+
+### S4 — both ROM tables are fully populated for `st=5`
+
+`create_ch` at `0x63e389d8` (168 rows × `0x28`) is the second gate: `action_open_command` matches
+it on seven keys including `stream_type`, so an unmatched `stream_type` would fail the open
+regardless of the mapper. Its `stream_type` column is `+0x00` (u32), identified the same way as in
+Wave 21 S4 and then **cross-confirmed**: its per-type row counts for the six types the two tables
+share are identical to Table 1's (`st=0` 19, `st=1` 14, `st=4` 37, `st=5` 29, `st=17` 39, `st=20`
+10). `create_ch` carries 20 further rows for `st=6`/`st=7`/`st=14`, giving its 168.
+
+**`st=5` is present with 29 rows, and they are real configurations, not stubs** — rows 37–65, with
+decoded geometry at `+0x18`/`+0x1a`:
+
+| rows | geometry | note |
+|---|---|---|
+| 37–42 | 3840×2160 | the `st=5` 4K rows |
+| 43, 45, 46, 50, 51, 53, 55, 59, 61–65 | 1920×1080 | |
+| 44, 49, 52, 54, 58, 60 | 1920×540 | interlaced field height |
+| 47, 56 | 1280×720 | |
+
+Several carry explicit frame-rate values at `+0x04` (`0x3c`=60, `0x78`=120, `0x64`=100, `0x32`=50)
+rather than the `0xffffffff` wildcard. So neither table blocks `st=5`: the AVC profile table has 29
+`st=5` rows (23 of them `Profile=122`/4:2:2/10-bit, Wave 21 S4) and `create_ch` has 29 matching
+channel configurations.
+
+*Stated precisely:* both tables have `st=5` occupying rows 37–65, and in Table 1 rows 43–65 carry
+`BitDepth=1`. That the two tables' row indices correspond one-to-one is an inference from the
+identical per-type counts and ordering, not something proved here.
+
+### S5 — what is not established, and the two failed attempts
+
+**Who writes `msg+0x14` is unresolved.** The message arrives through virtual dispatch (vtable slot
+2), so its producer is not reachable by a `BL`-edge walk. Two attempts, both reported as failures
+because their controls did not pass:
+
+1. `recscan stores --off 0x14 --value {5,6,15}` returned **0, 0, 0**. That looks like a decisive
+   negative and is worthless: the control value **5** must be writable, since the camera records
+   `XAVCS_MP4`, and it also returned 0. The subcommand only reports stores whose *destination base*
+   is a resolved absolute address, and this message is a heap/stack object with a symbolic root. The
+   tool is structurally incapable of answering, so its zeros are discarded per R10 — exactly the
+   trap Wave 18 S7 and Wave 21 S5 each fell into once.
+2. `recscan pair 0x4 0x14 --exact` found 159 bases but **none** of the four known chain functions.
+   This one is my specification error, not a tool defect: `+0x4` in this message is a word
+   (`ldr r5,[r1,#4]`) and `--exact` demands width 1.
+
+`recscan fields 0x14 0x15` does see the chain (S2's control), but 584 byte-writes at `+0x14` exist
+image-wide across unrelated structures, and the offset alone cannot identify which belong to this
+message type.
+
+**What would settle it:** `ptrslice` from the sink `(0x636b12e4, 0x636b1436, sb)` with
+stored-pointer provenance for vtable slot 2 of `0x646a8648`, and an explicit depth bound reporting
+`depth_exceeded` distinctly. The three `sfmc_enc_timing` methods that Wave 19 Q4 placed upstream
+(`0x636b10ac`, `0x636b199c`, `0x636b1ca4`, at vtable slots 15, 14 and 16) are the entry points to
+enumerate. Note `0x63c6458c`, the second caller of `0x63c641da`, comes from `0x636b1ca4`, so both
+of Wave 20's cited paths converge on the same message object.
+
+### S6 — the verdict, and what it does not mean
+
+> **`st=5` reachability is NOT statically excluded.** The mapper accepts `fileformat=6` as an input
+> adjacent to the active format, `sfmc_enc_timing_setup` compares against 6 explicitly, and both
+> ROM tables carry 29 fully-specified `st=5` configurations. No gate checkable in this image
+> rejects it.
+
+**This is not a claim that the A7 III can record 10-bit internally.** Populated tables in a
+binary Sony shares across bodies are exactly what a shared platform build looks like, and that
+reading is fully consistent with everything measured here. The honest position is narrower and
+goes in both directions:
+
+- Wave 20's *firmware-internal* argument for dormancy had no support (Wave 21 S5) and nothing found
+  since has replaced it. "Dormant platform entries" remains a plausible reading, not a finding.
+- Equally, "reachable" is not shown. The decisive link is a single identified byte whose writer is
+  one virtual dispatch away.
+
+What **is** settled, and is unaffected either way, is the depth-byte chain itself: `+0x36` is
+`YcBitDepth` (Wave 20 §1, Wave 21 S1), `av-cam.bin` has no accessor that writes it (Wave 21 S2),
+and the active `st=4` configuration space contains no 10-bit or 4:2:2 entry at all (Wave 21 S4).
+`st=5` reachability is a separate question from whether the depth byte is ever populated, and
+answering it either way would not change those three results.
+
+### Open after Wave 22
+
+| Item | State |
+|---|---|
+| `fileformat -> stream_type` mapping and provenance chain | **closed** — full `tbb` table decoded (S1); chain traced to `*(arg2+0x14)` of `sfmc_enc_timing_setup` with a passing control (S2) |
+| Does any gate in `av-cam.bin` reject `st=5`? | **closed, negative** — mapper, `0x636b1436` switch, `create_ch` and the AVC profile table all admit it (S1, S3, S4) |
+| **Writer of the `fileformat` byte `msg+0x14`** | **OPEN — the one remaining link.** Needs `ptrslice` with stored-pointer provenance from `0x646a8648` slot 2; entry points `0x636b10ac`, `0x636b199c`, `0x636b1ca4` (S5) |
+| Is `st=5` reachable on the A7 III? | **undetermined, and now explicitly so** — not excluded by any static gate, not demonstrated either (S6) |
+| `McAvcYcData+0x36` identity, its missing writer, active `st=4` config space | closed (Waves 20, 21) — unaffected by the `st=5` question |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| `recscan stores` reports only resolved-address destinations | **known limit, newly documented** — its zeros are meaningless for heap/stack-rooted structures (S5) |
+| `recscan pair --exact` is width-1 only | **known limit, newly documented** — unusable for word-sized fields (S5) |
+| `recscan copies` misses inline `ldm`/`stm` copies | known limit (Wave 19); also bounds Wave 17 S3 |
+
+(Superseded by "Open after Wave 23" at the end of this file.)
+
+---
+
+## Wave 23 — the last link is **not** closed, and why: a fifth addressing channel
+
+Wave 22 left one open item: the writer of the `fileformat` byte `msg+0x14`. This wave ran the
+slice Wave 22 prescribed and then four further attempts to cross the virtual-dispatch boundary.
+
+**Outcome: the link is not closed.** `ptrslice` reaches the boundary and labels it correctly;
+every attempt to cross it either failed its own control or was defeated by one. What the wave does
+produce is the *reason* the wall is there, and it is a structural finding about the image rather
+than a tooling gap: **this vtable is reached through the GOT**, a fifth addressing channel that no
+tool in this project models.
+
+Nothing in Waves 20–22 changes. The verdict on `st=5` stands exactly as Wave 22 S6 left it: not
+excluded by any static gate, not demonstrated either.
+
+### S1 — `ptrslice` reaches the boundary and labels it (selftest-backed)
+
+`ptrslice.py selftest` passes 5/5 in this session, including its own `depth_exceeded` gate. Run on
+Wave 22's sink:
+
+```
+ptrslice slice 0x636b12e4 0x636b1436 sb --offset 0x14 --depth 6
+[ { "status": "vtable_entry",
+    "func": "0x636b12e4", "arg_reg": "r1", "disp": 20, "depth": 0,
+    "vtables": [ { "table_va": "0x646a8648",
+                   "owner": "N8sfmc_enc15sfmc_enc_timingE" } ],
+    "local_chain": [ { "site": "0x636b12ec", "op": "mov sb, r1" } ] } ]
+```
+
+This independently reproduces Wave 22 S2's hand-traced chain (`sb <- r1` at `0x636b12ec`, argument
+2, displacement `0x14`) and then stops at the documented limit, reporting `vtable_entry` rather
+than a misleading `no_producer_found`. The tool behaved correctly; the design choice Wave 16 made
+to distinguish these outcomes is what makes this wave's negative honest rather than silent.
+
+### S2 — four attempts to cross the boundary, and why each is discarded
+
+Recorded in full, because a reader who does not know these were tried will try them again.
+
+| # | Attempt | Result | Why it is discarded |
+|---|---|---|---|
+| 1 | `recscan stores --off 0x14 --value {5,6,15}` | `0, 0, 0` | **Control failed.** Value 5 selects `XAVCS_MP4`, which the camera demonstrably records, so a writer must exist; it also returned 0. The subcommand reports only *resolved-address* destinations, and the message is a heap/stack object. Structurally incapable (Wave 22 S5) |
+| 2 | Tabulate every constant stored to a `+0x14` byte image-wide (276 of 800 stores have a recoverable immediate) | 3 sites store `5`, **0 store `6`**, 1 stores `15` | **Control is illusory.** The three sites storing 5 are `0x638b6a4c`, `0x638d8ecc`, `0x638dbc94` — all in the lens-control/other subsystems, none on the enc path. Finding *a* store of 5 to *some* `+0x14` does not show the method can find *this* message's writer. Also 524 of 800 values are non-constant, so the field is normally **copied**, not assigned a literal |
+| 3 | Scan for vtable-slot indirect calls (`ldr rT,[rObj]` → `ldr rF,[rT,#imm]` → `blx rF`), filter slot 2 | 1,169 dispatches, 113 at slot 2 | **Control failed.** Slot 0 dispatches found: **0**, though Wave 16 established slot 0 (`0x636515a0`) has callers. `disp == 0` is ambiguous between "load vtable pointer from object" and "load slot 0 from vtable", so the scanner is wrong and its slot-2 count is not trustworthy |
+
+> **Withdrawn in Wave 24 (S6).** Attempt 3's discard reasoning is wrong. Slot 0's two callers,
+> `0x63651694` and `0x63c237c4`, both reach it by **direct `bl`**, never by virtual dispatch
+> (Wave 24 S4). The control could not have succeeded whatever the scanner did, so its failure
+> carried no information about the scanner. The `disp == 0` ambiguity is a real concern but is
+> **untested**, and the 113 slot-2 dispatches were discarded without cause. See R15.
+
+| 4 | Filter by message *shape*: a word store at `+0x4` and a byte store at `+0x14` through the same base | 127 image-wide, 2 in the enc region | **Control passed but was satisfiable by noise.** Both enc-region candidates are unrelated: `0x636935d4`'s `+0x14` store is a boolean inversion (`r3 = (r3==0) ? 1 : 0`) into a `0x2c`-stride array element, not a fileformat. A control that noise can satisfy establishes nothing — a weaker failure mode than R10's, and worth naming separately |
+
+Four methods, four discards, and in three of the four the control is what prevented a false
+negative from being published. Attempt 2 is the one to remember: it produced exactly the shape of a
+publishable finding — *"0 sites store `fileformat=6` anywhere in the image"* — and that sentence
+would have been both true and worthless.
+
+### S3 — the real finding: the vtable is reached through the GOT
+
+Asking how `0x646a8648` is referenced at all turns up an anomaly. Measured here:
+
+| Channel | `0x646a8648` | Control |
+|---|---|---|
+| Inline PIC (`ldr`+`add pc`), via `picmap` (16/16 gates) | **0 references** | **386** other vtable-shaped targets in the same address range *do* have PIC references |
+| Stored word anywhere in the image | **0** occurrences (`0x646a8640` occurs exactly once, at `0x6475aedc`) | uninformative — see below |
+| `MOVW`/`MOVT`, byte-exact, encoder selftested 3/3 against real bytes from this image (R7) | **0** matches, including any `movt #0x646a` for any register | uninformative — see below |
+
+**The stored-word and MOVW/MOVT zeros are explicitly discounted.** The control shows those channels
+are not how vtables are referenced here at all: `0x646e231c`, a vtable with 3 PIC references, also
+has 0 stored words and 0 MOVW/MOVT matches. (The 63-match counts seen for some vtables are bare
+halfword collisions, not references.) So the four-channel search collapses to **one** informative
+channel, and the correct statement is narrow:
+
+> `0x646a8648` is referenced by none of the mechanisms this project's tools model, while 386
+> comparable vtables are referenced by PIC. It is anomalous, not merely unreferenced.
+
+The mechanism follows from the one word that does exist. `0x646a8640` — the vtable's `-8` word — is
+stored at **`0x6475aedc`**, and the project's GOT base is `0x647538b4` (§6.1 of the handoff), so
+that slot sits at **`GOT + 0x7628`**. The vtable is therefore installed by a **GOT-indirect field
+load**: code loads `0x646a8640` out of a GOT slot and reaches the table as `+8`, exactly as Wave 21
+S1 suspected when it advised reaching it as `0x646a8640 + 8`.
+
+**This is a fifth addressing channel, and §3 of the handoff lists only four.** Every tool in the
+project resolves a *target address*; a GOT-indirect load has no target address in the instruction
+at all — it is a displacement off a base that happens to be the GOT. `picmap`, `litmap`, `picxref`
+and `recscan` are all blind to it by construction, which is why 386 vtables are visible and this
+one is not.
+
+One concrete constraint for whoever picks this up: Thumb-2 `ldr.w rT,[rN,#imm12]` caps at 4095, and
+`0x7628` exceeds it, so the access **cannot** be a single `ldr`. It needs an `add`/`addw`
+intermediate (`add rX, rGOT, #0x7000` then `ldr rT,[rX,#0x628]`, or a register-offset load). That
+two-instruction shape, anchored on the known GOT base, is the search that would find the installer
+— and it is a new capability, not a new query against existing tools.
+
+### Open after Wave 23
+
+| Item | State |
+|---|---|
+| **Writer of the `fileformat` byte `msg+0x14`** | **STILL OPEN.** `ptrslice` reaches the vtable boundary and labels it (S1); four crossing attempts discarded, each with its reason (S2) |
+| How `sfmc_enc_timing`'s vtable is installed | **mechanism identified, not traced** — GOT-indirect load of `0x646a8640` from `GOT + 0x7628` (`0x6475aedc`), reached as `+8` (S3) |
+| **GOT-indirect addressing is a fifth channel, unmodelled by every tool** | **NEW — the most reusable result of this wave.** Needs an `add`/`ldr` pair search anchored on GOT base `0x647538b4`; a single `ldr` cannot span `0x7628` |
+| Is `st=5` reachable on the A7 III? | **undetermined** — unchanged from Wave 22 S6; not excluded by any static gate, not demonstrated |
+| `fileformat -> stream_type` mapping, provenance chain, no gate rejects `st=5` | closed (Wave 22 S1–S4) |
+| `McAvcYcData+0x36` identity, its missing writer, active `st=4` config space | closed (Waves 20, 21) |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| `recscan stores` resolved-address-only; `pair --exact` width-1 only; `copies` misses inline `ldm`/`stm` | known limits (Waves 19, 22) |
+| A control that noise can satisfy is not a control | **new methodology note (S2 attempt 4)** — distinct from R10; see R14 below |
+
+### R14 — a control must be able to fail
+
+R1 requires a positive control; R10 requires it on the same addressing channel. Attempt 4 in S2
+adds a third requirement: **the control must be capable of failing for the reason you care about.**
+"At least one enc-region function has this field shape" was satisfied by two unrelated structures
+that merely share an offset number. Before trusting a control, state what result would falsify it;
+if noise satisfies it, it is decoration.
+
+## Wave 24 — the fifth channel, instrumented: the vtable installer found, the class confirmed
+
+Wave 23 ended by naming a capability it did not have: a search for the `add`/`ldr` pair that reaches
+a GOT slot. This wave built it, validated it, and used it. The wall Wave 23 described is down; the
+link it was blocking is still open, but for a different and much narrower reason than before.
+
+### S1 — `scripts/gotxref.py`, and what it says about the channel's size
+
+The tool models addressing channel 5 as Wave 23 specified it:
+
+```
+ldr  rB,[pc,#a]      ; literal = pc-relative offset of a PIC base
+ldr  rO,[pc,#b]      ; literal = a large slot displacement
+add  rB,pc           ; rB = base (overwhelmingly the GOT, 0x647538b4)
+ldr  rT,[rB,rO]      ; loads a POINTER out of a slot of that base
+```
+
+It reuses `picxref`'s verified primitives (`BASE`, `load`, `md_thumb`) and repeats its documented
+instruction order: record the access from the **pre**-instruction register state, then compute the
+new binding, then invalidate every written register, then apply. That order is not cosmetic — it is
+the exact fix made to `picxref` in the Wave 14 follow-up, and getting it wrong produces silent false
+negatives rather than errors.
+
+Six gates, all passing:
+
+| Gate | Result |
+|---|---|
+| Control site `0x635e3c74` is found | PASS — the site hand-disassembled in Wave 23 |
+| Its base resolves to the GOT | PASS — `0x647538b4` |
+| Its displacement is `0x6964`, register-offset form | PASS |
+| Literal-pool reader aligns PC **down** to 4 | PASS — `_pool(0x635e3c70, 0x10) = 0x6964` |
+| Negative: invented slot `0x6475dead` has 0 loaders | PASS |
+| The GOT is the most-loaded base over the whole image | PASS |
+
+The control satisfies R1, R10 and R14: it is a real site on this exact channel, verified by hand
+before the tool existed, and the invented-slot negative can fail.
+
+**The channel's measured size: 33,358 slot loads, of which 29,540 go through the GOT.** This is not
+a corner case. Four waves of "no code references this address" conclusions were drawn with a tool
+set blind to roughly thirty thousand pointer loads.
+
+### S2 — the installer, and the shape that identifies installers generally
+
+`gotxref slot 0x6475aedc` and `gotxref resolves 0x646a8640` independently return the same **two**
+loaders, and no others:
+
+| Function | Role |
+|---|---|
+| `0x636515a0` | slot 0 of the vtable it installs (class hint `N8sfmc_enc15sfmc_enc_timingE`) |
+| `0x63651850` | the constructor |
+
+The constructor reads instruction-for-instruction as Wave 23 predicted:
+
+```
+0x6365185c  ldr r5,[pc,#0x184]      ; literal 0x01102044
+0x6365186a  ldr r3,[pc,#0x17c]      ; literal 0x00007628
+0x6365186c  add r5,pc               ; 0x01102044 + 0x63651870 = 0x647538b4  (the GOT)
+0x63651874  ldr r3,[r5,r3]          ; r3 = *(GOT+0x7628) = 0x646a8640
+0x6365187c  adds r3,#8              ; r3 = 0x646a8648   <-- THE VTABLE
+0x6365187e  stm.w r4,{r3,r6,r7,r8}  ; [r4+0]=vtable, +4,+8,+0xc = args 1..3
+0x63651878  str.w sb,[r4,#0x10]
+```
+
+The **two-loader signature — the class's own slot-0 method plus its constructor — is reproducible,
+not a coincidence of this one table.** Querying the containing class's vtable slot `GOT+0x556c`
+(`0x64758e20`, holding `0x646a6260`) returns exactly the same shape: `0x63651694` (its slot 0) and
+`0x636519ec` (its constructor). That gives channel 5 a usable idiom: for any vtable installed this
+way, the two GOT-slot loaders are its destructor-pair entry and its ctor.
+
+### S3 — `sfmc_enc_timing` is a sub-object at `+0x6b0` of a composite
+
+`0x636519ec` is itself a constructor doing its own GOT-indirect install, and it builds the timing
+object in place:
+
+```
+0x636519f6  add r3,pc               ; -> GOT
+0x63651a00  ldr r3,[r3,r2]          ; *(GOT+0x556c)
+0x63651a06  adds r3,#8
+0x63651a08  str r3,[r6],#4          ; its own vtable, post-incrementing install
+...
+0x63651a6c  add.w r3,r4,#0x6b0
+0x63651a70  mov r0,r3               ; r0 = composite + 0x6b0
+0x63651a74  mov r1,r5 / mov r2,r6 / mov r3,r7
+0x63651a8a  bl 0x63651850           ; r0 verified intact across the gap
+```
+
+Every instruction between `0x63651a70` and the `bl` was disassembled to confirm `r0` is not
+rewritten — the claim rests on reading the gap, not on assuming it. So:
+
+```
+composite (vtable *(GOT+0x556c) + 8)
+   +0x6b0  sfmc_enc_timing   (vtable 0x646a8648)
+```
+
+Construction chain: `0x63651ca0` (×2 call sites) → `0x63651b58` → `0x636519ec` → `0x63651850`.
+`0x63651b58` also takes `this` in `r0` and initialises `+0x9c` / `+0xcc`, so these are nested
+initialisers of one large aggregate; the allocation itself is above `0x63651ca0`.
+
+### S4 — the class identity, confirmed by ABI layout rather than by a hint string
+
+A direct-caller census over all four slots of `0x646a8648`:
+
+| Slot | Target | Direct callers |
+|---|---|---|
+| 0 | `0x636515a0` | 2 — `0x63651694`, `0x63c237c4` |
+| 1 | `0x63c237c4` | 0 — **symbol-named `sfmc_enc_timing_dtor`** (18 bytes, tail-calls slot 0) |
+| 2 | `0x636b12e4` | **0** — `sfmc_enc_timing_setup` |
+| 3 | `0x636af7d0` | 0 |
+
+Slots 0 and 1 are the complete-object and deleting destructor pair of the Itanium C++ ABI, and slot
+1 carries an actual symbol naming the class. That confirms `0x646a8648` is a genuine vtable for
+`sfmc_enc_timing` **without relying on the `class_hints` string**, and places
+`sfmc_enc_timing_setup` as the class's *first declared virtual function*. The same pattern holds one
+level up: `0x63c237b2` (18 bytes) tail-calls `0x63651694`, the composite's slot 0.
+
+Per R12, slot 3 `0x636af7d0` is left unnamed. It has no symbol and was not disassembled.
+
+### S5 — why the link is still open, restated precisely
+
+**`0x636b12e4` has 0 direct callers.** Virtual dispatch through slot 2 is the only route into it, so
+the `msg+0x14` writer cannot be reached by call-graph traversal at all. The question is now exactly
+one thing: find the site that dispatches slot 2 on an object at `composite + 0x6b0`.
+
+That is a far narrower target than Wave 23 had — the object's address, its vtable, the slot index
+and the enclosing class are all now known — but it is a dispatch scanner, which this wave did not
+build.
+
+### S6 — retraction: Wave 23's attempt 3 was discarded on an invalid control
+
+Wave 23 S2 recorded the vtable slot-dispatch scanner as discarded because "0 slot-0 dispatches
+found though slot 0 is known to have callers." That reasoning is wrong and is withdrawn.
+
+Slot 0's two known callers, `0x63651694` and `0x63c237c4`, both reach it by **direct `bl`**, as S4's
+census shows. A direct call is not a virtual dispatch. The control therefore could not have
+succeeded no matter how good the scanner was: it tested for a thing the binary does not contain at
+that address. The scanner's `disp == 0` ambiguity remains a genuine concern, but it is **untested** —
+it was never actually shown to be a defect.
+
+This is R14 turned on my own work. R14 says a control must be able to fail; the complementary error
+is a control that cannot *succeed*. Before trusting a negative, state what a pass would have looked
+like — here, a hand-verified `ldr rV,[rObj]; ldr rF,[rV,#slot]; blx rF` site, which was never
+produced. Building a dispatch scanner should begin by producing one.
+
+### Open after Wave 24
+
+| Item | State |
+|---|---|
+| **Writer of the `fileformat` byte `msg+0x14`** | **STILL OPEN**, but reduced to one question: who dispatches slot 2 of `0x646a8648` on `composite+0x6b0` (S5). `0x636b12e4` has 0 direct callers, so no call-graph route exists |
+| How `sfmc_enc_timing`'s vtable is installed | **CLOSED (S2)** — `0x63651850` (ctor) loads `*(GOT+0x7628) = 0x646a8640`, adds 8, stores at `[this+0]`. Verified instruction-for-instruction |
+| Object layout | **CLOSED (S3)** — `sfmc_enc_timing` is a sub-object at `composite + 0x6b0`; ctor chain `0x63651ca0 → 0x63651b58 → 0x636519ec → 0x63651850` |
+| Class identity of `0x646a8648` | **CLOSED (S4)** — Itanium D1/D0 pair in slots 0/1, slot 1 symbol-named `sfmc_enc_timing_dtor`; `sfmc_enc_timing_setup` is the first declared virtual |
+| **Channel 5 is instrumented** | **`scripts/gotxref.py`, 6/6 gates.** 33,358 slot loads, 29,540 through the GOT — the channel is large, and every pre-Wave-24 "no references" negative was taken with it invisible |
+| Vtable installers have a two-loader signature | **NEW (S2)** — slot-0 method + ctor; reproduced on a second, independent vtable |
+| Wave 23 S2 attempt 3's discard | **WITHDRAWN (S6)** — its control could not succeed; the `disp == 0` concern is untested, not disproven |
+| Is `st=5` reachable on the A7 III? | **undetermined** — unchanged from Waves 22/23. Nothing in this wave touches it |
+| Allocation site of the composite | open — above `0x63651ca0`, not traced |
+| Slot 3 `0x636af7d0` | open — unnamed by design (R12), not disassembled |
+| Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
+| Pre-Wave-24 "0 references" negatives | **re-examine before reuse.** Any such conclusion drawn on PIC/MOVW/thunk/accessor channels alone was blind to channel 5 |
+
+### R15 — a control must be able to succeed
+
+R1 wants a positive control; R10 wants it on the same addressing channel; R14 wants it capable of
+failing. S6 adds the mirror: **state what a passing control would look like, concretely, before
+reading a zero.** Wave 23 validated a virtual-dispatch scanner against a function reached only by
+direct `bl`. The control was impossible, so its failure carried no information — and a real scanner
+was discarded on it.

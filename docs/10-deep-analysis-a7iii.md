@@ -55,10 +55,59 @@ boundary; = A6400 shards "Linux-LIRO boundary" + "Mode sequencer"), **AVIO** (AV
 | KPI | weight | A7III status | where |
 |---|---:|---|---|
 | ORIL ABI & Boot | 15% | ⬜ UNMAPPED | RTOS entry/boot not yet examined |
-| Command dispatch (`av_command_table` equiv) | 20% | 🟨 LOCATED (tables found, not decoded) | `0x646d–0x6472` cluster, 1,478 tables |
-| [TAG] Subsystems | 15% | 🟨 LOCATED (1,379 tags, unclassified) | `recon.py` |
-| Candidate Functions | 30% | 🟨 ~small % (video subset only) | 59,425 found; <1k analyzed |
-| MMIO 4 KiB Pages | 20% | ⬜ UNMAPPED | peripheral reg ranges not yet carved |
+| Command dispatch (`av_command_table` equiv) | 20% | 🟨 PARTIAL (954 RTTI vtables; `0x646d719c` classified as a `sfmc_enc::sm_output_` event-handler array, conf 0.35; 524 tables still unclassified) | `dispatch.json`; command IDs/registrar unmapped |
+| [TAG] Subsystems | 15% | 🟨 LOCATED (1,379 raw tags; no useful direct tag assignments yet) | `recon.py`; RTTI class context covers 3,469 functions |
+| Candidate Functions | 30% | 🟨 STRUCTURAL MAP (59,400 decoded anchors; 187 accepted names @ gate 0.5, 154 review candidates) | `functions.json`; 22.42% reachable from table roots |
+| MMIO 4 KiB Pages | 20% | 🟨 PARTIAL (436 external-address page candidates; 420 unnamed) | `mmio.json`; 15 ISP and 1 display guess from class context |
+
+### Structural pass (2026-12-01)
+
+`research/deep_analysis/structural_map.py` verifies the firmware size and SHA-256 before analysis.
+It decoded instructions at 59,400 of the 59,425 prologue anchors and checked 275,144 direct
+`BL`/immediate `BLX` targets against the raw Thumb-2 encoding; there were no target mismatches.
+Function extents stop at the first `pop {...,pc}` / `bx lr`, or the next prologue. The 46,085
+“orphans” are candidates unreachable from pointer-table entries through the decoded direct-call
+graph; this does not establish that they are dead code.
+
+The dispatch scan reproduced all 1,478 pointer runs and 40,861 entries. It found Itanium RTTI
+headers for 954 vtables and constructor/code-reference evidence for 14 tables. The remaining 524
+tables have no verified kind. No command array or index-to-handler mapping has been confirmed; the
+3,457-entry table at `0x646d719c` remains unclassified. Direct C-string xrefs are sparse (17
+functions), and none currently provide a reliable subsystem TAG assignment, so the raw TAG counts
+are not yet a broad function-label map.
+
+The MMIO pass grouped 3,837 code references to external 32-bit addresses (LDR literals and
+MOVW/MOVT pairs) into 436 reported 4 KiB pages. It made 15 ISP and 1 display guesses from associated
+class names; the other 420 pages remain unnamed candidates. Treat these as address candidates, not
+confirmed hardware blocks.
+
+The local batches contain 342 functions: video 78, sequencer 46, sensor 28, and ISP 190. All four
+DeepSeek label files matched their batches with no missing, duplicate, extra, or unknown function
+addresses. **Re-merged at gate 0.5** (tuned for this binary — RTTI-inferred names cap ~0.6, so the
+stock 0.6 gate under-hardens): 187 accepted names, 154 review candidates, one unnamed. This is 0.31%
+named and 0.57% labeled across all 59,400 anchors. Generated maps, batches, and labels remain
+ignored by Git.
+
+### Wave 2 (2026-12-02) — command table, new batches, 10-bit close-out
+
+Driver `research/deep_analysis/scripts/wave2.py`; findings in `research/deep_analysis/FINDINGS.md`.
+
+- **Command table `0x646d719c` classified.** 3,456 code entries (2,223 `movs r0,#1; bx lr` success
+  stubs + 1,233 `b.w` thunks, 1,152 resolving to mapped functions). The `-8`/`-4` prefix points to
+  `process_event_functor` typeinfo, not a vtable offset-to-top → best byte-backed classification is a
+  **`sfmc_enc::sm_output_` state-machine event-handler array** (`kind:command`, conf 0.35). No
+  registrar or indexed consumer verified; command IDs remain unknown. This is the mod-menu hook surface.
+- **New `.ready` batches for the next DeepSeek pass:** display 180, af_ae_awb 117, power_clock 400
+  (697 functions). `liro` / `boot_rtos` / `usb_storage` produced 0 records — no RTTI class/module
+  handle in the current map (not proof the subsystems are absent). Note: 175 of the power_clock set
+  are TimerManager-MMIO-correlated accessors (weaker than explicit-class members).
+- **10-bit producer leads (Job C) — byte-verified, both dead ends as framed.** C1: the port-mode
+  writer `0x639d92c8` `[15:8]` field is a FIFO burst size `(size+31)>>5`, not bpp; mode-5 sites carry
+  no pixel math, mode 7 is never set by this writer. C2: the depth byte `McAvcYcData+0x36`
+  (`0x64356e58`) is read-only at its fixed base (all 4 PC-relative formations are reads; no bound
+  writer among 105 `+0x36` store sites). Residual escape hatch: the codec reads depth from an
+  unresolved runtime object alias. Full detail in [06](06-real-10bit.md). A dedicated dataflow pass
+  (wave-2.5) is queued to close or exploit that alias.
 
 **Already substantially done (video/encoder shard — ahead of a cold start):**
 - `config_start_param_avc` bitrate table — **fully mapped** ([09](09-bitrate-table-map.md))
@@ -77,9 +126,9 @@ boundary; = A6400 shards "Linux-LIRO boundary" + "Mode sequencer"), **AVIO** (AV
 | 2A | Mode sequencer / camera state (FC/Seq) | located |
 | 2B | **IMX410** sensor readout/timing | unmapped (A7III-specific — their IMX284 map won't transfer) |
 | 2C | ISP imaging pipeline (Reg0/1, SHD, DCV) | **partial** (YC producer decoded) |
-| 2D | Stillvideo encoders / RAW (IMOLA) | **partial** (bitrate table, 4:2:2 path done) |
-| 2E | Display EVF/LCD/HDMI/CEC | unmapped |
-| 2F | Peripherals / sub-micro | unmapped |
+| 2D | Stillvideo encoders / RAW (IMOLA) | **partial** (bitrate table, 4:2:2 path, command/event array `0x646d719c`, 10-bit closed) |
+| 2E | Display EVF/LCD/HDMI/CEC | **batch ready** (180 funcs, DeepSeek pending) |
+| 2F | Peripherals / sub-micro | **partial** (power_clock batch ready, 400 funcs; af_ae_awb 117) |
 | 9R | Residue: unclassified | n/a yet |
 
 ## The systematic plan (order of attack)
@@ -102,9 +151,10 @@ boundary; = A6400 shards "Linux-LIRO boundary" + "Mode sequencer"), **AVIO** (AV
 - **DeepSeek** = labeling/annotation layer over Ghidra C, **scoped per shard** (not whole-binary) —
   feed it a subsystem's functions + their TAG/xref context, get named/explained handlers. ~$10–30
   per shard sweep.
-- **xt-forge** has the right verbs (`re callgraph/xrefs/disasm`, `code graph`) but its native
-  runtime needs its hub MCP, which was **offline** when this was written — fix/enable before
-  relying on it; capstone covers recon meanwhile.
+- **xt-forge** recognized the raw ORIL image and extracted strings, but its function/disassembly
+  and overview verbs require a configured hub MCP; `xt-forge mcp status` currently reports no
+  declared MCP servers. Capstone provides the local Thumb-2 decode path until that runtime is
+  configured.
 - **Parallelism:** the shards are independent → natural fit for parallel sessions (one per shard),
   each committing its map to this repo. That mirrors the A6400 board's "10 parallel shards".
 

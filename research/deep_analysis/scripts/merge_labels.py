@@ -7,7 +7,7 @@ cheap guess into a fact). Prints a coverage summary for the docs/10 scorecard.""
 import sys, json, glob, os
 from collections import Counter
 
-GATE = 0.6
+GATE = float(os.environ.get("MERGE_GATE", "0.6"))  # 0.5 suits this binary (RTTI-inferred names cap ~0.6)
 funcs_path = sys.argv[1] if len(sys.argv) > 1 else "functions.json"
 labels_dir = sys.argv[2] if len(sys.argv) > 2 else "labels"
 
@@ -35,6 +35,7 @@ for va, o in labels.items():
     f["confidence"] = conf
     f["label_tags"] = o.get("tags", [])
     nm = o.get("name", "")
+    f.pop("name", None); f.pop("name_candidate", None)  # re-merge clean: never leave both fields
     if nm and conf >= GATE:
         f["name"] = nm; named += 1
     elif nm:
@@ -46,5 +47,5 @@ json.dump(out, open(funcs_path, "w"), indent=0)
 total = len(by_va)
 print(f"functions: {total}")
 print(f"labeled:   {len(labels)}  (named>={GATE}: {named}, candidate: {cand}, va-miss: {missing})")
-print(f"coverage:  {100*named/total:.1f}% named, {100*(named+cand)/total:.1f}% with any label")
+print(f"coverage:  {100*named/total:.2f}% named, {100*(named+cand)/total:.2f}% with any label")
 print("by category:", dict(cats.most_common()))

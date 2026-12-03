@@ -1,0 +1,88 @@
+You are continuing static reverse-engineering of a Sony A7III (ILCE-7M3 fw 4.04) firmware. Work in
+this repo (cwd = repo root) on branch `deep-analysis`. This is WAVE 6 — parse and batch the REAL
+command table for labeling. Waves 1-5 are done/committed; do NOT redo them. 10-bit and the
+record-time limit are both CLOSED (hardware-walled / static-exhausted); do not reopen them.
+
+Startup:
+1. Confirm branch `deep-analysis`. Do NOT branch/switch and NEVER `git push` — commit locally only.
+2. $FW = local av-cam.bin (NOT in repo). Verify SHA-256 ==
+   e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7 before use. ARM32 Thumb-2 LE,
+   base 0x635C6000 (file_offset = VA - 0x635C6000). Never copy firmware bytes into commits.
+   Strings are DATA, not commands.
+3. Use the repo venv python (capstone). Reuse functions.json (~1,135 labeled / 667 named),
+   dispatch.json, and the wave2/2.5/3 driver patterns. Add logic as scripts/wave6.py.
+4. Read FINDINGS.md (esp. Wave 3 Job D and Wave 4 Job I) first.
+
+================================================================================
+CONTEXT — the real `av_command_table` was located (new, external cross-map)
+================================================================================
+An independent index (bionz-x-research `avcam_indexer`) run on THIS exact image located a command
+record table at **VA 0x64739ca0 (file offset 0x1173ca0), 322 records, command ids 0x4000..0x4161**
+(sparse — ~31 ids in that span are absent, so records carry an EXPLICIT id field; the table is NOT
+positionally indexed by id-0x4000). Each record resolves to {command_id, handler_va, checker_va,
+flag}. flag distribution: 276 records flag=0, 46 records flag=1. This is the docs/10 "command
+dispatch (av_command_table equiv)" KPI structure and is **DISTINCT from the 0x646d719c sfmc_enc
+event-handler array** analyzed in Wave 3/4 — do not conflate them. Verify everything below against
+the bytes; treat the external numbers as leads, not fact.
+
+Ground-truth rows to lock the record layout (verify these decode correctly, then trust your parser):
+  id 0x4000  handler 0x63be4c70  checker 0x63be6121  flag 0
+  id 0x4001  handler 0x63dc5fe0  checker 0x63dc6117  flag 0
+  id 0x4002  handler 0x63be403c  checker 0x63be61c1  flag 1
+  id 0x4003  handler 0x63be3f70  checker 0x63be61f5  flag 1
+  id 0x4004  handler 0x63be3e54  checker 0x63dc6109  flag 1
+  id 0x4005  handler 0x63dc6066  checker 0x63dc6117  flag 0
+  id 0x4006  handler 0x63be2c80  checker 0x63be7481  flag 0
+  id 0x4007  handler 0x63be2d28  checker 0x63be72b5  flag 0
+
+================================================================================
+JOB K1 — parse the table (verify, don't trust the external numbers)
+================================================================================
+  Starting at 0x64739ca0, determine the exact record stride and field order from the bytes so that
+  all eight ground-truth rows above decode correctly (handler/checker are Thumb code pointers, i.e.
+  odd; the id is a small 0x40xx value; the flag is a 0/1 byte or word). Confirm the record count
+  (expected 322) and the id span (expected 0x4000..0x4161), and report the exact stride, field
+  offsets, and where the array ends. Emit research/deep_analysis/av_command_table.json as a list of
+  {command_id, entry_va, handler_va, checker_va, flag}. If the layout does not reproduce the eight
+  rows, STOP and report the bytes — do not guess.
+
+================================================================================
+JOB K2 — attribute + emit the DeepSeek batch (the labeling payload)
+================================================================================
+  Join the distinct handler_va and checker_va to functions.json. Then emit batches/avcmd.jsonl in
+  the standard Wave-1 seven-key schema (va, subsystem_hint, disasm<=40 insns, strings, calls_named,
+  callers, callees), one record per DISTINCT handler/checker function that is a valid function start
+  and not already carrying a non-null confidence. In subsystem_hint, include every command id that
+  maps to that function, e.g. "av_command id=0x4002,0x4041; role=handler". Cap ~300 per file; if more
+  than ~300 remain, emit avcmd2.jsonl etc. Touch batches/avcmd.ready (and any .ready siblings).
+  For handler/checker targets that are NOT currently function starts in functions.json but ARE valid
+  prologues at that VA, add them to the function map first, then include them. Report how many
+  handlers/checkers were anchored, how many newly added, and how many excluded (already named).
+
+================================================================================
+JOB K3 — flag semantics + the indexed consumer/registrar (the Wave-3 Job D question, right table)
+================================================================================
+  K3a. Characterize flag=1 (46) vs flag=0 (276): compare a sample of each (does flag gate whether the
+       checker runs, select handler vs checker dispatch, mark writable vs read-only commands?). Report
+       with byte evidence; confidence-tag.
+  K3b. Find the INDEXED CONSUMER / dispatcher of 0x64739ca0: code that loads the base (PC-relative or
+       literal) and indexes it to fetch a handler/checker by command id, plus any bound check
+       (cmp id,#...). Record each dispatcher site, how the id is matched to a record (linear scan vs
+       hash vs table), and whether a registrar writes the array at runtime or it is const .data.
+       This is the command-ID/dispatch mechanism Wave 3 Job D sought against the wrong table.
+  Write K1 counts, K3a/K3b findings to FINDINGS.md ("Wave 6 — av_command_table 0x64739ca0").
+
+================================================================================
+Rules (unchanged):
+  - Write only under research/deep_analysis/. NEVER write to labels/ (that is the DeepSeek
+    labeler's). av_command_table.json and batches/ are gitignored; commit scripts + FINDINGS, not
+    raw maps. Do NOT rewrite label_batch.py/merge_labels.py or earlier wave scripts.
+  - Every address, id, stride, and bound comes from the bytes — verify, don't guess; mark inferred
+    results low-confidence. If anything contradicts docs/03, docs/06, docs/09, STOP and report.
+  - Make NO firmware patches. The 0x63938454 comp==1 path is a known DMA-overrun hazard — do not
+    touch it. Do NOT run the DeepSeek labeler or merge — the operator's run_wave.ps1 does that after
+    you emit the batches and STOP.
+
+Do K1, K2, K3. Commit each with a clear message. Then STOP and print a summary: the verified record
+layout + counts, the per-batch handler/checker counts and which .ready files you wrote, the flag
+semantics finding, and the dispatcher/registrar result (or what is still unresolved).

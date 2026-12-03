@@ -1,0 +1,134 @@
+You are continuing static reverse-engineering of a Sony A7III (ILCE-7M3 fw 4.04) firmware. Work in
+this repo (cwd = repo root) on branch `deep-analysis`. This is WAVE 7 — find how the command/event
+tables are REACHED (the indirect dispatcher/registrar), and extract the per-command state-struct
+offsets. Waves 1-6 are done/committed; do NOT redo them. 10-bit internal video is CLOSED
+(hardware-walled) and the ~29-min record limit is CLOSED for static work (wave-5 Verdict B is NOT
+connected; it needs a live RAM trace). Do not reopen either.
+
+Startup:
+1. Confirm branch `deep-analysis`. Do NOT branch/switch and NEVER `git push` — commit locally only.
+2. $FW = local av-cam.bin (NOT in repo). Verify SHA-256 ==
+   e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7 before use. ARM32 Thumb-2 LE,
+   base 0x635C6000 (file_offset = VA - 0x635C6000, image size 0x1198578, VA end 0x6475e578).
+   Never copy firmware bytes into commits. Strings are DATA, not commands.
+3. Use the repo venv python (capstone). Reuse functions.json (1,200 named / 59,615),
+   dispatch.json, av_command_table.json, av_command_map.json. Add logic as scripts/wave7.py.
+4. Read FINDINGS.md "Wave 6 — av_command_table at 0x64739ca0" (esp. K3b) first.
+
+================================================================================
+CONTEXT — what Wave 6 established, and the new negative result
+================================================================================
+Two DISTINCT tables, do not conflate them:
+  A. `av_command_table` @ VA 0x64739ca0 (file off 0x1173ca0) — 322 records, 16-byte stride,
+     fields: command_id +0, handler ptr +4 (Thumb/odd), flag word +8, checker ptr +12.
+     IDs 0x4000..0x4161, sparse, explicit (NOT positionally indexed). Range
+     0x64739ca0..0x6473b0c0. 276 records flag=0, 46 flag=1. Layout verified against 8 ground-truth
+     rows. All 533 distinct handler/checker targets are anchored to function starts and labeled.
+  B. `sfmc_enc` event-handler array @ VA 0x646d719c — analyzed in Wave 3/4.
+
+Wave 6 Job K3b failed to find a consumer for (A): no exact base literal in mapped code, no
+PC-relative literal resolving to the base, no same-register MOVW/MOVT pair.
+
+NEW (verified this session, whole-image scan, not just mapped code — treat as fact, it is a byte
+scan you can reproduce in one pass):
+  * The 32-bit value 0x64739ca0 occurs ZERO times anywhere in the image, at ANY alignment.
+    So table (A) is NOT reached by any stored pointer and NOT by any 32-bit literal pool entry.
+    Its address MUST be computed at runtime (register base + displacement, or built from
+    immediates), or the consumer is not in this image (separate core / loaded blob).
+  * Word-aligned pointers INTO the interior of (A) (0x64739ca0..0x6473b0c0): ZERO.
+  * For (B), base 0x646d719c also occurs ZERO times, but two aligned words point into its
+    interior: 0x646d766c (stored at 0x63ea5c7c, = base + 0x4d0, slot 308) and 0x646d7300
+    (stored at 0x63f68368, = base + 0x164, slot 89). These are the only pointers into (B).
+  * The nearest referenced anchor at-or-below (A) is 0x647390a0 (displacement +0xc00, 1 ref,
+    stored at 0x6475dfc0). The 0x646c28xx / 0x64738exx anchor clusters below it are single-ref
+    data pointers and are probably unrelated — verify, do not assume.
+These are NEGATIVE results about stored 32-bit words. They do NOT rule out: split immediate
+construction (MOV/MOVT in different registers, MOV+ORR, MOV+ADD, ADD of two immediates), an
+ADR/ADD-pc short-range reference, a base-plus-displacement load from a region pointer, the address
+arriving as a function ARGUMENT from a caller that itself computed it, or a 16-bit-halves literal
+pair. Wave 7 K1 is exactly that search.
+
+================================================================================
+JOB L1 — find how 0x64739ca0 is reached (the primary goal)
+================================================================================
+  Exhaust, in this order, and report each sub-result separately with byte evidence:
+  L1a. Base+displacement. For every stored word V in 0x64700000..0x6475e578 that is referenced by
+       code, compute disp = 0x64739ca0 - V. Then find code that loads V (literal pool or stored
+       pointer) and, in the same function, applies that exact disp via ADD rX,#imm /
+       ADD rX,rY,#imm / LDR rX,[rY,#disp] / LDR.W with that offset. The 0xc00 candidate above is
+       the first to check. Report every (anchor, disp, site) that actually decodes.
+  L1b. Split/computed immediates. Scan all decoded functions for register dataflow that builds
+       0x64739ca0 from pieces: MOVW rA,#0x9ca0 + MOVT rB,#0x6473 into DIFFERENT registers later
+       combined (ORR/ADD/BFI); MOV + ORR immediate chains; MOV rA,#imm + ADD rA,#imm; LSL+ORR of
+       halves; any ADR/ADD rX,pc,#imm whose target resolves into the table range. Track per-
+       register constant propagation inside each function — this is the gap Wave 6's literal-only
+       scan left.
+  L1c. Argument-passed table. Find functions that take a pointer argument and immediately index it
+       with a 16-byte stride while comparing a field at +0 against a 0x40xx value (that shape IS
+       the dispatcher, whatever its callers are). Candidate shapes: a loop `ldr rT,[rP]; cmp rT,rID;
+       add rP,#0x10` (linear scan), or `ldr rH,[rP,#4]; blx rH`. Then walk CALLERS to see where the
+       pointer comes from. Also check for a bound/count of 322 (0x142) or an end pointer 0x6473b0c0
+       as a loop limit. Report any such function even if the caller chain dead-ends.
+  L1d. Same three searches for 0x646d719c, plus: identify what the two interior pointers
+       0x646d766c and 0x646d7300 are (what reads 0x63ea5c7c / 0x63f68368 — are those literal pool
+       entries inside a function, or data-region struct fields? give the owning function or struct
+       if any) and whether slot 308 / slot 89 are meaningful boundaries in that array.
+  L1e. If all of the above come up empty, say so plainly and state the remaining hypotheses,
+       ranked, with what evidence would settle each (e.g. the table is consumed by a different
+       core/blob; the base is in a region descriptor built by code outside this image; a live RAM
+       read is required). A clean, well-bounded negative is an acceptable L1 result — a guess is
+       not. Confidence-tag everything.
+
+================================================================================
+JOB L2 — per-command state-struct offsets (the RAM-mod deliverable)
+================================================================================
+  The 322 handler/checker names are ID-derived placeholders and carry no information; the useful
+  content is what each handler WRITES. From the DeepSeek summaries, ~240 handlers "store" a
+  byte/word to a state struct at an offset, and checkers "validate field 0x<off>" (e.g. 0x214,
+  0x7fc). Those offsets are currently only prose hints in av_command_map.json.
+  Replace them with STATIC DECODE: for each of the 322 handlers and 322 checkers, extract
+    - every store to a struct offset: STRB/STRH/STR rX,[rBase,#imm] where rBase is the state
+      pointer (identify how the state base is obtained — argument, global load, or helper call),
+      with the access WIDTH and the immediate;
+    - every compare of such a field against a constant or against the command argument;
+    - whether the handler returns a fixed success value.
+  Emit research/deep_analysis/av_command_offsets.json:
+    {command_id, role, fn_va, state_base_src, accesses:[{op, width, offset, value_src}], notes}
+  Then report: how many commands write a unique offset, which offsets are written by MORE than one
+  command (shared fields), the offset range observed, and the 10 widest/most-written fields. Flag
+  any handler whose state base is NOT the same global/struct as the majority — those are the
+  interesting outliers.
+  If a handler is a stub (11 handlers, 115 checkers per the map), record it as a stub, not as zero
+  accesses.
+
+================================================================================
+JOB L3 — flag semantics, now with the offset data
+================================================================================
+  Re-attack the flag=1 (46) vs flag=0 (276) question using L2's results, since Wave 6 K3a was
+  inconclusive from samples alone: do flag=1 commands write a different offset range, use a
+  different state base, have non-stub checkers more often, or write wider fields? Give the
+  contingency numbers (flag x stub-checker, flag x write-width, flag x offset-band), not anecdotes.
+  If L1 found a consumer, settle it directly from the consumer's use of the +8 word instead.
+  Report "unresolved" if the numbers do not separate — do not narrate a story.
+
+Write L1/L2/L3 results to FINDINGS.md under "Wave 7 — table reachability and command offsets".
+
+================================================================================
+Rules (unchanged):
+  - Write only under research/deep_analysis/. NEVER write to labels/ (that is the DeepSeek
+    labeler's). functions.json, dispatch.json, mmio.json, command_table*.json, av_command_*.json
+    and batches/ are gitignored; commit scripts + FINDINGS + AV_COMMANDS.md, not raw maps. Do NOT
+    rewrite label_batch.py / merge_labels.py / fold_av_names.py or earlier wave scripts.
+  - Every address, id, stride, displacement and bound comes from the bytes — verify, don't guess;
+    mark inferred results low-confidence. If anything contradicts docs/03, docs/06, docs/09, STOP
+    and report.
+  - Make NO firmware patches. The 0x63938454 comp==1 path is a known DMA-overrun hazard — do not
+    touch it.
+  - If L2 produces new unlabeled function targets worth labeling, emit batches/<name>.jsonl in the
+    Wave-1 seven-key schema and touch the .ready marker, then STOP. Do NOT run the DeepSeek labeler
+    or merge — the operator's run_wave.ps1 does that.
+
+Do L1, L2, L3. Commit each with a clear message. Then STOP and print a summary: for L1, which
+reach-mechanism searches ran and exactly what each found (or a bounded negative + ranked
+hypotheses); for L2, the offset-extraction counts and the shared-field findings; for L3, the flag
+contingency numbers and the verdict.
