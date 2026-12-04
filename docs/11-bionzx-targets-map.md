@@ -193,9 +193,10 @@ Each row's ID is the first halfword and its address the trailing word, so e.g. f
 The **width column is the one new lead this table offers.** Of the 23 `DevYcSetter` rows, 11 are
 1-byte and 12 are 2-byte (`A0C`, `A10`, `A18`, `A1A`, `A1C`, `A1E`, `A2C`, `A2E`, `A30`, `A32`,
 `A34`, `A38`); the A6400 donor audit reports `DevYcSetter` registers up to 9-bit (`0x1FF`), which
-can only live in the 2-byte rows. Any Y white-clip/black-clip threshold wider than 8 bits is
-therefore constrained to those 12 registers, which are the better-justified probe set than the
-table as a whole.
+can only live in the 2-byte rows. **If that donor-reported range also applies to A7 III**, any
+Y white-clip/black-clip threshold wider than 8 bits would be constrained to those 12 registers.
+This is a donor-informed hypothesis, not measured A7 III register semantics, and makes those
+rows the better-justified probe set than the table as a whole.
 
 The table maps register addresses to descriptor IDs and widths; it does **not** contain the
 runtime register payloads or semantic labels such as Y-white-clip, black-clip, or
@@ -250,6 +251,243 @@ knee-selection branch, and raising curve entries above 887 can still alter the u
 to the builder's 10-bit limit. Neither has a demonstrated route past the downstream 226 wall;
 the supplied Manual-Max result lowers the case for treating a knee-mode edit as the fix. Changes
 to `.text` setup code revert under `test18`, while runtime EC/YC values in BSS are rebuilt.
+
+### Follow-up: DevYcSetter Table Consumer & 226 Falsification (Wave 31)
+
+This is read-only A7 III FW 4.04 `av-cam.bin` analysis (18,449,784 bytes, SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`). No camera test, firmware
+patch, `.so` patch, or push was performed. The startup and final `bionzx_presearch.py selftest`
+passed. The image base `0x635C6000` is file offset `0x0` (CODE/restored). For every other
+code address below, the file offset is `VA - 0x635C6000` and test18 treats it as CODE
+(restored). File-backed `.rodata` and `.data` addresses are DATA (persistent).
+
+#### Table-first xrefs and consumer
+
+The reproducible xref pass decoded all 112,059 entries in `functions.json` with
+`picxref.analyse(..., want=None)` and retained formed targets inside the DEV span. It found
+exactly one PC-relative formation: `0x63BB2E74` (file `0x5ECE74`; CODE/restored) forms
+`0x63E4656C` (file `0x88056C`; DATA/persistent) at site `0x63BB33E2` (file `0x5ED3E2`;
+CODE/restored). Across all PC-relative bases and their recorded accesses, zero static access
+addresses resolved inside `0x63E4656C..0x63E4696B` (file `0x88056C..0x88096B`; DATA/persistent);
+the one base formation has no direct loads/stores because it passes the pointer to a callback.
+The scan also found zero register-indexed accesses through a base in this span. Of 3,241 raw
+argument-thunk shapes, 312 were retained as real thunks and none forms a target in the span.
+`litmap`'s literal-value index has zero targets inside the span, and
+`litmap.py who-loads 0x63E4656C` (file `0x88056C`; DATA/persistent) returns no literal or
+pool-slot loads. The `gotxref.py resolves 0x63E4656C` query (same table VA, file
+`0x88056C`; DATA/persistent) found zero matching pointer words; a separate
+2-byte-aligned whole-image word scan found zero pointer-like values to any address inside the
+span. A full-function MOVW/MOVT constant-propagation pass, including register copies and
+immediate add/sub, formed zero addresses in the span. The `picxref.py`, `litmap.py`, and
+`gotxref.py` selftests passed. These are full-function/image scans, not a disassembly window
+around the table.
+
+`0x63BB2E74` (file `0x5ECE74`; CODE/restored) selects a callback by mode. Its mode-1 caller
+`0x63BB41F4` (file `0x5EE1F4`; CODE/restored) passes the table base to
+`0x63BB4158` (file `0x5EE158`; CODE/restored). That routine walks records sequentially in
+8-byte increments, stops when the first width byte at row+2 is zero, and has a maximum walk of
+`0x2000` bytes. It reads the descriptor ID from row+0/+1, the width from row+2/+3, and the
+device address from row+4. It formats the row into an output buffer through
+`0x63AD48CC` (file `0x50E8CC`; CODE/restored); the companion byte serializer
+`0x63DBEF70` (file `0x7F8F70`; CODE/restored) copies exactly `width_bytes` bytes from the
+address field in reverse byte order. Width therefore controls formatting and serialized byte
+count. It does not select a 1-, 2-, or 4-byte MMIO store. There is no descriptor-ID search, no
+binary search, no `id - 0x0FD9` index, and no payload mask or saturation in this consumer.
+
+The common callback at `0x63ACD120` (file `0x507120`; CODE/restored) is a virtual dispatch
+wrapper. The `DevYcSetter` vtable entry resolves to `0x63CE0540` (file `0x71A540`;
+CODE/restored), whose body returns zero. Neither function is the table's register writer.
+
+#### Row layout and descriptor-shaped constant callers
+
+The A7 III file-backed table spans `0x63E4656C..0x63E4696B` (file
+`0x88056C..0x88096B`; `.rodata`, DATA/persistent), with 128 contiguous 8-byte rows. Its
+layout is **`{ u16 descriptor_id, u16 width_bytes, u32 device_addr }`, little-endian**. The
+proof is twofold: all-zero 8-byte delimiter rows at `0x63E46564` (file `0x880564`;
+.rodata, DATA/persistent) and `0x63E4696C` (file `0x88096C`; .rodata, DATA/persistent),
+and the consumer above independently reads fields at
+offsets +0, +2, and +4. This corrects the earlier Wave 30 field-order error. The IDs run
+`0x0FD9..0x1058` and device addresses run `0xF3015A00..0xF3015BA4`. Device addresses are
+MMIO values, not firmware VAs, so their file offset is N/A.
+
+The first 23 rows / next 4 rows at `0x63E4656C..0x63E46623` (file
+`0x88056C..0x880623`; .rodata, DATA/persistent) and `0x63E46624..0x63E46643` (file
+`0x880624..0x880643`; .rodata, DATA/persistent) match the A6400 donor audit's DevYcSetter /
+DevYcpSetter counts; that class split is **a donor-derived hypothesis**, not a boundary or class
+assignment measured in A7 III. The A7 III rows are contiguous with no delimiter at row 23 or 27.
+The A6400 donor audit also reports values through `0x1FF`; that motivates checking the 12 A7 III
+width-2 rows listed in Wave 30, but it does not establish their A7 III meaning.
+
+A full-function Capstone scan found 37 raw immediate instructions whose decoded value fell in
+`0x0FD9..0x0FF3`. Most are `0xFE0` address arithmetic, bit masks, or logger arguments. After
+checking operand roles, these are the descriptor-shaped ID/value cases:
+
+| ID | Resolved A7 III row | Code site and test18 class | Value and source |
+|---|---|---|---|
+| `0x0FDC` | MMIO `0xF3015A06`, width 1 | `0x635CD30A (file 0x730A; CODE/restored)`, in `0x635CD1B0 (file 0x71B0; CODE/restored)` | Runtime `u16` copied from the selected input record at `param_2 + index*0x24 + 0x20`; the ID and value are stored next to each other in an internal record. No constant payload. |
+| `0x0FF0` | MMIO `0xF3015A40`, width 1 | `0x638B9B32 (file 0x2F3B32; CODE/restored)` and `0x638B9B62 (file 0x2F3B62; CODE/restored)` | These are getter returns: they output the ID and return a runtime global/config value. They do not call the table consumer or write MMIO. |
+| `0x0FF2` | MMIO `0xF3015A48`, width 2 | Calls at `0x63A89310 (file 0x4C3310; CODE/restored)` and `0x63A8960E (file 0x4C360E; CODE/restored)` to helper `0x63A88FB8 (file 0x4C2FB8; CODE/restored)` | The helper records the ID in per-device state. The adjacent payload is built from runtime input-structure fields and computed parameters; no literal near the candidate codes is passed with the ID. |
+
+The Movie-closure immediate `0x0FE8` at `0x63DBB8AC (file 0x7F58AC; CODE/restored)`
+is returned by a mode selector at `0x63DBB83A (file 0x7F583A; CODE/restored)`; it is not
+passed to a DEV writer. Other raw matches include `0x0FE3`/`0x0FF3` logger codes,
+`0x0FE7`/`0x0FEB` bit masks, and `0x0FF0` bit-mask/address-offset arithmetic. No
+constant-ID caller was found that pairs one of these IDs with a value near 226, 235, 904, or
+`0x1FF` at the DEV table consumer.
+
+#### Counted `Y = 226` candidate search
+
+For one nominal Q7 model, `Y = 8 + floor((C >> 2) * 136 / 128)` reaches 226 for
+`C = 820..827`. If scaling is done before the shift as
+`Y = 8 + floor(C * 136 / 512)`, the integer preimage is `C = 821..824`. These are search
+models only: the mapped YC setup stores offset 8/gain 136 as parameters and does not prove that
+either expression is the final pixel transform. The scan therefore includes the union
+`820..827`, plus the required 8-bit values 226/227/235/240, the legal-range 10-bit codes
+902..908, S-Log3 ceiling 887, and 9-bit markers 450/511.
+
+The Thumb scan decoded 2,868,087 instructions from 112,059 known function extents. It counted
+MOVW, Thumb MOV/MOVS imm8, CMP imm8, MVN operand immediates, and 32-bit MOV.W modified-immediate
+forms separately. For MVN it also counted the complemented result truncated to 8, 9, and 10 bits.
+Every MVN operand-equals-candidate count below is zero; the result columns preserve the
+complement-encoding check.
+
+| Candidate | MOVW | MOV/MOVS imm8 | CMP imm8 | MVN operand | MOV.W | MVN result low 8/9/10 |
+|---|---:|---:|---:|---:|---:|---|
+| `0xE2` (226) | 0 | 27 | 5 | 0 | 0 | 15 / 0 / 0 |
+| `0xE3` (227) | 0 | 31 | 4 | 0 | 0 | 8 / 0 / 0 |
+| `0xEB` (235) | 0 | 23 | 3 | 0 | 0 | 35 / 0 / 0 |
+| `0xF0` (240) | 0 | 232 | 83 | 0 | 6 | 15 / 0 / 0 |
+| `0x386` (902) | 11 | 0 | 0 | 0 | 0 | 0 / 0 / 1 |
+| `0x387` (903) | 7 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x388` (904) | 0 | 0 | 0 | 0 | 4 | 0 / 0 / 2 |
+| `0x389` (905) | 6 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x38A` (906) | 9 | 0 | 0 | 0 | 0 | 0 / 0 / 2 |
+| `0x38B` (907) | 12 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x38C` (908) | 0 | 0 | 0 | 0 | 6 | 0 / 0 / 0 |
+| `0x377` (887) | 3 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x1C2` (450) | 0 | 0 | 0 | 0 | 15 | 0 / 0 / 0 |
+| `0x1FF` (511) | 80 | 0 | 0 | 0 | 0 | 0 / 258 / 1 |
+| `0x334` (820) | 0 | 0 | 0 | 0 | 8 | 0 / 0 / 0 |
+| `0x335` (821) | 8 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x336` (822) | 4 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x337` (823) | 7 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x338` (824) | 0 | 0 | 0 | 0 | 12 | 0 / 0 / 4 |
+| `0x339` (825) | 12 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x33A` (826) | 6 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| `0x33B` (827) | 5 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+
+Data counts use raw bytes and little-endian halfwords aligned to even file offsets. The gate at
+`0x63E45868..0x63E458E7` (file `0x87F868..0x87F8E7`; `.rodata`, DATA/persistent; 32
+`u32` entries), and the direct halfwords/bytes in the S-Log3 record at
+`0x63E7D90C..0x63E7D9E5` (file `0x8B790C..0x8B79E5`; `.rodata`, DATA/persistent; 109
+`u16` entries) each had zero direct candidate hits. The DEV map at
+`0x63E4656C..0x63E4696B` (file `0x88056C..0x88096B`; `.rodata`, DATA/persistent) and the
+mapped EC parameter tables had the following counts. EC-parameter totals include the explicit
+tables listed immediately after the count table; byte counts are not applicable for values above
+`0xFF`. Whole-image counts are the denominator over all 18,449,784 file bytes.
+
+| Candidate | DEV byte/u16 | EC parameter byte/u16 | Whole image byte/u16 | S-Log3 Q6 halfwords in record / whole image |
+|---|---:|---:|---:|---:|
+| `0xE2` | 1 / 0 | 91 / 0 | 13,071 / 810 | 0 / 77 |
+| `0xE3` | 1 / 0 | 82 / 1 | 20,723 / 565 | 0 / 44 |
+| `0xEB` | 1 / 0 | 92 / 0 | 32,751 / 1,003 | 0 / 30 |
+| `0xF0` | 2 / 0 | 93 / 0 | 146,833 / 708 | 0 / 83 |
+| `0x386` | — / 0 | — / 0 | — / 50 | 0 / 40 |
+| `0x387` | — / 0 | — / 0 | — / 44 | 0 / 28 |
+| `0x388` | — / 0 | — / 1 | — / 88 | 0 / 86 |
+| `0x389` | — / 0 | — / 0 | — / 52 | 0 / 35 |
+| `0x38A` | — / 0 | — / 0 | — / 59 | 0 / 69 |
+| `0x38B` | — / 0 | — / 0 | — / 29 | 0 / 24 |
+| `0x38C` | — / 0 | — / 1 | — / 95 | 0 / 24 |
+| `0x377` | — / 0 | — / 0 | — / 21 | 0 / 13 |
+| `0x1C2` | — / 0 | — / 0 | — / 195 | 0 / 357 |
+| `0x1FF` | — / 0 | — / 0 | — / 129 | 0 / 663 |
+| `0x334` | — / 0 | — / 1 | — / 86 | 0 / 54 |
+| `0x335` | — / 0 | — / 0 | — / 40 | 0 / 14 |
+| `0x336` | — / 0 | — / 0 | — / 59 | 0 / 16 |
+| `0x337` | — / 0 | — / 0 | — / 123 | 0 / 24 |
+| `0x338` | — / 0 | — / 0 | — / 201 | 0 / 46 |
+| `0x339` | — / 0 | — / 0 | — / 28 | 0 / 13 |
+| `0x33A` | — / 0 | — / 0 | — / 34 | 0 / 12 |
+| `0x33B` | — / 0 | — / 0 | — / 32 | 0 / 13 |
+
+The EC-parameter count covers these measured file-backed tables. Each row layout is stated so
+the count can be repeated: the master gamma vector at `0x647293A0..0x647294BF` (file
+`0x11633A0..0x11634BF`; `.data`, DATA/persistent) is 72 little-endian `u32` pointers; the
+BlackGamma vectors at `0x64729364..0x6472939B` (file `0x1163364..0x116339B`; `.data`,
+DATA/persistent) and `0x647294C0..0x647294DB` (file `0x11634C0..0x11634DB`; `.data`,
+DATA/persistent) are respectively 14 and 7 little-endian `u32` pointers. Their 14 unique
+targets are 1025-entry little-endian `u16` curves (0x802 bytes each, `.rodata`,
+DATA/persistent):
+
+| Curve VA range | File-offset range | Layout / persistence |
+|---|---|---|
+| `0x63E7BF52..0x63E7C753` | `0x8B5F52..0x8B6753` | 1025 `u16` LE; DATA/persistent |
+| `0x63E7C82E..0x63E7D02F` | `0x8B682E..0x8B702F` | 1025 `u16` LE; DATA/persistent |
+| `0x63E7D10A..0x63E7D90B` | `0x8B710A..0x8B790B` | 1025 `u16` LE; DATA/persistent |
+| `0x63E7D9E6..0x63E7E1E7` | `0x8B79E6..0x8B81E7` | 1025 `u16` LE; DATA/persistent |
+| `0x63E7E39C..0x63E7EB9D` | `0x8B839C..0x8B8B9D` | 1025 `u16` LE; DATA/persistent |
+| `0x63E7ED52..0x63E7F553` | `0x8B8D52..0x8B9553` | 1025 `u16` LE; DATA/persistent |
+| `0x63E7FA70..0x63E80271` | `0x8B9A70..0x8BA271` | 1025 `u16` LE; DATA/persistent |
+| `0x63E80426..0x63E80C27` | `0x8BA426..0x8BAC27` | 1025 `u16` LE; DATA/persistent |
+| `0x63E80E9C..0x63E8169D` | `0x8BAE9C..0x8BB69D` | 1025 `u16` LE; DATA/persistent |
+| `0x63E81A06..0x63E82207` | `0x8BBA06..0x8BC207` | 1025 `u16` LE; DATA/persistent |
+| `0x63E82C40..0x63E83441` | `0x8BCC40..0x8BD441` | 1025 `u16` LE; DATA/persistent |
+| `0x63E83442..0x63E83C43` | `0x8BD442..0x8BDC43` | 1025 `u16` LE; DATA/persistent |
+| `0x63E83DF8..0x63E845F9` | `0x8BDDF8..0x8BE5F9` | 1025 `u16` LE; DATA/persistent |
+| `0x63E845FA..0x63E84DFB` | `0x8BE5FA..0x8BEDFB` | 1025 `u16` LE; DATA/persistent |
+
+The other EC parameter clusters included in the count are the `PP_GammaType` map at
+`0x63F8A8D0..0x63F8A917` (file `0x9C48D0..0x9C4917`; `.rodata`, DATA/persistent; 36
+two-byte rows, each two `u8` selectors), and nine-entry little-endian `u16` segment-start and
+segment-width arrays at `0x63E7BE80..0x63E7BE91` (file `0x8B5E80..0x8B5E91`) and
+`0x63E7BC2A..0x63E7BC3B` (file `0x8B5C2A..0x8B5C3B`), both `.rodata` DATA/persistent.
+
+The nonzero aligned halfword hits inside the EC parameter tables are not an ID/register/value
+pair: 227 at `0x63E7FA76` (file `0x8B9A76`; DATA/persistent; curve
+`0x63E7FA70`, file `0x8B9A70`, DATA/persistent, entry 3), 904 at `0x63E846A6` (file
+`0x8BE6A6`; DATA/persistent; curve `0x63E845FA`, file `0x8BE5FA`, DATA/persistent,
+entry 86), 908 at `0x63E7E3D6` (file `0x8B83D6`; DATA/persistent; curve
+`0x63E7E39C`, file `0x8B839C`, DATA/persistent, entry 29), and 820 at
+`0x63E7FA86` (file `0x8B9A86`; DATA/persistent; curve `0x63E7FA70`, file
+`0x8B9A70`, DATA/persistent, entry 11). These are values in the mapped BlackGamma
+curves; the scan did not find them in the S-Log3 Q6 record, whose `candidate * 64` counts are
+zero for every candidate. The byte matches E2/E3/EB/F0 in the DEV map include low bytes of
+descriptor IDs (for example, FE2/FE3/FEB/FF0), not YC payloads.
+
+**Falsification result:** the exhaustive immediate and mapped-data search found no identified
+DEV payload or named luma limit at 226/235/904/511. It did find unrelated immediate uses and
+four exact BlackGamma-curve halfword values, listed above. The S-Log3 Q6 record and gate have
+zero direct hits; the DEV rows have zero candidate halfwords. Because the search contains
+positive numerical coincidences, and dynamic arithmetic or indirect hardware dispatch can
+apply a clamp without a literal threshold, this is not a software-wide exclusion. The 226
+control remains unresolved.
+
+#### ISP tags 0x78EB..0x7920 and PP8 path
+
+The Movie direct-call closure was formed from roots `0x63BB5B08` (file `0x5EFB08`;
+CODE/restored) and `0x63BB7098` (file `0x5F1098`; CODE/restored), using direct
+`functions.json` callee edges; it contains 828 functions. It reaches neither
+`0x63BCD014` (file `0x607014`; CODE/restored), `0x63BCCE84` (file `0x606E84`;
+CODE/restored), nor the tag writers listed below. Therefore no tag group is proven written on
+the Movie PP8 gamma-1F path by this graph. Indirect callbacks and runtime registrations remain
+outside this direct-call result.
+
+| Tag group | A7 III code evidence (file offset; test18) | Payload class from the code | PP8 gamma 1F Movie path |
+|---|---|---|---|
+| `0x7807/0x7808/0x780A` | `0x63BAE984` (file `0x5E8984`; CODE/restored), reached through `0x63BCCE84` | 96-point primary/secondary gamma curve payload | Not proven in the direct Movie closure |
+| `0x78A0..0x78A1` and `0x78C0..0x78DF` | `0x639AC1A8` (file `0x3E61A8`; CODE/restored) and `0x639AC374` (file `0x3E6374`; CODE/restored) | 34-value runtime parameter/coefficient block; its source does not prove a matrix or curve | Not proven |
+| `0x78B0..0x78BF` | `0x639AAC08` (file `0x3E4C08`; CODE/restored) and `0x639AACE8` (file `0x3E4CE8`; CODE/restored) | 16 runtime values; matrix-like coefficients are possible, but the semantic type is unresolved | Not proven |
+| `0x78EB..0x78EF` | `0x63BCD014` (file `0x607014`; CODE/restored) | Enable/mode fields plus a gain percentage: 78EC is `(uVar10 * 100) >> 8`; 78EE selects 0/10/30/50/70/90 and 78EF selects a mode | Not proven |
+| `0x78F7..0x7920` | `0x63BCD014` (file `0x607014`; CODE/restored) | Mixed parameter and limit block. Tags 7909 and 790C receive values bounded to 0..0x400; nearby generated fields are bounded to 0..0x400 and 0x3CF..0x800. Tag 7920 receives an interpolation from runtime values at object offsets +0x38..+0x44 using input +0x92. This is the clearest mapped limit evidence, but it is not named as a Y clip. | Not proven |
+| `0x794A/0x794B` | `0x639AB930` (file `0x3E5930`; CODE/restored) and `0x639AB8C8` (file `0x3E58C8`; CODE/restored) | 794A is a runtime range/mode flag; 794B is a runtime-derived parameter. Neither is shown as a curve or matrix. | Not proven |
+
+The direct callers of `0x63BCD014` are `0x6391D99C` (file `0x35799C`; CODE/restored)
+and `0x63D3D15A` (file `0x77715A`; CODE/restored). Its curve helper `0x63BCCE84` is
+also called by `0x63BCCFD4` (file `0x606FD4`; CODE/restored). This establishes a useful
+parameter-limit path, not a PP8 connection. DATA-only persistence does not apply to these code
+calculations; test18 restores their CODE bytes. No named Y-white-clip tag or exact 226 limit was
+identified.
 
 ## 2. `movie_bitrate` / HD 50→100M — **MAPPED (STATIC, DATA TABLE)**
 

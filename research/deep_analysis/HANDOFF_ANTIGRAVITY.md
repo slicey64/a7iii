@@ -9,7 +9,7 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after waves 26a/26b/26c/26d, 28, 29, and 30.** Wave 25 added `vdispatch.py` (§5.9) and its audit
+> **Updated after waves 26a/26b/26c/26d, 28, 29, 30, and 31.** Wave 25 added `vdispatch.py` (§5.9) and its audit
 > withdrew two nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added
 > gate 8, and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only
 > camera follow-up. **Wave 28 is done (`FINDINGS.md`):** live `dump` reads on 4.04 measured
@@ -35,16 +35,32 @@ This document is self-contained: assume no access to the conversation that produ
 > reports only an assumed `201→221` estimate, not a measured MP4 maximum; tested Arrivederci adds
 > a separate ARRI curve and B8 matrix without a reported Y ceiling.
 > **Wave 30 is done (`docs/11` §1, `FINDINGS.md`):** the supplied PP8 Manual Knee/Point=max/Slope=+5
-> clip retains the `Y=226` wall. Static mapping associates the first 23 `.rodata` DEV/PQD0 address
-> rows (`0x63E4656C`, file offset `0x88056C`) with `DevYcSetter` registers `0xF3015A00..A38`, and
-> the next four with `DevYcpSetter` registers `0xF3015A40..A4A`; register semantics and the PP8
-> caller remain unverified. **Row layout corrected post-review:** rows are
-> `{u16 id, u16 width, u32 addr}`, giving IDs `0x0FD9..0x0FEF` / `0x0FF0..0x0FF3`; the block is 128
-> contiguous rows to `0xF3015BA4` with no boundary at row 23, and 12 of the 23 `DevYcSetter` rows
-> are 2-byte registers — the only rows that can hold the donor's 9-bit (`0x1FF`) values. EC getters serialize fields into output buffers, while ISP descriptor
-> tags include other unresolved blocks (`0x78EB..0x7920`). No exact clip value or DATA-only bypass
-> was identified; the register table is persistent `.rodata` address metadata, not a clip payload.
+> clip retains the `Y=226` wall. Wave 31 measures a contiguous 128-row DEV map at `0x63E4656C`
+> (file `0x88056C`; `.rodata`, DATA/persistent), with layout
+> `{u16 descriptor_id, u16 width_bytes, u32 device_addr}` little-endian. All-zero 8-byte
+> delimiters and the consumer's +0/+2/+4 field reads establish that order. IDs span
+> `0x0FD9..0x1058`; there is no row-23/27 divider. The first 23 / next 4 class grouping matches
+> A6400 donor counts only and is not measured A7 III class metadata. The sole table-base
+> formation found is in `0x63BB2E74` (file `0x5ECE74`; CODE/restored); its callback consumer
+> `0x63BB4158` (file `0x5EE158`; CODE/restored) serializes rows and does not write MMIO. No
+> other static PIC access resolves into the table span; literal, GOT-pointer, whole-image
+> pointer-word, and MOVW/MOVT construction scans found no additional table reference.
+> No constant-ID caller pairs the map with a 226/235/904/`0x1FF` payload. Counted Thumb-immediate,
+> mapped-table and whole-image searches found no named clip threshold; the exact counts and
+> unrelated BlackGamma curve hits are in `docs/11`. The direct Movie closure does not reach the
+> mapped ISP writers. `0x63BCD014` (file `0x607014`; CODE/restored) includes 0..`0x400`
+> parameter limits, but no PP8 link or
+> named Y-clip role is proven. The clamp remains unresolved; no DATA-only bypass is verified.
 > Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remains a separate open audit.
+
+> **Wave 31 — DevYcSetter consumer, counted Y=226 search, and ISP tags:** full-function
+> `picxref.py` formed the table base once, and decompilation identified only a serialized
+> descriptor walk. The data search found exact BlackGamma samples 227, 904, 908, and 820, whose
+> table locations and row layouts are recorded with offsets and persistence labels in `docs/11`.
+> Gate and S-Log3 candidate counts were zero; dynamic arithmetic and indirect dispatch remain
+> possible, so this search does not exclude a software clamp. Tag groups `0x78EB..0x78EF` and
+> `0x78F7..0x7920` are mapped, including limits on tags 7909/790C, but the Movie PP8 gamma-1F
+> direct-call closure does not reach those writers.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built
