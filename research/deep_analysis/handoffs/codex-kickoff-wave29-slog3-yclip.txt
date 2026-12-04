@@ -1,0 +1,62 @@
+# CODEX KICKOFF — Wave 29: `slog3_ext` Downstream `Y = 226` Ceiling (`av-cam.bin` 4.04 vs `ivica00/bionz-x-research`)
+
+Read-only reverse engineering ONLY on A7 III (`ILCE-7M3`) FW 4.04 `av-cam.bin` (`BASE = 0x635C6000`, `GOT = 0x647538B4`). NO `.so`/camera patches, NO `git push`.
+
+## Goal
+Explain **what downstream mechanism caps `S-Log3` (`PP8`, `gamma 0x1f`) movie luma at `Y = 226` (`224` on stock)** even after extending `.rodata` EC LUT `0x63e7d90c` (`[65..95]` at `0x63e7d98e`), and determine whether a **DATA-only** (`.rodata`/`.data`, persistent under `test18`) fix exists to unlock highlights above `Y = 226` — matching **both** our A7 III findings and **`https://github.com/ivica00/bionz-x-research`** (`slog3_ext` / `Arrivederci` / `EC` / `YC` / `Imola`).
+
+## Empirical Camera Ground Truth (Already Verified — Do Not Re-Test)
+All three clips are `3840x2160` `yuvj420p` (`PP8`, `CaptureGammaEquation="s-log3-cine"`, `CaptureColorPrimaries="s-gamut3-cine"`, `CodingEquations="rec709"`, `1/100`):
+1. **`C0182.MP4` (`STOCK`, `[87..95] = 0xc8c0 = 803*64`, `ISO 2000`):**
+   - `222`: `0.711%`, `223`: `2.166%`, **`Y = 224`: `14.402%` (`28,669,628` px — brick wall)**, `225`: `0.052%`.
+2. **`C0180.MP4` (`SLOG3_EXT`, `M3K3_20261204T174148Z_apply`, `[65..95] = 672..887` Q6, `ISO 800`):**
+   - Smooth through `223` (`0.217%`), `224` (`0.235%`), `225` (`0.845%`), then **hard cliff at `Y = 226` (`5.314%`, `13,223,338` px)**, `227`: `0.038%`.
+3. **`C0181.MP4` (`SLOG3_EXT`, same patch, `ISO 2000`):**
+   - Smooth through `223` (`0.258%`), `224` (`0.328%`), `225` (`0.414%`), then **hard cliff at `Y = 226` (`5.779%`, `10,066,769` px)**, `227`: `0.033%`.
+4. **Why sensor clipping is ruled out:** Colored highlights (`U,V ~ (112–114, 130)` in `C0180` vs `(125–128, 130)` in `C0181`) stop at the exact same `Y = 226` value across `+1.33 EV` ISO change -> **post-RGB luma (`Y`), EC/YC knee/white-clip, or encoder range clamp**.
+
+## A7 III Findings Already Mapped (Start Here, Do Not Re-Derive)
+Read `docs/11-bionzx-targets-map.md` (§1), `docs/08-mod-portability-triage.md`, and `research/aic_uncompressed_1080p/BIONZX_COMPARISON_2026-12-01.md`.
+Key sites already located in `av-cam.bin` (4.04):
+- **S-Log3 EC LUT:** `0x63e7d90c..0x63e7d9e5` via `0x6472949c` (`GOT+0x6e24` -> `0x647293a0[0x1f*2+1]`).
+- **`0x63bae984` (`EC_GammaPack`) <- `0x63bcce84`:** Calls `0x63bae268` + `0x63bae934` and packs `96` `(X, Y)` pairs into ISP descriptor `0x7807`/`0x7808`/`0x780a` (`0x63d25ab4`), plus has a secondary loop (`0x63baed0c` jump table for `r7 = 0..[sp+0xf]-1` writing `+0x6c0`/`+0x8c0`).
+- **`YKNEE/EC_YCSetUp.cpp` (`0x63bc8158`) & caller (`0x63bc85d0`):**
+  - For `gamma == 0x1f` (with PP on), `0x63bc8650` sets `r6 = 8` (stored at `[ec+0x5a6]` and `[r4+0x17]`).
+  - `EC_YCSetUp` sets `r5 = 0x400` (`1.0x`), computes `r4 = 0x3fc00 / 0xef = 1092` (`255/239 = 1.0669x`) when `0x63dbe0b4 == 0`, returning `sb = 136` (`0x88`, stored at `[ec+0x5a7]` and `[r4+0x18]`).
+  - Note: `803/4 * (255/239) + 8 ≈ 222` (near stock `Y=224`), while `887/4 * (255/239) + 8 ≈ 245` (yet live video stops at `Y=226`).
+- **`YKNEE/EC_YCYKnee.cpp` (`0x63bc8910`) & caller (`0x63bc7fd4` <- `0x63bb5c6a`, `0x63bb5fac`, `0x63bb7250`, `0x63dc049a`, `0x63dc065a`):**
+  - `0x63e45868[0x1f] == 0` -> when `PP_KneeMode == 0` (`Auto`, default in `PP8`), `0x63bc8c9c` forces `KneePoint = 0x50` (`80`), `KneeSlope = 0x40` (`64`) into `[ec+0x163c..0x163d]` and `[r4+0x15..0x16]`.
+  - Downstream after `0x63bc7fd4`: `0x63bb7260 -> 0x63b62fc4` and `0x63bb7282 -> 0x63bc5298`.
+
+## Mandatory Upstream Cross-Check (`ivica00/bionz-x-research`)
+1. Inspect `/tmp/bionz-x-research` (cloned by the runner script, or check if present):
+   - Compare **every** patch, table, register, and constant in `mods/slog3_ext`, `mods/arrivederci`, `mods/arri_isp`, `evidence/`, and docs (e.g., A6400 EC curve `0x63E3C9D8`, any second curve/clipper/white-clip/knee/YC/color-matrix table or B8/Imola setup, and any known `803` / `887` / `940` / `224` / `226` / `94%` / `100%` / `109%` limit!).
+   - Verify whether upstream `slog3_ext` / `Arrivederci` also modifies **YC setup, Knee, Y clip, B8/Color Matrix, `EC_YCYKnee`, or `0x63e7d90c` values beyond `887`**, or how upstream handles A6400's 8-bit `Y` ceiling vs A7 III!
+
+## Startup & Decompilation Commands
+```bash
+/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+bash research/deep_analysis/scripts/ghidra_decomp.sh /tmp/decomp_wave29_ec.c \
+  0x63bae984 0x63bae934 0x63bad61c 0x63bcce84 \
+  0x63bc7fd4 0x63bc8158 0x63bc840c 0x63bc85d0 0x63bc86e4 0x63bc87d4 0x63bc8824 0x63bc8910 \
+  0x63b62fc4 0x63bc5298
+```
+
+## Target Investigation Checklist
+1. **Upstream diff (`ivica00/bionz-x-research`):** Document all `slog3_ext` + `Arrivederci` patch sites/tables/formulas from `/tmp/bionz-x-research` and map their exact A7 III FW 4.04 equivalents in `av-cam.bin`. Specifically check:
+   - What exact Q6 values `slog3_ext` writes on A6400 (does it go up to `940`/`1023` or `887`?), and what max 8-bit MP4 `Y` value it produces there.
+   - Whether upstream changes `EC_YCSetUp`, `EC_YCYKnee`, B8/3x3 color matrices, `gamma 0x1f` gain/offset, or any ISP white-clip / YC clip register/table.
+2. **Trace why `STOCK = 224` and `SLOG3_EXT = 226` on A7 III:**
+   - Decompile `0x63bc8158` (`EC_YCSetUp`), `0x63bc85d0`, `0x63bc8910` (`EC_YCYKnee`), `0x63bc7fd4`, `0x63b62fc4`, `0x63bc5298`, plus check what reads `[r4+0x0e..0x18]` / `[ec+0x1630..0x163d]` / `[ec+0x5a0..0x5a9]` (verify the base global VA via `litmap.json` / GOT!).
+   - Check `0x63baed0c` secondary curves in `0x63bae984` (and `0x63d25ab4` ISP tags `0x7807`/`0x7808`/`0x780a` + nearby ISP YC/clip tag IDs `0x78xx`!).
+   - Check the **YCbCr matrix / color-matrix / ISP YC clip / Knee / Imola input/output luma clamp** (`0xe0` = 224, `0xe2` = 226, `0x380` = 896, `0x388` = 904, `0x5a0`, `0xeb` = 235, `0xdb` = 219, `0x3fc`, `0x3ff`, `0x50` KneePoint / `0x40` KneeSlope) in `av-cam.bin`.
+   - Answer cleanly:
+     - **Q1:** Why did stock `803` land at `Y = 224` in `C0182.MP4` instead of `201`? (Verify the exact arithmetic path: `EC_YCSetUp` gain/offset, RGB->YCbCr matrix, or secondary curve/scaler.)
+     - **Q2:** What exact block/register/table clamped `SLOG3_EXT` (`887`) hard at `Y = 226` across `C0180` & `C0181`?
+     - **Q3:** Could pushing `[65..95]` higher (`> 887`, e.g. `~940–1023`), changing `EC_YCYKnee` / `0x63e45868` / `.rodata` color-matrix / `.rodata` YC clip tables, or modifying another `.rodata`/`.data` table bypass `Y = 226` **without** `.text` patches (which revert under `test18`)? Give an explicit **DATA-vs-CODE persistence verdict** for every candidate lever.
+
+## Deliverables & Local Commit Protocol
+1. Write all static findings cleanly into `docs/11-bionzx-targets-map.md` (add `### Follow-up: Y = 226 Ceiling & Upstream Diff (Wave 29)` under `§1`) and append Wave 29 to `research/deep_analysis/FINDINGS.md`.
+2. Update the top summary banner in `research/deep_analysis/HANDOFF_ANTIGRAVITY.md`.
+3. Re-run `/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest`.
+4. Commit **locally** on branch `deep-analysis` ONLY (`NO git push`, `NO` `.json`/binary build outputs inside the repo). Keep intermediate `.c`/clone files in `/tmp`.
