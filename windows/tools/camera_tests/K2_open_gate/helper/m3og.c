@@ -699,6 +699,113 @@ static void dump_camlogs(void)
     dump_camlog("camlog_first", CAMLOG_FIRST_PHYS, CAMLOG_FIRST_SIZE);
     dump_camlog("camlog_last", CAMLOG_LAST_PHYS, CAMLOG_LAST_SIZE);
 }
+
+/* Wave 28: read-only scan for live/retained sfmc_enc_timing instances (vptr 0x646a8648) and validate via
+ * 0x636b12e4 signature fields (+0x1f8/+0x200 both 0x50 or 0x20, +0x1f9/+0x1fa/+0x1fb, +0x39c/+0x3a0/+0x3a4,
+ * +0x2b8 copy) before reporting +0x1f4 (fileformat). */
+#define SFMC_TIMING_VPTR 0x646a8648u
+#define SFMC_SINGLETON_VA 0x641ae8a4u
+#define SFMC_TIMING_IN_COMP 0x1ce8u
+
+static void inspect_timing_hit(u32 phys, int shown, int *sig_pass, int *sig_fail)
+{
+    static u8 obj[0x3b0];
+    if (!mem_rd(phys, obj, sizeof obj)) {
+        if (shown) { ps("hit phys "); px(phys); ps(" READ FAILED\n"); }
+        (*sig_fail)++;
+        return;
+    }
+    u32 vptr = le32(obj);
+    u32 ff = le32(obj + 0x1f4);
+    u8 b1f8 = obj[0x1f8], b1f9 = obj[0x1f9], b1fa = obj[0x1fa], b1fb = obj[0x1fb], b200 = obj[0x200];
+    u32 w39c = le32(obj + 0x39c), w3a0 = le32(obj + 0x3a0);
+    u8 b3a4 = obj[0x3a4];
+    u32 w = (u32)obj[0x2b8 + 0x38] | ((u32)obj[0x2b8 + 0x39] << 8);
+    u32 h = (u32)obj[0x2b8 + 0x3a] | ((u32)obj[0x2b8 + 0x3b] << 8);
+    u32 fps = (u32)obj[0x2b8 + 0x4e] | ((u32)obj[0x2b8 + 0x4f] << 8);
+    u8 codec = obj[0x2b8 + 0x42];
+    u8 src48 = obj[0x2b8 + 0x48], src34 = obj[0x2b8 + 0x34];
+    int sig_ok = (vptr == SFMC_TIMING_VPTR) && (b1f8 == 0x50u || b1f8 == 0x20u) && (b1f8 == b200);
+    u8 exp_1f8 = (ff >= 6u && ff <= 8u) ? 0x50u : 0x20u;
+    int xcheck = sig_ok && (ff <= 0xffu) && (b1f8 == exp_1f8) && (w39c == src48) && (w3a0 == src34);
+    if (sig_ok) (*sig_pass)++; else (*sig_fail)++;
+    if (!shown && !sig_ok) return;
+    ps("hit phys "); px(phys);
+    ps(" comp_phys "); px(phys - 0x6b0u);
+    ps(" fileformat "); px(ff);
+    ps(" f1f8 "); phex(b1f8, 2); ps(" f200 "); phex(b200, 2);
+    ps(" f1f9 "); phex(b1f9, 2); ps(" f1fa "); phex(b1fa, 2); ps(" f1fb "); phex(b1fb, 2);
+    ps(" w39c "); px(w39c); ps(" w3a0 "); px(w3a0); ps(" b3a4 "); phex(b3a4, 2);
+    ps(" w "); pdec(w); ps(" h "); pdec(h); ps(" fps "); pdec(fps);
+    ps(" codec "); phex(codec, 2); ps(" src48 "); phex(src48, 2); ps(" src34 "); phex(src34, 2);
+    ps(" sig "); ps(sig_ok ? "PASS" : "FAIL");
+    ps(" xcheck "); ps(xcheck ? "PASS" : "FAIL");
+    nl();
+}
+
+static void scan_vptr_range(const char *tag, u32 start, u32 end_excl, int *hits, int *sig_pass, int *sig_fail, int *fail_shown)
+{
+    u32 rhits = 0, rerrs = 0;
+    for (u32 addr = start; addr < end_excl; addr += FILE_CAP) {
+        u32 n = end_excl - addr;
+        if (n > FILE_CAP) n = FILE_CAP;
+        if (!mem_rd(addr, fbuf, n)) {
+            rerrs++;
+            continue;
+        }
+        for (u32 off = 0; off + 4u <= n; off += 4u) {
+            if (le32(fbuf + off) == SFMC_TIMING_VPTR) {
+                int show = (*fail_shown < 8);
+                int prev_fail = *sig_fail;
+                (*hits)++;
+                rhits++;
+                inspect_timing_hit(addr + off, show, sig_pass, sig_fail);
+                if (*sig_fail > prev_fail && show) (*fail_shown)++;
+            }
+        }
+    }
+    ps("scan "); ps(tag); ps(" "); px(start); ps(".."); px(end_excl);
+    ps(" hits "); pdec(rhits); ps(" errs "); pdec(rerrs); nl();
+}
+
+static void dump_sfmc_enc_timing(void)
+{
+    u8 sbuf[28];
+    ps("== sfmc_enc_timing\n");
+    int hits = 0, sig_pass = 0, sig_fail = 0, fail_shown = 0;
+    if (mem_rd(SFMC_SINGLETON_VA - PHYS_DELTA, sbuf, sizeof sbuf)) {
+        ps("singleton va "); px(SFMC_SINGLETON_VA);
+        for (int i = 0; i < 7; i++) { ps(" "); px(le32(sbuf + 4 * i)); }
+        nl();
+        for (int idx = 4; idx <= 6; idx++) {
+            u32 p = le32(sbuf + 4 * idx);
+            if (p != 0xffffffffu && p >= 0x10000u) {
+                u32 pp = p >= PHYS_DELTA ? p - PHYS_DELTA : p;
+                u32 tp = pp + SFMC_TIMING_IN_COMP;
+                ps("singleton_slot "); pdec((u32)(idx - 4));
+                ps(" ptr "); px(p); ps(" phys "); px(pp);
+                ps(" timing_phys "); px(tp);
+                nl();
+                hits++;
+                inspect_timing_hit(tp, 1, &sig_pass, &sig_fail);
+            }
+        }
+    } else {
+        ps("singleton va "); px(SFMC_SINGLETON_VA); ps(" READ FAILED\n");
+    }
+    /* Scan the observed DMM composite window first (~0.2s) so SET_FILE2 stays well under USB timeouts;
+     * fall back to the remaining cached pools only if no validated instance was found. */
+    scan_vptr_range("memrsv_dmm_11", 0x11000000u, 0x12000000u, &hits, &sig_pass, &sig_fail, &fail_shown);
+    if (!sig_pass) {
+        scan_vptr_range("memrsv_dmm_hi", 0x12000000u, 0x14000000u, &hits, &sig_pass, &sig_fail, &fail_shown);
+        scan_vptr_range("memrsv_dmm_lo", 0x09915000u, 0x11000000u, &hits, &sig_pass, &sig_fail, &fail_shown);
+        scan_vptr_range("avcam_bss",     0x04046000u, 0x048c6000u, &hits, &sig_pass, &sig_fail, &fail_shown);
+        scan_vptr_range("liro_pre",      0x02e68000u, 0x035c6000u, &hits, &sig_pass, &sig_fail, &fail_shown);
+    }
+    ps("sfmc_enc_timing summary hits "); pdec((u32)hits);
+    ps(" sig_pass "); pdec((u32)sig_pass);
+    ps(" sig_fail "); pdec((u32)sig_fail); nl();
+}
 #endif
 
 #if GUARD_ONLY
@@ -942,6 +1049,7 @@ __attribute__((constructor, used)) static void m3og_main(void)
             for (int i = 0; i < N_DUMP; i++) dump_range(DUMP[i].name, DUMP[i].va, DUMP[i].len);
             for (int i = 0; i < n_blk; i++) dump_range(B[i]->name, B[i]->va, B[i]->len);
             for (int i = 0; i < n_live; i++) dump_range("image_page", live_pages[i], 0x1000);
+            dump_sfmc_enc_timing();
         }
         dump_log("klog", KLOG_PHYS, KLOG_LEN, 0);
         /* v10: the camera core's own log lines, kept in RAM by the kernel's log module */

@@ -204,8 +204,8 @@ KNOWN = json.loads((HERE.parent / "K1_readonly" / "expected_404.json").read_text
 
 # step -> (library, SHA-256, writes?, what it does)
 STEPS = {
-    "dump": ("libJit_m3og_dump.so", "b0a30618d643caae1f671a8be5b96dc73536a949387cb23d58e3dd30fd7ed31a", False,
-             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table"),
+    "dump": ("libJit_m3og_dump.so", "6c4dd52f44998bf9a38e03eaeb1b5d5d717cd520cc302fb4f4e7678c1f2b70d7", False,
+             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table, and live sfmc_enc_timing fileformat"),
     "test1": ("libJit_m3og_test1.so", "f46ffe4cddbe69c78c5e1f314aed56c090bc66e06b4bcfa46f498b8f99db845b", True,
               "TEST 1: the 4K 24p/25p full-frame sensor mode reads the whole sensor height (7 bytes)"),
     "test2": ("libJit_m3og_test2.so", "b3e92029d975461dc1d82eef28e879d1505d48ea207097132d86f6c7c002ea2a", True,
@@ -263,7 +263,12 @@ STEPS = {
     "dfelog": ("libJit_m3og_dfelog.so", "24d5ce72d7512698377b8185a1cbee39462e0c0d91b2431bb4f3e792b06d8ad4", True,
                "FRONT-END LOG: the firmware's own status print for its front end is switched on (4 bits of one byte)"),
 }
-PINNED = {sha for _n, sha, _w, _t in STEPS.values()}
+PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
+    "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
+    "52e1597b3392ebf4980b699db35d630d3cd2dd159139100d2fa4d52fefefa7a9",
+    "aaaab7a5d36ba32ee70930cfb6f02c87c0144db57d3c1bd4f5ec3094332253e2",
+    "b0a30618d643caae1f671a8be5b96dc73536a949387cb23d58e3dd30fd7ed31a",
+}
 LIB_MAX = 65520                                  # one upload packet (the A7 IV client's bound)
 
 SET_FILE_PATH, SET_FILE2, GET_FILE2, FILE_DELETE2, MOUNT = 0x400F, 0x4010, 0x4011, 0x4012, 0x4002
@@ -396,7 +401,7 @@ def delete(session, camera, path, out, key):
     except c.GuardRefusal:
         raise
     except Exception as exc:
-        rec["error"] = "%s: %s" % (type(exc).__name__, exc)
+        rec["error"] = c.exc_detail(exc)
     return rec
 
 
@@ -407,7 +412,7 @@ def jiritsu_mount(session, camera, payload, label):
     except c.GuardRefusal:
         raise
     except Exception as exc:
-        record["error"] = "%s: %s" % (type(exc).__name__, exc)
+        record["error"] = c.exc_detail(exc)
         session.say("  %s: no clean answer (%s)" % (label, record["error"]))
         return record
     record["reply"] = answer[:16].hex()
@@ -467,7 +472,7 @@ def steps(session, camera, step, lib, out):
         out["library_sent"] = False
         raise
     except Exception as exc:
-        out["write_error"] = "%s: %s" % (type(exc).__name__, exc)
+        out["write_error"] = c.exc_detail(exc)
         session.say("The write got no answer (%s)" % out["write_error"])
     out["write_status"] = status
     if "write_error" not in out:
@@ -553,7 +558,75 @@ def parse_result(data, step):
             facts["_" + key] = k.group(1).encode("utf8", "replace")
             facts[key + "_bytes"] = len(facts["_" + key])
     facts["log_lines"] = log_highlights(facts.get("_camlog_first", b"") + b"\n" + facts.get("_camlog_last", b""))
+    sfmc = parse_sfmc_enc_timing(t)
+    if sfmc is not None:
+        facts["sfmc_enc_timing"] = sfmc
     return facts
+
+
+# Verified from 0x63689420 (fileformat -> stream_type) and 0x639fd39c (stream_type -> name).
+STREAM_TYPE_NAMES = {
+    0: "MP4", 1: "AVCHD", 2: "MPEG2", 3: "DV", 4: "XAVCS_MP4", 5: "XAVC_MXF_L",
+    6: "MPEG2_HD422_MXF", 7: "MPEG2_HD420_MXF", 8: "XAVC_MXF_I", 9: "MPEG2_IMX",
+    10: "DVCAM_MXF", 11: "MPEG4_SSTP", 12: "DNXHD_MXF", 13: "PRO_RES_QT", 14: "HEVC_MP4",
+    15: "MPEG2_HD_MP4", 16: "STREAMING_AVC_FF", 17: "STREAMING_AVC_BSF",
+    18: "STREAMING_HEVC_FF", 19: "STREAMING_HEVC_BSF", 20: "XAVC_PROXY_AVC",
+    21: "XAVC_PROXY_HEVC", 22: "UNKNOWN",
+}
+FILEFORMAT_TO_STREAM_TYPE = {
+    0x01: 1, 0x02: 0, 0x04: 3, 0x05: 4, 0x06: 5, 0x07: 6, 0x08: 7, 0x09: 8,
+    0x0A: 9, 0x0B: 10, 0x0C: 11, 0x0D: 12, 0x0E: 13, 0x0F: 14, 0x10: 15,
+    0x11: 20, 0x12: 21,
+}
+
+
+def decode_fileformat(ff, codec=None):
+    """Map McIf::PRM_AVSC_CMD+0x14 (fileformat) to (stream_type, name) via 0x63689420 + 0x639fd39c."""
+    if ff == 0x30:
+        st = 17 if codec == 4 else 22
+    elif ff == 0x31:
+        st = 19 if codec == 4 else 22
+    else:
+        st = FILEFORMAT_TO_STREAM_TYPE.get(ff, 22)
+    return st, STREAM_TYPE_NAMES.get(st, "UNKNOWN")
+
+
+def parse_sfmc_enc_timing(t):
+    m = re.search(r"== sfmc_enc_timing\n(.*?)(?=\n== |\Z)", t, re.S)
+    if not m:
+        return None
+    sec = m.group(1)
+    instances = []
+    for ln in sec.splitlines():
+        hm = re.match(
+            r"hit phys (0x[0-9a-f]+) comp_phys (0x[0-9a-f]+) fileformat (0x[0-9a-f]+) "
+            r"f1f8 (0x[0-9a-f]+) f200 (0x[0-9a-f]+) f1f9 (0x[0-9a-f]+) f1fa (0x[0-9a-f]+) f1fb (0x[0-9a-f]+) "
+            r"w39c (0x[0-9a-f]+) w3a0 (0x[0-9a-f]+) b3a4 (0x[0-9a-f]+) w (\d+) h (\d+) fps (\d+) "
+            r"codec (0x[0-9a-f]+) src48 (0x[0-9a-f]+) src34 (0x[0-9a-f]+) sig (PASS|FAIL) xcheck (PASS|FAIL)$",
+            ln,
+        )
+        if hm:
+            ff = int(hm.group(3), 16)
+            codec = int(hm.group(15), 16)
+            st, st_name = decode_fileformat(ff, codec)
+            instances.append({
+                "phys": hm.group(1), "comp_phys": hm.group(2), "fileformat": ff,
+                "stream_type": st, "stream_name": st_name,
+                "f1f8": int(hm.group(4), 16), "f200": int(hm.group(5), 16),
+                "f1f9": int(hm.group(6), 16), "f1fa": int(hm.group(7), 16), "f1fb": int(hm.group(8), 16),
+                "w39c": int(hm.group(9), 16), "w3a0": int(hm.group(10), 16), "b3a4": int(hm.group(11), 16),
+                "w": int(hm.group(12)), "h": int(hm.group(13)), "fps": int(hm.group(14)),
+                "codec": codec, "sig_ok": hm.group(18) == "PASS", "xcheck_ok": hm.group(19) == "PASS",
+            })
+    sm = re.search(r"sfmc_enc_timing summary hits (\d+) sig_pass (\d+) sig_fail (\d+)", sec)
+    return {
+        "hits": int(sm.group(1)) if sm else len(instances),
+        "sig_pass": int(sm.group(2)) if sm else sum(1 for x in instances if x["sig_ok"]),
+        "sig_fail": int(sm.group(3)) if sm else sum(1 for x in instances if not x["sig_ok"]),
+        "instances": instances,
+        "scans": [ln for ln in sec.splitlines() if ln.startswith("scan ")],
+        "singletons": [ln for ln in sec.splitlines() if ln.startswith("singleton")],
+    }
 
 
 def hv_text(word):
@@ -627,6 +700,16 @@ def say_result(session, f):
     if lf:
         session.say("  Last frame before USB: frame %.3f ms (cycle %d x %d), output sync %.3f ms after frame start, refresh count %d, lost sync seen: %s"
                     % (lf["frame_ms"], lf["sgc1_h"], lf["sgc1_v"], lf["camoutv_after_camv_ms"], lf["refresh_counter"], "yes" if lf["lost_sync_seen"] else "no"))
+    sfmc = f.get("sfmc_enc_timing")
+    if sfmc:
+        session.say("  sfmc_enc_timing: %d hit(s), %d sig PASS, %d sig FAIL"
+                    % (sfmc["hits"], sfmc["sig_pass"], sfmc["sig_fail"]))
+        for inst in sfmc["instances"]:
+            if inst["sig_ok"]:
+                session.say("    %s: fileformat=0x%02x -> stream_type=%d (%s), %dx%d @ %dfps, +0x1f8/+0x200=0x%02x/0x%02x, xcheck=%s"
+                            % (inst["phys"], inst["fileformat"], inst["stream_type"], inst["stream_name"],
+                               inst["w"], inst["h"], inst["fps"], inst["f1f8"], inst["f200"],
+                               "PASS" if inst["xcheck_ok"] else "FAIL"))
     if f["outcome"]:
         session.say("  Outcome: %s  (%s)" % (f["outcome"], f["outcome_line"]))
     for p in f["problems"]:
@@ -681,6 +764,9 @@ def canned_result(step, state):
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
     else:
         lines += ["== mem staging va 0x64745700 phys 0x04745700 len 0x00000020", "0x64745700 " + "00" * 32, "== end",
+                  "== sfmc_enc_timing",
+                  "hit phys 0x048006b0 comp_phys 0x04800000 fileformat 0x00000005 f1f8 0x20 f200 0x20 f1f9 0x01 f1fa 0x01 f1fb 0x00 w39c 0x00000000 w3a0 0x00000001 b3a4 0x01 w 3840 h 2160 fps 24 codec 0x0f src48 0x00 src34 0x01 sig PASS xcheck PASS",
+                  "sfmc_enc_timing summary hits 1 sig_pass 1 sig_fail 0",
                   "== klog phys 0x035a5000 len 0x00020000", "<6>[ 0.000000] (simulated kernel log)", "== end",
                   "== camlog", "camlog subsystem phys 0x03162054 header 00  as expected",
                   "camlog area camlog_first phys 0x031c412c size 0x0000a044 header 00  as expected, written up to 0x00000a86",
@@ -1013,6 +1099,19 @@ def selftest():
     check("dump: both areas of the camera's own log saved, the front end's lines picked out",
           f.get("camlog_first_bytes", 0) > 0 and f.get("camlog_last_bytes", 0) > 0 and any("DrvSgc0Start" in ln for ln in f.get("log_lines", []))
           and any(ln.startswith("HVcyc:") for ln in f.get("log_lines", [])), str(f.get("log_lines")))
+    sfmc_good = f.get("sfmc_enc_timing")
+    bad_sample = (
+        b"m3og m3og_v14 level dump for ILCE-7M3 4.04\n== sfmc_enc_timing\n"
+        b"hit phys 0x048006b0 comp_phys 0x04800000 fileformat 0x00000006 f1f8 0x50 f200 0x20 f1f9 0x00 f1fa 0x01 f1fb 0x00 "
+        b"w39c 0x00000000 w3a0 0x00000000 b3a4 0x01 w 0 h 0 fps 0 codec 0x00 src48 0x00 src34 0x00 sig FAIL xcheck FAIL\n"
+        b"sfmc_enc_timing summary hits 1 sig_pass 0 sig_fail 1\n== done, bytes before this line: 0x00000100\n"
+    )
+    sfmc_bad = parse_result(bad_sample, "dump").get("sfmc_enc_timing")
+    check("dump: sfmc_enc_timing decodes fileformat (0x05->XAVCS_MP4, 0x06->XAVC_MXF_L, 0x0f->HEVC_MP4) and rejects sig FAIL",
+          sfmc_good and sfmc_good["sig_pass"] == 1 and sfmc_good["instances"][0]["stream_name"] == "XAVCS_MP4"
+          and decode_fileformat(0x06) == (5, "XAVC_MXF_L") and decode_fileformat(0x0f) == (14, "HEVC_MP4")
+          and sfmc_bad and sfmc_bad["sig_pass"] == 0 and sfmc_bad["sig_fail"] == 1 and not sfmc_bad["instances"][0]["sig_ok"],
+          str((sfmc_good, sfmc_bad)))
     # 2. the order of a session
     s, _m, sim = simulate("test1", make_sim(files=files))
     seq = sent(s)

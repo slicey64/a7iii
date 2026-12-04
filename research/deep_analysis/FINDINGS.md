@@ -3695,3 +3695,70 @@ operation. See the follow-up kickoff `handoffs/codex-kickoff-wave28-fileformat-l
 through `0x636b12e4`. If it sits behind a branch, an instance may exist with `+0x1f4` never written,
 and a zero there would then be ambiguous rather than meaningful. Establish that before reading a
 zero as an answer — this is R15 applied to a camera read instead of a scanner.
+
+---
+
+## Wave 28 — Live `fileformat` read on camera (2026-12-04)
+
+Executed `handoffs/codex-kickoff-wave28-fileformat-live-read.txt` using the pinned 4.04 `av-cam.bin`
+(verified SHA-256 `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, `18,449,784`
+bytes) and read-only `dump` sessions on the camera.
+
+### Step 0 — `0x636b166c` is unconditional inside `0x636b12e4` (verified in `av-cam.bin`)
+
+Disassembly of `0x636b12e4..0x636b177a` (`1,174` bytes) confirms that the only return is at
+`0x636b1776 pop.w {r4, r5, r6, r7, r8, sb, sl, fp, pc}`. Every branch in `0x636b12e4..0x636b1600`
+targets `<= 0x636b160a`, and `0x636b160a..0x636b1670` is straight-line code with no branches before:
+
+```
+0x636b166c  ldrb.w r0, [sb, #0x14]   ; McIf::PRM_AVSC_CMD+0x14 (fileformat)
+0x636b1670  str.w  r0, [r5, #0x1f4]  ; retained unconditionally at this+0x1f4
+```
+
+An instance passing the `0x636b12e4` signature (`+0x1f8 == +0x200` in `{0x20, 0x50}`) therefore
+always holds a written `fileformat` value at `+0x1f4`.
+
+### Kit changes (read-only `dump` + Linux/USB stability)
+
+- **`windows/tools/camera_tests/K2_open_gate/helper/m3og.c` & `libJit_m3og_dump.so`:**
+  Added `dump_sfmc_enc_timing()`, which checks `0x641ae8a4` slots `4..6` (`+0x10..+0x18`, all
+  `0xffffffff` once in USB mode) and scans cached DMM/LIRO pools in `64 KiB` chunks for vptr
+  `0x646a8648` (`0x11000000..0x12000000` first, falling back to `0x09915000..0x14000000`,
+  `0x04046000..0x048c6000`, `0x02e68000..0x035c6000` only if `sig_pass == 0`; `:uc` framebuffer
+  regions excluded). Each hit is validated by `inspect_timing_hit()` (`sig`: `vptr == 0x646a8648` and
+  `+0x1f8/+0x200` both `0x20` or `0x50`; `xcheck`: `+0x1f8` matches `ff in 6..8 ? 0x50 : 0x20`,
+  `+0x39c/+0x3a0` match `[+0x2b8+0x48]` / `[+0x2b8+0x34]`). Rebuilt `libJit_m3og_dump.so`
+  (`37,424` bytes, SHA-256 `6c4dd52f44998bf9a38e03eaeb1b5d5d717cd520cc302fb4f4e7678c1f2b70d7`) and
+  pinned in `m3og.py`.
+- **`windows/tools/camera_tests/K2_open_gate/m3og.py`:** Added `decode_fileformat()`,
+  `parse_sfmc_enc_timing()`, summary printing in `say_result()`, and a `selftest()` check decoding
+  `0x05 -> XAVCS_MP4`, `0x06 -> XAVC_MXF_L`, `0x0f -> HEVC_MP4` while rejecting `sig FAIL`.
+- **`windows/tools/camera_tests/CT1_usb_first_contact/` & `linux/`:** Added Linux USB takeover
+  (`take_over_from_linux()` + `/proc/mounts` unmount mirroring macOS `take_over_from_macos()`),
+  `linux/run.sh` + `linux/open_gate_dump.sh` mirroring `macos/`, `read_cap = 0x1000` on Linux, and a
+  `15,000 ms` timeout + `GenericUsbException` retry counter (`<= 4` stalls) in
+  `read_service_answer()` so transient bulk-IN stalls no longer drop the session mid-read.
+
+### Camera results (4K 24p 100M & 1080p 24p 50M)
+
+Decoded via `scripts/enumtab.py decode 0x639fd39c --kind tbb --count 0x16` (`9/9` selftest gates PASS)
+and `0x63689420` (`fileformat 0x05 -> stream_type 4 = XAVCS_MP4`):
+
+| Mode | Dump directory | Scan range & counts | Validated instance (`phys` / `comp_phys`) | `+0x1f4` (`fileformat`) | Decoded `stream_type` | `+0x2b8` / signature |
+|---|---|---|---|---|---|---|
+| **4K 24p 100M** | `windows/camera_private/M3K2_20261204T160423Z_dump` | `memrsv_dmm_11` (`0x11000000..0x12000000`): `3` hits, **`1` sig PASS**, **`2` sig FAIL**, `0` errs | `0x11769ce8` (`0x11769638`) | **`0x05`** | `4` = **`XAVCS_MP4`** | `3840x2160 @ 24fps`, `codec 0x00`, `+0x1f8/+0x200 = 0x20/0x20`, `+0x39c/+0x3a0/+0x3a4 = 0/0/1`, **`sig PASS xcheck PASS`** |
+| **1080p 24p 50M** | `windows/camera_private/M3K2_20261204T154108Z_dump` | `memrsv_dmm` (`0x09915000..0x14000000`): `3` hits, **`1` sig PASS**, **`2` sig FAIL**, `0` errs | `0x11769ce8` (`0x11769638`) | **`0x05`** | `4` = **`XAVCS_MP4`** | `1920x1080 @ 24fps`, `codec 0x00`, `+0x1f8/+0x200 = 0x20/0x20`, `+0x39c/+0x3a0/+0x3a4 = 0/0/1`, **`sig PASS xcheck PASS`** |
+
+The two failing hits in both runs (`0x11969ce8` and `0x11b69ce8`, at `+2 MiB` / `+4 MiB` composite
+slot offsets) held unconfigured poison (`0xaaaaaaaa` / `0xaaeeaaaa`) and zeroed signature/dimension
+bytes (`sig FAIL xcheck FAIL`), confirming the R14 negative signature gate discriminates live/configured
+instances from unconfigured slots on camera RAM.
+
+### Open after Wave 28
+
+| Item | State |
+|---|---|
+| Writer of `PRM_AVSC_CMD+0x14`; live `fileformat` on A7 III 4K & 1080p movie paths | **CLOSED EMPIRICALLY (Wave 28)** — both `4K 24p 100M` and `1080p 24p 50M` populate `fileformat = 0x05` (`XAVCS_MP4`), not `0x06` (`XAVC_MXF_L`) or `0x0f` (`HEVC_MP4`). Non-XAVC modes (AVCHD/MP4/proxy) were not tested |
+| Relationship between the app movie-file-format enum (2..14) and `fileformat` (to 0x31) | **DEPRIORITISED / CLOSED AS MOTIVATED** — 10-bit was independently closed on camera (`docs/06-real-10bit.md`), and live standard movie modes are confirmed at `0x05` |
+| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **NEXT STATIC TARGET** — see `handoffs/codex-kickoff-wave26-bionzx-mods.txt` and `docs/08-mod-portability-triage.md` |
+| Structural/audit debt (Q3 Wave-16 re-derivation, empty Wave-3 batches, ORIL/ARM32 + MMIO pages) | **OPEN** — see `handoffs/codex-kickoff-wave27-shards-and-q3.txt` |

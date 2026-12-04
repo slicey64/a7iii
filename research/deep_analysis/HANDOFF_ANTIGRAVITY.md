@@ -9,14 +9,15 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after wave 25, then audited.** The fifth addressing channel remains §3.5: the four
-> original channels miss GOT-indirect slot loads. Wave 25 adds `vdispatch.py` (§5.9) with explicit
-> object/vptr/slot tracking. **Read "Wave 25 audit" in `FINDINGS.md` before using it**: two of its
-> three nonzero-slot positive controls were withdrawn (their chain walks the LIRO image header into
-> a zero word), a POP/LDMIA tracking defect was fixed with no change to the 12,933 row count, and a
-> class-confirmed control was added as gate 8. The `fileformat` writer is still unresolved, but the
-> message type is now named — `McIf::PRM_AVSC_CMD` — and the two apparent consumer routes are one.
-> The current open list is "Open after the Wave 25 audit".
+> **Updated after wave 28.** Wave 25 added `vdispatch.py` (§5.9) and its audit withdrew two
+> nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added gate 8,
+> and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only camera
+> follow-up. **Wave 28 is now done (`FINDINGS.md`):** `0x636b166c` is verified unconditional inside
+> `0x636b12e4`, and live `dump` reads on 4.04 measured `fileformat = 0x05` (`XAVCS_MP4`) for both
+> `4K 24p 100M` (`M3K2_20261204T160423Z_dump`) and `1080p 24p 50M` (`M3K2_20261204T154108Z_dump`),
+> closing the `fileformat` live-read item. The current open list is **"Open after Wave 28"** in
+> `FINDINGS.md`, with next static waves drafted in `handoffs/codex-kickoff-wave26-bionzx-mods.txt`
+> and `handoffs/codex-kickoff-wave27-shards-and-q3.txt`.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built
