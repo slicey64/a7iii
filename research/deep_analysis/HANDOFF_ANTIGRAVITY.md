@@ -9,7 +9,7 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after waves 26a/26b/26c/26d and 28.** Wave 25 added `vdispatch.py` (§5.9) and its audit
+> **Updated after waves 26a/26b/26c/26d, 28, and 29.** Wave 25 added `vdispatch.py` (§5.9) and its audit
 > withdrew two nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added
 > gate 8, and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only
 > camera follow-up. **Wave 28 is done (`FINDINGS.md`):** live `dump` reads on 4.04 measured
@@ -27,7 +27,14 @@ This document is self-contained: assume no access to the conversation that produ
 > `.rodata` geometry/spatial tables and AIF0/1 MMIO maps, but selectors are runtime `.bss`; RAW bit
 > numbering and the `ENC4` precompression requirement are `.text`. DATA-only geometry tuning can
 > persist, but no DATA-only compressed/uncompressed/lossless/14-bit RAW enable is verified.
-> Only Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remains open.
+> **Wave 29 is done (`docs/11` §1, `FINDINGS.md`):** supplied clips show stock EC code 803 at
+> `Y=224`, and the 672–887 extension at a hard `Y=226` ceiling across ISO 800/2000. The YC setup
+> maps offset 8/gain 136; default Auto `EC_YCYKnee` maps point 80/slope 64 and is the strongest
+> downstream candidate, but no exact Y-clip register/table was identified. Curve edits persist as
+> data but no DATA-only path above `Y=226` is verified. Upstream A6400 `slog3_ext` reaches 882 and
+> reports only an assumed `201→221` estimate, not a measured MP4 maximum; tested Arrivederci adds
+> a separate ARRI curve and B8 matrix without a reported Y ceiling.
+> Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remains a separate open audit.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built

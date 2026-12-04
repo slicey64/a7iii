@@ -6,7 +6,7 @@ Static, read-only mapping of candidate `bionz-x-research` mod targets on Sony A7
 
 ---
 
-## 1. `slog3_ext` / `Arrivederci` (S-Log3 Highlight Clip at Code `803`) — **MAPPED (DATA-ONLY)**
+## 1. `slog3_ext` / `Arrivederci` (S-Log3 EC Curve) — **MAPPED (LUT DATA-ONLY; OUTPUT LIMIT OPEN)**
 
 ### Positive Control
 Using the same `picmap.json` / `litmap.json` / GOT (`0x647538b4`) + Ghidra 12.2 headless pipeline on `av-cam.bin`:
@@ -46,14 +46,110 @@ All 4 literal references to `0x6e24` (`GOT+0x6e24`) and downstream EC / ISP call
 - **`0x63badf90` (`job_EC_CalcCaptureGamma`):** Maps `gamma_no = 0x1f` + `PP_ColorMode` to MakerNote gamma tag (`0xb`, `0xc`, or `10`), no LUT clamp. **[decomp]**
 - **Binary-wide constant check (`litmap.json` + byte scan):** `0` literal loads of `0x323` (`803`) or `0xc8c0` (`51392`) anywhere in `av-cam.bin`. **[verified]**
 
-#### Persistence & Mod Layout Verdict
-- **Verdict: PERSISTENT DATA-ONLY PATCH (no `.text` modification needed).** **[verified, decomp]**
+#### Persistence & Mod Layout Verdict (EC Curve Only)
+- **Verdict: the curve extension itself is a persistent DATA-only change; that does not establish that encoded MP4 luma can exceed the downstream ceiling.** **[verified, decomp]**
 - **Patch surface:** Either:
   1. Modify `[65..95]` (`0x63e7d98e..0x63e7d9cb`, `.rodata` file offset `0x8b798e..0x8b79cb`) — or just the flat plateau `[87..95]` (`0x63e7d9ba..0x63e7d9cb`, 18 bytes) — in Q6 units (`desired_10bit * 64 <= 0xffc0`), **or**
   2. Redirect the 4-byte `.data` pointer at **`0x6472949c`** (`file offset 0x116349c`) to a custom `0xda`-byte EC gamma record in unused `.data`/RAM-kit space.
 - **Safety caveat:** Keep the patched `[0..95]` Y values monotonic and `<= 0xffc0` (`1023 * 64`) or `0xffff` (`bgamma` table upper index `0xffff >> 6 = 1023`, reading `bgamma[1023..1024]`).
 
 ---
+
+### Follow-up: Y = 226 Ceiling & Upstream Diff (Wave 29)
+
+This follow-up separates the persistent EC-curve edit from the later movie-Y path. It uses the
+three supplied A7 III clips as ground truth (no re-test): stock record `[87..95] = 803` reached
+`Y=224`; the `[65..95] = 672..887` extension reached a hard `Y=226` ceiling in both ISO 800 and
+ISO 2000 clips, with only sparse `Y=227` pixels. Chroma values changed between those clips while
+the luma ceiling did not. This supports a cap or shoulder after RGB-derived luma is formed and
+rules against sensor-channel saturation as the sole explanation. It does not, by itself, name the
+block that applies the cap.
+
+#### Upstream cross-check: `ivica00/bionz-x-research`
+
+Checked the local clone at `/tmp/bionz-x-research`, commit `e1c78c3` (2026-12-04), including
+`mods/slog3_ext`, `mods/arri_isp/arrivederci`, `mods/arri_isp`, and their S-Log3/ARRI evidence and
+READMEs. These paths target ILCE-6400/ZV-E10 firmware, not A7 III addresses.
+
+| Upstream item | Data/code actually changed | What it establishes about final 8-bit MP4 Y |
+|---|---|---|
+| `mods/slog3_ext` (A6400 FW 2.00 / 8.2.5.7; EC record 31 at `0x63E3C9D8`) | Only words `[88..95]`: 10-bit codes `816, 828, 839, 849, 858, 867, 874, 882`, stored as `code × 64` Q6 words. It does not write YC setup, `EC_YCYKnee`, B8, a Y-clip table, or encoder state. | Its README estimates `201→221` using an explicitly assumed `round(v/4)` quantizer. This is a model estimate, not an MP4 measurement; the repo says real-camera output and the final encoder scale were not measured. No A6400 maximum Y is established. It does not test 940 or 1023. |
+| Tested `Arrivederci` A6400 build | Replaces all 96 record-31 values with an ARRI curve whose generated final word is `0xF780` (990 × 64, Q6), and changes B8 to a fitted 3×3 Q10 matrix. The checked-in fitted matrix is `[[1698,-670,-4],[-105,1408,-279],[90,-478,1412]]`. | The sources model matrix → curve → 8-bit conversion, but do not report a measured maximum MP4 Y or a Y=226/224 limit. B8 is a color/look transform, not documented as a white-clip control. |
+| `Arrivederci` supporting paths | The generated data header includes `SABIN_EMBEDDED`; `sync_sabin()` bind-mounts six movie PSF/Spica filter files. `REFADR_EMBEDDED` (RefAdr0 table plus `CC_TUNING=0xffff` bypass) and `COLOR_HAS_WB` are conditional and absent from the checked-in A6400 data header. The 5×9×9 YCbCr LUT is explicitly not included because no Movie target was located. | No YC setup, knee, explicit YC clip, encoder range, or 226-level clamp is changed by the tested tone/matrix path. The optional filter files and CC/RefAdr variants are not evidence of a Y-ceiling bypass. |
+| `mods/arri_isp` staging work | Offline staging for gamma, matrix, and 3D-LUT data, gated on Movie/S-Log3/S-Gamut3.Cine/Knee-Off state. Its README says the active Movie consumer/commit path remains unverified. | It does not establish a live YC clip register or a measured luma ceiling. |
+
+The A6400 record-31 peak in `slog3_ext` is code **882** (stored as `882 × 64`), not 887/940/1023.
+The ARRI curve's generated peak of code 990 belongs to a different tone curve, not the S-Log3 extension. The A6400 B8 values and
+addresses (for example PA `0x0444B1D4` on the tested 8.2.6.0 build) must not be treated as an A7
+III `.rodata`/`.data` location. The corresponding VA `0x6444B1D4` lies in the A7 III image's
+zero-filled `.bss` range; this pass did not map an A7 III B8 initializer or prove that the A6400
+matrix lifecycle applies unchanged.
+
+#### A7 III YC / knee path and the missing exact clamp
+
+- **YC setup (`0x63BC8158`, caller `0x63BC85D0`):** PP-on `gamma=0x1f` selects offset `8`
+  (`[EC+0x5A6]`) and computed gain byte `136` (`0x88`, `[EC+0x5A7]`). The setup uses `0x400` as
+  the unity Y multiplier and derives a range correction from `0x3FC00 / 0xEF` (`1092`, about
+  `255/239`). GOT slot `GOT+0xA25C` (`0x6475DB10`) resolves to the EC BSS work object at
+  `0x64184340`; thus `[EC+0x5A6..0x5A9]` is `0x641848E6..0x641848E9`, and
+  `[EC+0x163C..0x163D]` is `0x6418597C..0x6418597D`. A second context pointer from
+  `GOT+0x374` (`0x64753C28`) resolves to `0x643455F8` and receives setup fields at `+0x16F0/+0x16F2`.
+  These are BSS work values, not persistent file tables.
+  Thus the stored EC code is not simply `MP4 Y = code/4`: for stock `803`, the nominal gain/offset
+  path is about `Y=221–222`, rather than the naive `201`; applying that same nominal arithmetic
+  to 887 gives about `Y=244–245`, well above the measured 226. It does not by itself account exactly
+  for the measured `224`; the remaining roughly two codes were not isolated to a specific
+  fixed-point, matrix, scaler, or knee operation. `0x63BC7FD4` also fills the local YC setup
+  structure at `+0x0E..+0x18` from defaults and PP overrides; no fixed 226 clamp appears there.
+- **EC knee (`0x63BC8910`, called by `0x63BC7FD4`):** the gamma-index table `0x63E45868` has a
+  zero entry at index `0x1F` (`0x63E458E4`, file offset `0x87F8E4`). With PP Knee Mode Auto (`0`,
+  the supplied PP8 state), the function selects Knee Point `0x50` (80) and Knee Slope `0x40` (64),
+  then writes them to EC work state `[EC+0x163C..0x163D]`. This is the strongest mapped software
+  candidate for the downstream highlight shoulder, but decompilation does not prove that these
+  values produce a hard code-226 cap.
+- **YC parameter handoff:** `0x63BB5B08` / `0x63BB7098` and related callers invoke `0x63BC7FD4`,
+  `0x63B62FC4`, and `0x63BC5298` to build and pass YC parameters. The EC gamma builder at
+  `0x63BAE984` sends 96 curve points through tags `0x7807`, `0x7808`, and `0x780A`; its primary
+  and secondary curve loops contain no 803/887 or Y=226 clamp. The `0x780x` tags observed here
+  identify gamma descriptors, not a located Y-clip register.
+- **Not found:** no software compare/clamp at `Y=226`, no mapped `0xE2` clip setting, and no
+  A7 III `.rodata`/`.data` YC white-clip table tied to `0xE0`, `0xE2`, `0xEB`, `0xDB`, `0x380`,
+  `0x388`, `0x3FC`, or `0x3FF`. Numeric/literal scans do not prove that no hardware control
+  exists; they mean the exact cap field has not been identified in the examined firmware path.
+  The standard 8-bit video-range bounds alone do not explain a ceiling at 226.
+
+**Q1 — Why stock 803 gives Y=224 rather than 201:** 803 is the EC curve's 10-bit-domain code,
+not the final MP4 luma byte. The PP8 YC setup applies the mapped offset/gain/range correction,
+which brings the nominal value to roughly 221–222; the remaining roughly two codes were not
+isolated to a specific later operation. `803/4` does not directly predict the recorded luma.
+
+**Q2 — What exact block clamps the extension at Y=226:** the evidence localizes the limit to the
+post-RGB luma/YC output path, downstream of the extended EC curve. The configured EC Y-knee
+(`0x63BC8910`, default 80/64) and the YC parameter handoff are the mapped candidates. Static
+analysis did **not** identify the exact hardware register/table or prove which one imposes the
+hard 226 ceiling. The specific clamp is therefore **unresolved**, rather than a verified
+`EC_YCYKnee` or encoder clamp.
+
+#### Q3 — DATA-only versus CODE persistence verdict
+
+`test18` keeps image `.rodata`/`.data` edits but restores `.text`. Runtime EC fields below are
+written into BSS during setup and rebuilt; they are not persistent table controls.
+
+| Candidate lever | Persistence class | Verdict for exceeding Y=226 |
+|---|---|---|
+| S-Log3 EC words `[65..95]` at `0x63E7D98E..0x63E7D9CB` | `.rodata`; persistent under `test18` | Verified to increase programmed EC values through 887, but measured output still clips at 226. No further LUT increase alone is a verified bypass. |
+| Push EC values above 887 (for example 940 or 1023) | Same persistent `.rodata` table; builder's 10-bit path clamps at 1023 | Values through the 10-bit ceiling can be represented, but the observed downstream ceiling remains. No evidence that 940/1023 lifts it. |
+| Redirect S-Log3 pointer `0x6472949C` to another curve record | `.data`; persistent under `test18` | Changes which curve is consumed, not the downstream YC/knee limit. Not a verified bypass. |
+| Change `0x63E45868[0x1F]` | `.rodata`; persistent under `test18` | Could change knee-mode selection. The static path does not show a value that disables the 226 ceiling, so bypass is unproven. |
+| Change `EC_YCSetUp` gain/offset formula (`0x63BC8158`) | `.text` | A code change would be restored by `test18`; no DATA-only formula control was found. Runtime `[EC+0x5A6..0x5A9]` values are BSS outputs rebuilt at setup. |
+| Change `EC_YCYKnee` code or runtime point/slope `[EC+0x163C..0x163D]` | `.text` code, or BSS working state | Code edits revert; direct working-state edits are overwritten. The `.rodata` selector table above is persistent but has no proven bypass value. |
+| Change an RGB/B8 matrix | A6400's tested B8 is backup-backed runtime data; A7 III counterpart not mapped as file `.rodata`/`.data` | A matrix can change colors/RGB values, but does not remove a downstream luma cap by evidence here. No A7 III DATA-only matrix fix is verified. |
+| Change ISP YC clip/white-clip or Imola tables | No exact A7 III table/field located | No data-only candidate or persistence claim can be made until the control is mapped. |
+
+**Verdict:** raising the EC table is a persistent DATA-only curve change, but a DATA-only fix for
+recorded luma above 226 is **not established**. The static evidence also does not prove that such
+a fix is impossible: the exact downstream hardware clip control remains unmapped. A `.text`
+bypass would not survive `test18`.
 
 ## 2. `movie_bitrate` / HD 50→100M — **MAPPED (STATIC, DATA TABLE)**
 

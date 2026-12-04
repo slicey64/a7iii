@@ -3912,3 +3912,52 @@ patch, `.so`/`.bin` build, camera write, or generated binary/map was made.
   expose geometry/spatial parameters and fixed AIF channel bases, not a mode enable. The
   experimental A6400 enable word and AIF/DMA setup do not establish A7 III portability; a DATA-only
   port for compressed, uncompressed, lossless, or 14-bit continuous RAW is **not established**.
+
+## Wave 29 — S-Log3 Downstream Y=226 Ceiling and Upstream Diff (2026-12-04)
+
+Read-only review of the user-supplied A7 III `C0180`/`C0181`/`C0182` histogram results, the
+specified EC/YC Ghidra decompilation set, A7 III `litmap.json`/GOT resolution, and the local
+`ivica00/bionz-x-research` clone at commit `e1c78c3`. The camera results were accepted as ground
+truth and were not repeated. No camera, firmware, `.so`, or built mod was written.
+
+- **Observed output:** stock `[87..95]=803` peaks at `Y=224`; the A7 III curve extension
+  `[65..95]=672..887` peaks at `Y=226` at both ISO 800 and ISO 2000, with only sparse `Y=227`.
+  Chroma changes across the two extended clips while the luma ceiling stays fixed, supporting a
+  downstream YC/luma cap or shoulder after RGB-derived luma, rather than sensor-channel clipping.
+- **Upstream `slog3_ext`:** A6400 record 31 at `0x63E3C9D8` changes only knots `[88..95]` to
+  10-bit codes `816,828,839,849,858,867,874,882` (stored as each code × 64 Q6). It changes no YC setup, knee, B8 matrix, Y clip, or
+  encoder setting. Its README's `201→221` is based on assumed `round(v/4)`; no measured MP4 Y
+  maximum is reported. Upstream's S-Log3 extension ends at 882, not 887/940/1023.
+- **Upstream `Arrivederci` / `arri_isp`:** tested A6400 Arrivederci swaps record 31 to a separate
+  ARRI curve ending at `0xF780` (990 × 64 in Q6) and changes backup-backed B8 to a fitted Q10 color
+  matrix. Optional Sabin filter-file mounts exist in the generated build; the conditional
+  RefAdr0/`CC_TUNING=0xffff` bypass is absent from its checked-in A6400 data header. The Movie
+  YCbCr 3D-LUT layer is not included, and offline `arri_isp` staging does not establish a live
+  Movie consumer. The upstream repo reports no measured MP4 Y ceiling for either look.
+- **A7 III YC setup:** `0x63BC8158` / `0x63BC85D0` sets offset 8 and computed gain byte 136 for
+  PP-on gamma `0x1F`; it uses unity factor `0x400` and derives correction from `0x3FC00/0xEF`
+  (1092). `GOT+0xA25C` at `0x6475DB10` resolves to BSS EC object `0x64184340`. The gain/offset
+  path explains why code 803 does not simply become `803/4=201` (nominal about 221–222). The same
+  nominal arithmetic would put code 887 around 244–245, but the supplied clip stops at 226; the
+  remaining stock difference to measured 224 was not isolated.
+- **A7 III knee and YC handoff:** `0x63E45868[0x1F]` is zero (`0x63E458E4`, file offset
+  `0x87F8E4`); with PP Knee Mode Auto, `0x63BC8910` selects Knee Point 80 and Knee Slope 64 and
+  writes them to BSS EC object `0x64184340+0x163C..0x163D`. `0x63BC7FD4`, `0x63B62FC4`, and
+  `0x63BC5298` build/pass YC parameters. The primary and secondary EC curves in `0x63BAE984`
+  carry curve descriptors at `0x7807/0x7808/0x780A`; no literal Y=226 clip was found there.
+- **Exact clamp status:** evidence localizes the ceiling to the downstream post-RGB YC/luma
+  output path. Auto `EC_YCYKnee` (80/64) is the strongest mapped candidate, but static code does
+  not prove it imposes the hard 226 ceiling. No exact Y-clip register/table or `0xE2` clamp field
+  was identified. The specific hardware/software clamp remains unresolved; standard 8-bit range
+  endpoints alone do not explain a maximum of 226.
+- **Persistence verdict:** editing the EC curve in `.rodata` or its `.data` pointer persists under
+  `test18`, but does not establish output above 226. Values up to 1023 can pass the mapped curve
+  builder, yet no evidence says 940/1023 bypasses the downstream ceiling. The knee selector table
+  at `0x63E45868` is persistent `.rodata`, but no bypass value is known. `EC_YCSetUp` changes
+  require `.text` (restored by `test18`); its `[EC+0x5A6..0x5A9]` fields and knee outputs are BSS
+  values rebuilt during setup. A6400's B8 table is backup-backed runtime data; its example VA
+  `0x6444B1D4` is inside A7 III `.bss` and does not establish an A7 III file-backed matrix target.
+  No A7 III `.rodata`/`.data` YC clip or white-clip table was mapped. Therefore no DATA-only fix
+  for recorded luma above 226 is verified, though the exact clip control is still unknown.
+- **Full map and Q1–Q3 candidate table:** [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md)
+  §1, “Follow-up: Y = 226 Ceiling & Upstream Diff (Wave 29)”.
