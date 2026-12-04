@@ -9,7 +9,7 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after waves 26a/26b and 28.** Wave 25 added `vdispatch.py` (§5.9) and its audit
+> **Updated after waves 26a/26b/26c and 28.** Wave 25 added `vdispatch.py` (§5.9) and its audit
 > withdrew two nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added
 > gate 8, and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only
 > camera follow-up. **Wave 28 is done (`FINDINGS.md`):** live `dump` reads on 4.04 measured
@@ -19,8 +19,11 @@ This document is self-contained: assume no access to the conversation that produ
 > (`GOT+0x6e24`), DATA-only persistent verdict. **Wave 26b is done as a static mapping** (`docs/11`
 > §2, `FINDINGS.md`): HD XAVCS_MP4 50M/nominal-60M rows map to `.rodata` `0x63e34054`; no fixed
 > menu/code bitrate ceiling was found, though a separate runtime QoS maximum remains to trace.
-> Wave 26 targets `movie_nr` and `rcraw`, and Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`),
-> remain open.
+> **Wave 26c is mapped statically** (`docs/11` §3, `FINDINGS.md`): `SET_NR_LEVEL` state at
+> `0x645ff774+0x87c` has no mapped movie-calculation consumer; the `CAMNRMOV` GNR/CNR `.data`
+> pointer vectors lead to `.bss` working records, so no persistent data-only reduction is verified.
+> The explicit movie-off output branch is `.text` at `0x639a7c20/22` and reverts under the RAM kit.
+> Only Wave 26 `rcraw` and Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remain open.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built

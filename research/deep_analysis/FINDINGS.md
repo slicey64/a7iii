@@ -3760,7 +3760,7 @@ instances from unconfigured slots on camera RAM.
 |---|---|
 | Writer of `PRM_AVSC_CMD+0x14`; live `fileformat` on A7 III 4K & 1080p movie paths | **CLOSED EMPIRICALLY (Wave 28)** — both `4K 24p 100M` and `1080p 24p 50M` populate `fileformat = 0x05` (`XAVCS_MP4`), not `0x06` (`XAVC_MXF_L`) or `0x0f` (`HEVC_MP4`). Non-XAVC modes (AVCHD/MP4/proxy) were not tested |
 | Relationship between the app movie-file-format enum (2..14) and `fileformat` (to 0x31) | **DEPRIORITISED / CLOSED AS MOTIVATED** — 10-bit was independently closed on camera (`docs/06-real-10bit.md`), and live standard movie modes are confirmed at `0x05` |
-| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **`slog3_ext` MAPPED (Wave 26a); `HD 50->100M` MAPPED (STATIC, Wave 26b)**; `movie_nr`, `rcraw` **OPEN** — see `docs/11-bionzx-targets-map.md` and `handoffs/codex-kickoff-wave26-bionzx-mods.txt` |
+| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **`slog3_ext` MAPPED (Wave 26a); `HD 50->100M` MAPPED (STATIC, Wave 26b); `movie_nr` MAPPED (STATIC, Wave 26c; no verified DATA-only tune)**; `rcraw` **OPEN** — see `docs/11-bionzx-targets-map.md` and `handoffs/codex-kickoff-wave26-bionzx-mods.txt` |
 | Structural/audit debt (Q3 Wave-16 re-derivation, empty Wave-3 batches, ORIL/ARM32 + MMIO pages) | **OPEN** — see `handoffs/codex-kickoff-wave27-shards-and-q3.txt` |
 
 ---
@@ -3837,3 +3837,31 @@ Ghidra 12.2 decompilation set, `picxref.py base 0x645ff774`, and the existing FW
   start-packet builder, or menu path. The static verdict is **DATA-only**, conditional on the
   separate runtime QoS maximum allowing the higher target. No firmware or mod artifact was built.
   Detailed row table and field map: [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md) §2.
+
+## Wave 26c — `movie_nr` Static Mapping (`av-cam.bin`, 2026-12-04)
+
+Read-only analysis ran the required `bionzx_presearch.py` selftest and `--target movie_nr`, the
+precomputed Ghidra decompilation set, `picxref.py base 0x645ff774`, PIC/GOT tracing, and raw table
+pointer inspection. The final `bionzx_presearch.py selftest` passed. No firmware bytes or mod
+artifact were changed or built.
+
+- **Command state:** `SET_NR_LEVEL` (`0x63be4530`, file offset `0x61e530`) copies its byte argument
+  into request word `0x645ff774+0x87c = 0x645ffff0` (file offset `0x1039ff0`). `CheckSetNRLevel`
+  (`0x63be6870`, `0x620870`) reads it; the handler reads it back at `0x63be4552`, and bulk state
+  initialization writes it at `0x63beacf0`. At `+0x87c`, `picxref` found exactly two reads and two
+  writes. There is no read from this field in the mapped `CAMNRMOV` calculation/consumer path.
+- **Still/movie path distinction:** still `CalcNrBase` (`0x6399f8e8` / `0x3d98e8`) and
+  `CalcNrLfnr` (`0x639a10ac` / `0x3db0ac`) read runtime BSS roots `0x6433f8e0` / `0xd798e0` and
+  `0x64341bf8` / `0xd7bbf8`. Movie `CAMNRMOV::job_YC_CalcParam` (`0x639a7b08` / `0x3e1b08`)
+  assembles separate API/sensitivity context and calls `NR::CalcGnr` (`0x639a6428` / `0x3e0428`)
+  and `NR::CalcCnr` (`0x639a7204` / `0x3e1204`); `CAMNRMOV::job_YC_SetParam` is `0x639a7cf4` /
+  `0x3e1cf4`. Table sampling uses a 32-bit API-indexed pointer vector and ISO/sensitivity-key
+  interpolation (`0x63d46ad0`, `0x6396ca80`, `0x6396c9e0`). Exact GNR/CNR GOT slots and vector VAs
+  with file offsets are recorded in [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md) §3.
+- **Persistence verdict:** the GNR/CNR vector heads are `.data` and persist, but the inspected
+  vector entries point into the zero-filled `.bss` working region (`0x64046115..0x64696c80`), not
+  file-resident NR strength values. No known low/off alternate pointer target was found. The movie
+  off behavior zeros output under a code branch at `0x639a7c20` / `0x3e1c20`, `beq` at `0x639a7c22`
+  / `0x3e1c22`; forcing that path is `.text` and reverts under RAM-kit `test18`. A persistent
+  DATA-only lowering is therefore **not established**. Binary labels `Gnr` and `Cnr` are retained;
+  this pass did not verify `YNR` or `3DNR` as aliases.

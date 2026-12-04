@@ -115,7 +115,135 @@ the target field (`+0x38`) with its scale (`+0x3c`) left intact. This is a **DAT
 verdict**, conditional on the separate runtime QoS maximum allowing 100M. No firmware or mod
 artifact was built.
 
-## 3. Remaining Wave 26 Targets — **PENDING**
+## 3. `movie_nr` / Movie Noise Reduction — **MAPPED (BSS-BACKED; NO VERIFIED DATA-ONLY TUNE)**
 
-- `movie_nr` (movie noise reduction): pending string/PIC/GOT trace (`NR`, `CNR`, `YNR`, `CheckSetNRLevel`).
+Static, read-only mapping of A7 III FW 4.04 `av-cam.bin` using the Wave 26 presearch, Ghidra 12.2
+decompilation, `picxref.py base 0x645ff774`, PIC/GOT resolution, and direct inspection of the mapped
+pointer vectors. File offsets below are `VA - 0x635C6000`. The section map used here is `.text`
+`0x635C6000..0x63DCE15C`, `.rodata` through `0x64046115`, `.bss` `0x64046115..0x64696C80`
+(zero-filled in the file), and persistent `.data` `0x64696C80..0x6475E578`.
+
+### `SET_NR_LEVEL` request state and access audit
+
+The request field is in the object rooted at **`0x645FF774`** (file offset **`0x1039774`**). The
+`nr_level` word is **`+0x87c` = `0x645FFFF0`** (file offset **`0x1039FF0`**). `picxref.py base`
+reported 674 base-formation instances / 2,032 accesses overall; at `+0x87c` it found exactly two
+reads and two writes:
+
+| Role | Function / access site | VA / file offset | Behavior |
+|---|---|---|---|
+| `SET_NR_LEVEL` handler (`0x4019`) | `0x63BE4530` / write `0x63BE453C` | `0x63BE4530` / `0x61E530`; site `0x63BE453C` / `0x61E53C` | Copies the command's byte at `param+8` into the 32-bit state word, then notifies/logs. |
+| Handler readback | `0x63BE4552` | `0x63BE4552` / `0x61E552` | Reads the same word for the handler's notification/log path. |
+| `CheckSetNRLevel` (`0x4019` checker) | `0x63BE6870` / read `0x63BE687E` | `0x63BE6870` / `0x620870`; site `0x63BE687E` / `0x62087E` | Compares current state with the requested byte. |
+| Bulk command-state initializer | `0x63BEA53C` / write `0x63BEACF0` | `0x63BEA53C` / `0x62453C`; site `0x63BEACF0` / `0x624CF0` | Populates the same field as part of the large command-state copy. |
+
+No other `+0x87c` access was reported. In particular, neither `CAMNRMOV::job_YC_CalcParam` nor the
+movie NR parameter consumers below read this command-state field. The separate `kknr_level` request
+at `+0x888` is handled by `SET_KKNR_LEVEL` / `CheckSetKKNRLevel`; it is not the movie GNR/CNR
+parameter path.
+
+### Still and movie calculation paths
+
+| Path / role | VA / file offset | Consumer summary |
+|---|---|---|
+| Still `CAMNRSTL::job_YC_CalcParam` | `0x639A11E4` / `0x3DB1E4` | Builds still-capture YC parameters and calls the shared NR helpers. |
+| Still `NR::CalcNrBase` | `0x6399F8E8` / `0x3D98E8` | Selects still/base NR fields using mode and sensitivity state. |
+| Still `NR::CalcNrLfnr` | `0x639A10AC` / `0x3DB0AC` | Selects still low-frequency NR fields from the same runtime working data. |
+| Movie `NR::CalcOnOff` / `NR::CalcRb` / `NR::CalcSk` | `0x639A5A3C` / `0x3DFA3C`; `0x639A5BBC` / `0x3DFBBC`; `0x639A5FC4` / `0x3DFFC4` | Calculate movie NR enable/base blocks and their ISO-dependent fields. |
+| Movie `NR::CalcGnrCapParamBase` / `NR::CalcGnr` | `0x639A622C` / `0x3E022C`; `0x639A6428` / `0x3E0428` | Select GNR parameter vectors by the API index at context `+0x60`; the context carries the sensitivity key used by the interpolation helpers. |
+| Movie `NR::CalcCnrCapParamBase` / `NR::CalcCnr` | `0x639A6F78` / `0x3E0F78`; `0x639A7204` / `0x3E1204` | Select CNR parameter vectors by the API index at context `+0x68`; table sampling uses the sensitivity key at `+0x70`. |
+| Movie `CAMNRMOV::job_YC_CalcParam` | `0x639A7B08` / `0x3E1B08` | Builds the movie context, chooses API/sensitivity indices, and assembles the GNR/CNR and related blocks. |
+| Movie `CAMNRMOV::job_YC_SetParam` | `0x639A7CF4` / `0x3E1CF4` | Consumes the calculated block and copies its fields to the YC parameter output. |
+
+The path uses `0x639A55C4` and `0x639A579C` to derive context indices from capture mode/size and
+related state. `0x63D46AD0` locates the adjacent sensitivity keys, and `0x6396CA80` / `0x6396C9E0`
+interpolate 16-bit / 8-bit values between them. This is the ISO/sensitivity-to-parameter path; it is
+separate from the command-state `nr_level` field. Firmware strings name the blocks `Gnr` and `Cnr`;
+this pass did not find literal `YNR` or `3DNR` labels, so those names are not asserted as aliases.
+
+### GNR and CNR PIC/GOT pointer vectors
+
+The PIC base is **GOT `0x647538B4`** (file offset `0x11D2CB4`). Each slot below is in `.data` and
+contains the listed pointer-vector address. Vectors are also in `.data`; consumers load a 32-bit
+entry at `vector + api_idx*4`. The initial entries inspected at these vector heads point into the
+zero-filled `.bss` working region, not to in-file strength values. This index-to-pointer layout is
+the table shape visible statically; the runtime records and their initialization contents are not
+present in the file image.
+
+**GNR (`NR::CalcGnr`, `0x639A6428`):**
+
+| GOT slot VA / file offset | Pointer-vector VA / file offset |
+|---|---|
+| `0x647552E8` / `0x118F2E8` | `0x6470F974` / `0x1149974` |
+| `0x64755928` / `0x118F928` | `0x6470FF88` / `0x1149F88` |
+| `0x64757034` / `0x1191034` | `0x647101D4` / `0x114A1D4` |
+| `0x647576C0` / `0x11916C0` | `0x64710308` / `0x114A308` |
+| `0x64757DAC` / `0x1191DAC` | `0x6470FC94` / `0x1149C94` |
+| `0x647584D0` / `0x11924D0` | `0x64710364` / `0x114A364` |
+| `0x6475913C` / `0x119313C` | `0x6470FA68` / `0x1149A68` |
+| `0x64759AB0` / `0x1193AB0` | `0x6470FABC` / `0x1149ABC` |
+| `0x64759C04` / `0x1193C04` | `0x6470FD20` / `0x1149D20` |
+| `0x64759DF0` / `0x1193DF0` | `0x6470FDC8` / `0x1149DC8` |
+| `0x6475A008` / `0x1194008` | `0x6470FD74` / `0x1149D74` |
+| `0x6475A760` / `0x1194760` | `0x64710008` / `0x114A008` |
+| `0x6475B214` / `0x1195214` | `0x6471005C` / `0x114A05C` |
+| `0x6475BA00` / `0x1195A00` | `0x6470FE68` / `0x1149E68` |
+| `0x6475BC74` / `0x1195C74` | `0x6470FEFC` / `0x1149EFC` |
+| `0x6475C784` / `0x1196784` | `0x64710228` / `0x114A228` |
+| `0x6475CC08` / `0x1196C08` | `0x6470FFC8` / `0x1149FC8` |
+| `0x6475CC7C` / `0x1196C7C` | `0x6470FB98` / `0x1149B98` |
+| `0x6475D980` / `0x1197980` | `0x6470F934` / `0x1149934` |
+| `0x6475D9A0` / `0x11979A0` | `0x6470FC40` / `0x1149C40` |
+| `0x6475DA5C` / `0x1197A5C` | `0x6470FB3C` / `0x1149B3C` |
+| `0x6475DB1C` / `0x1197B1C` | `0x64710180` / `0x114A180` |
+| `0x6475DD34` / `0x1197D34` | `0x6470FEA8` / `0x1149EA8` |
+| `0x6475DD58` / `0x1197D58` | `0x6470FBEC` / `0x1149BEC` |
+| `0x6475E068` / `0x1198068` | `0x64710268` / `0x114A268` |
+| `0x6475E2D8` / `0x11982D8` | `0x6470FA14` / `0x1149A14` |
+| `0x6475E528` / `0x1198528` | `0x6470FAFC` / `0x1149AFC` |
+
+**CNR (`NR::CalcCnr`, `0x639A7204`):**
+
+| GOT slot VA / file offset | Pointer-vector VA / file offset |
+|---|---|
+| `0x647562E4` / `0x11902E4` | `0x647100FC` / `0x114A0FC` |
+| `0x64756F44` / `0x1190F44` | `0x64710420` / `0x114A420` |
+| `0x647570D8` / `0x11910D8` | `0x647100B0` / `0x114A0B0` |
+| `0x64758498` / `0x1192498` | `0x64710348` / `0x114A348` |
+| `0x64758700` / `0x1192700` | `0x64710118` / `0x114A118` |
+| `0x647587B8` / `0x11927B8` | `0x647103D4` / `0x114A3D4` |
+| `0x64758C6C` / `0x1192C6C` | `0x647102BC` / `0x114A2BC` |
+| `0x64758E6C` / `0x1192E6C` | `0x64710164` / `0x114A164` |
+| `0x64759D28` / `0x1193D28` | `0x6470FE1C` / `0x1149E1C` |
+| `0x6475B624` / `0x1195624` | `0x6470FCD4` / `0x1149CD4` |
+| `0x6475B9C4` / `0x11959C4` | `0x6470FF3C` / `0x1149F3C` |
+| `0x6475C2E0` / `0x11962E0` | `0x6470F9C8` / `0x11499C8` |
+| `0x6475CD3C` / `0x1196D3C` | `0x6470FB7C` / `0x1149B7C` |
+
+`NR::CalcCnrCapParamBase` (`0x639A6F78`, file offset `0x3E0F78`) additionally loads GOT slot
+`0x64758AF8` (file offset `0x1192AF8`), which points to vector `0x647103B8` (file offset
+`0x114A3B8`). The movie path also uses BSS roots `0x6433F8E0` (file offset `0xD798E0`),
+`0x64341BF8` (`0xD7BBF8`), and `0x64618626` (`0x1052626`) through GOT slots `0x6475A59C`
+(`0x119459C`), `0x647581CC` (`0x11921CC`), and `0x6475BF34` (`0x1195F34`). The still `CalcNrBase`
+and `CalcNrLfnr` functions also use the first two BSS roots, so still/movie selection reaches
+different parameter blocks in the same runtime working-data region rather than two file-resident
+NR-strength arrays.
+
+### Persistence verdict
+
+- **No verified DATA-only strength edit was found.** The persistent `.data` objects above are GOT
+  slots and API-index pointer vectors; their inspected entries point into `.bss` working records
+  whose contents are zero in the file and are filled at runtime. The vector maps themselves are
+  persistent, but no alternate low/off record or safe pointer remap has been identified.
+- **The explicit movie-off behavior is in `.text`.** In `CAMNRMOV::job_YC_CalcParam`, the comparison
+  at `0x639A7C20` / file offset `0x3E1C20` branches at `0x639A7C22` / `0x3E1C22`; when the runtime
+  `CamNrOnOff` input is `1`, the code zeroes the calculated output fields. Forcing this branch or
+  changing a code clamp would be a `.text` patch and reverts under the RAM kit (`test18`).
+- **Verdict:** the mapped movie parameter values are BSS-backed, and the only confirmed force-off
+  path is code. A persistent DATA-only movie NR reduction is **not yet established**; it would need
+  a validated persistent source/alternate data record or pointer target. No firmware or mod artifact
+  was built.
+
+### Remaining Wave 26 target
+
 - `rcraw` (RAW bit-depth / compression): pending string/PIC/GOT trace (`RAW_COMP`, `SET_STILL_FORMAT`).
