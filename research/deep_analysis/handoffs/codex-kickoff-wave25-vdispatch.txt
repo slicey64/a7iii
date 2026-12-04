@@ -21,16 +21,28 @@ MANDATORY STARTUP, REA PROTOCOL & HARD CONSTRAINTS (non-negotiable)
    SHA-256 == `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7` (18,449,784 bytes,
    Thumb-2 LE, base `0x635C6000`, `.text` end `0x63DCE15C`, `.bss` zero run `0x64046115..0x64696c80`).
 4. **REA + Ghidra 12.2 usage (MANDATORY):**
-   - Check `binary_session({})` first. `REA_GHIDRA_PROJECT_PATH` is pre-configured to
-     `/home/brennan/a7iii/ghidra_work/a7iii_opengate.gpr` (`REA_GHIDRA_PROGRAM_NAME="av-cam with 0x635c6000 base"`),
-     which avoids cold auto-analysis. Call `open_binary` on `av-cam.bin` with `provider_id: "ghidra"`.
+   - Check `binary_session({})` first, then call `open_binary` ONCE in the wired `rea` MCP server
+     with explicit raw-binary parameters (do NOT set `REA_GHIDRA_PROJECT_PATH` — REA 7.0.0 rejects
+     existing-project mode on `raw-binary` targets like `av-cam.bin`):
+     `path: "/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"`,
+     `provider_id: "ghidra"`, `format: "raw-binary"`, `architecture: "arm"`,
+     `architecture_variant: "armv7e-m"`, `base_address: "0x635c6000"`, `entry_point: "0x635c6000"`.
+   - **One persistent MCP session only:** The first Ghidra call after `open_binary` triggers cold
+     auto-analysis (~7 minutes / ~425s). Reuse that single open MCP session for all queries.
+     Do **NOT** run repeated one-shot `rea` CLI commands on `av-cam.bin` (`--snapshot` only caches
+     query outputs, not the Ghidra Program, so every CLI call repeats the ~7m import, and sandboxed
+     CLI calls fail on `ReaGhidraBridge` Unix socket bind).
    - Use **summary-first** (`detail: "summary"` + `inspect_analysis_view`) for large functions.
    - **Never trust Ghidra pseudocode blindly:** cross-check key offsets, literals, and instructions
      against raw `av-cam.bin` bytes (`VA - 0x635C6000`) and record REA `evidence_id`s in `FINDINGS.md`.
-   - **Fallback:** If `open_binary` / MCP hits a client policy rejection or timeout, fall back to
-     the `rea` CLI (`rea function ... --provider ghidra --json`) with `REA_GHIDRA_STARTUP_TIMEOUT_MS=1800000`.
-     If Ghidra/Java is completely unavailable on the host, STOP and report the blocker cleanly —
-     do NOT fake REA Evidence IDs.
+   - **If a function returns `procedure_not_found`:** Fresh `0x635c6000`-seeded Ghidra analysis
+     discovers ~60.8k procedures and omits functions reached only indirectly (including the four
+     ctor-chain addresses `0x63651ca0`, `0x63651b58`, `0x636519ec`, `0x63651850`). Do **NOT**
+     loop trying `ram:`, `file-offset:`, or base-relative address variants when an address is
+     missing from `list_procedures` — use `read_bytes` in the open REA session + Capstone
+     (`functions.json` / `gotxref.py`) for those addresses instead.
+   - **Fallback:** Only if the MCP `rea` server itself is blocked/unavailable (e.g. `SocketException`
+     in sandbox), report the blocker cleanly — do NOT fake REA Evidence IDs.
 5. Always invoke Python with `-I` using the Linux Python path provided in the preamble.
 6. **NEVER** kill unrelated `python`/`java` processes.
 7. **NEVER** commit generated firmware-derived maps (`functions.json`, `picmap.json`, `litmap.json`,
@@ -60,10 +72,15 @@ CONTEXT FROM WAVE 24 (do NOT redo what Wave 24 already proved)
 ================================================================================
 JOB 25.1 — REA Decompilation + R15 Positive Controls BEFORE Writing Scanner (GATE)
 ================================================================================
-1. Using **REA** (`analyze_function` / `procedure_pseudo_code`), decompile the composite chain and
-   caller neighborhood: `0x63651ca0` (and its callers/allocators above it!), `0x63651b58`,
-   `0x636519ec`, `0x63651850`, `0x636b12e4`, `0x636b0690` (`execute_start`), `0x636b073c`,
-   `0x636b08fc`, `0x63c48f76`, `0x6368e6b4`, `0x63c0cddc`, `0x635e3c50`/`0x635e3c6c`.
+1. In the single open REA MCP session, run `list_procedures` (`detail: "summary"`) first, then
+   using **REA** (`analyze_function` / `procedure_pseudo_code`), decompile the functions present in
+   Ghidra's inventory: `0x636b12e4`, `0x636b0690` (`execute_start`), `0x636b073c`, `0x636b08fc`,
+   `0x63c48f76`, `0x6368e6b4`, `0x63c0cddc`, `0x635e3c50`/`0x635e3c6c` (and any callers of
+   `0x63651ca0` / `0x636b0690` that appear in `list_procedures`).
+   Note: `0x63651ca0`, `0x63651b58`, `0x636519ec`, and `0x63651850` are already decoded in Wave 24
+   `FINDINGS.md` and are NOT in fresh `0x635c6000`-seeded Ghidra's procedure table — verify them
+   with REA `read_bytes` + Capstone (`functions.json` / `gotxref.py`) rather than retrying
+   `analyze_function` on them.
 2. Hand-verify from raw bytes + REA disassembly at least **THREE** real virtual dispatch sites:
    - At least one **non-zero slot** (`slot_off >= 4`, e.g., `0x635e3c50`/`0x635e3c6c` `[+0x14] -> [+0x30c] -> blx`
      or `sfmc_enc` / `composite` callers).

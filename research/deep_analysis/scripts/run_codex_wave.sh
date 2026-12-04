@@ -34,7 +34,7 @@ GHIDRA_PROGRAM="${REA_GHIDRA_PROGRAM_NAME:-av-cam with 0x635c6000 base}"
 PY="${PY:-}"
 REA_BIN="${REA_BIN:-}"
 MODEL="${CODEX_MODEL:-}"
-TIMEOUT_MIN=90
+TIMEOUT_MIN=120
 FULL_AUTO=0
 ALLOW_DIRTY=0
 AUTO_ROLLBACK=0
@@ -119,12 +119,16 @@ if [[ "$RUN_DEEPSEEK" -eq 1 && -z "${DEEPSEEK_API_KEY:-}" ]]; then
   exit 2
 fi
 
+if [[ -z "${JAVA_HOME:-}" ]] && command -v java >/dev/null 2>&1; then
+  JAVA_BIN="$(readlink -f "$(command -v java)")"
+  JAVA_HOME="$(dirname "$(dirname "$JAVA_BIN")")"
+fi
+
 export FW GHIDRA_INSTALL_DIR="$GHIDRA_DIR"
 export REA_GHIDRA_STARTUP_TIMEOUT_MS="${REA_GHIDRA_STARTUP_TIMEOUT_MS:-1800000}"
-if [[ -f "$GHIDRA_PROJECT" ]]; then
-  export REA_GHIDRA_PROJECT_PATH="$GHIDRA_PROJECT"
-  export REA_GHIDRA_PROGRAM_NAME="$GHIDRA_PROGRAM"
-fi
+# NOTE: Do NOT export REA_GHIDRA_PROJECT_PATH / REA_GHIDRA_PROGRAM_NAME globally:
+# REA 7.0.0 rejects existing-project mode on raw-binary targets like av-cam.bin.
+[[ -n "${JAVA_HOME:-}" ]] && export JAVA_HOME
 
 # 1) Pre-flight verification
 PRE_ARGS=(-I "$GUARD" pre --fw "$FW" --py "$PY")
@@ -161,19 +165,23 @@ LOCAL LINUX ENVIRONMENT & REA/GHIDRA PATHS (pre-verified by run_codex_wave.sh):
   - dataflowInfraFramework.so: $DF_SO
   - libmpr.so / nflasha15_ext: $A7III_DIR/nflasha15_ext/
 - Ghidra 12.2 install: $GHIDRA_DIR
-- Existing Ghidra project (av-cam pre-imported at 0x635c6000 + libmpr.so):
-  - REA_GHIDRA_PROJECT_PATH=$GHIDRA_PROJECT
-  - REA_GHIDRA_PROGRAM_NAME=$GHIDRA_PROGRAM
+- Pre-existing Windows Ghidra project (reference only, NOT usable via REA_GHIDRA_PROJECT_PATH):
+  - $GHIDRA_PROJECT (program: $GHIDRA_PROGRAM)
+  - Note: REA 7.0.0 rejects REA_GHIDRA_PROJECT_PATH on raw-binary targets (av-cam.bin), so
+    REA_GHIDRA_PROJECT_PATH is intentionally UNSET for the wired \`rea\` MCP server.
 - REA (Reverse Engineer Anything):
   - Skill guide: /home/brennan/.agents/skills/reverse-engineer-anything/SKILL.md
-  - MCP server \`rea\` is wired for this run (use \`open_binary\`, \`binary_overview\`,
-    \`analyze_function\`, \`procedure_pseudo_code\`, \`inspect_analysis_view\`,
-    \`inspect_native_exports\`, \`inspect_elf_dependencies\`, etc. summary-first!).
-  - CLI fallback if any MCP call is blocked or needs standalone JSON:
-    \`GHIDRA_INSTALL_DIR=$GHIDRA_DIR REA_GHIDRA_STARTUP_TIMEOUT_MS=1800000 ${REA_BIN:-rea} <subcommand> ... --json\`
-  - Note: \`REA_GHIDRA_PROJECT_PATH\` opens \`a7iii_opengate.gpr\` read-only (\`-process -noanalysis -readOnly\`).
-    When inspecting standalone ELFs (\`libmpr.so\`, \`dataflowInfraFramework.so\`), unset
-    \`REA_GHIDRA_PROJECT_PATH\` for that CLI call or use target-free ELF tools (\`inspect_native_exports\`).
+  - MCP server \`rea\` is wired for this run without REA_GHIDRA_PROJECT_PATH. Open av-cam.bin ONCE
+    in the MCP session using:
+    \`open_binary(path="$FW", provider_id="ghidra", format="raw-binary", architecture="arm", architecture_variant="armv7e-m", base_address="0x635c6000", entry_point="0x635c6000")\`
+  - Expect the FIRST Ghidra operation in the MCP session to take ~7 minutes (~425s) for cold
+    auto-analysis; keep using that single open MCP session for all subsequent calls (\`list_procedures\`,
+    \`analyze_function\`, \`procedure_pseudo_code\`, \`inspect_analysis_view\`, \`read_bytes\`, etc.).
+  - NEVER run repeated one-shot \`rea\` CLI commands on av-cam.bin: each CLI call repeats the ~7m
+    cold import (\`--snapshot\` only caches query outputs, not the Ghidra Program), and sandboxed
+    CLI calls fail on \`ReaGhidraBridge\` Unix socket bind unless escalated.
+  - For standalone ELFs (\`libmpr.so\`, \`dataflowInfraFramework.so\`), use target-free ELF tools
+    (\`inspect_native_exports\`, \`inspect_elf_dependencies\`) or a separate target.
   - Always cross-check REA pseudocode against raw \`av-cam.bin\` bytes and cite REA \`evidence_id\`s.
 - Post-run guard will verify all selftests, clean git tree, and zero forbidden files.
 
@@ -195,19 +203,13 @@ if [[ -n "$REA_BIN" ]] && ! grep -q '^\[mcp_servers\.rea\]' "${HOME}/.codex/conf
   CODEX_ARGS+=(
     -c "mcp_servers.rea.command=\"$NODE_BIN\""
     -c "mcp_servers.rea.args=[\"$REA_BIN\",\"mcp\"]"
-    -c "mcp_servers.rea.tool_timeout_sec=600"
+    -c "mcp_servers.rea.tool_timeout_sec=900"
     -c "mcp_servers.rea.startup_timeout_sec=120"
     -c "mcp_servers.rea.env.GHIDRA_INSTALL_DIR=\"$GHIDRA_DIR\""
     -c "mcp_servers.rea.env.REA_GHIDRA_STARTUP_TIMEOUT_MS=\"1800000\""
   )
   if [[ -n "${JAVA_HOME:-}" ]]; then
     CODEX_ARGS+=(-c "mcp_servers.rea.env.JAVA_HOME=\"$JAVA_HOME\"")
-  fi
-  if [[ -f "$GHIDRA_PROJECT" ]]; then
-    CODEX_ARGS+=(
-      -c "mcp_servers.rea.env.REA_GHIDRA_PROJECT_PATH=\"$GHIDRA_PROJECT\""
-      -c "mcp_servers.rea.env.REA_GHIDRA_PROGRAM_NAME=\"$GHIDRA_PROGRAM\""
-    )
   fi
 fi
 
