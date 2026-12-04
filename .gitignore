@@ -14,3 +14,13 @@ desktop.ini
 .idea/
 windows/camera_private.zip
 research/aic_uncompressed_1080p/analysis/exports/
+# Generated firmware-derived maps and evidence; never commit these outputs.
+research/deep_analysis/functions.json
+research/deep_analysis/picmap.json
+research/deep_analysis/litmap.json
+research/deep_analysis/dispatch.json
+research/deep_analysis/mmio.json
+research/deep_analysis/vdispatch.json
+research/deep_analysis/batches/
+research/deep_analysis/labels/
+research/deep_analysis/rea_evidence/

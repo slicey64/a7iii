@@ -2,20 +2,17 @@
 
 **To:** Antigravity (or any agent picking this up cold)
 **From:** the Claude session that ran waves 17–18
-**Date:** 2026-12-02
+**Date:** 2026-12-03
 **Supersedes:** the previous revision of this file (the waves 7–15 brief, git history has it).
 Its §5 tooling table and §7 pathway are obsolete — P1, P2 (partly), P5 and P6 are **done**, and
 P3 is **answered as far as this image permits**. Read this revision, not that one.
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after wave 24.** Two things here changed since the date above, and they matter more
-> than anything else in this file. (1) There is a **fifth addressing channel** — §3.5, GOT-indirect
-> slot loads, 33,358 of them — and the four channels §3 originally described are blind to it. Any
-> "no code references X" negative taken before wave 24, *including ones in this document*, was
-> taken without it. (2) Two rules were added: **R14** a control must be able to fail, **R15** a
-> control must be able to succeed. R15 exists because wave 23 discarded a working scanner on an
-> impossible control. The current open list is "Open after Wave 24" in `FINDINGS.md`.
+> **Updated after wave 25.** The fifth addressing channel remains §3.5: the four original channels
+> miss GOT-indirect slot loads. Wave 25 adds `vdispatch.py` (§5.9) with R15-positive controls and
+> explicit object/vptr/slot tracking. The `fileformat` writer for `sfmc_enc_timing_setup` remains
+> unresolved; see "Open after Wave 25" in `FINDINGS.md`.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built
@@ -332,7 +329,7 @@ have a control and the zero means nothing.
 
 ## 5. Tooling inventory — measured today, not copied
 
-Every selftest below was run in this session on 2026-12-02 against the live `functions.json`.
+Every selftest below was run in this session on 2026-12-03 against the live `functions.json`.
 
 | Tool | Selftest | Trust |
 |---|---|---|
@@ -342,6 +339,8 @@ Every selftest below was run in this session on 2026-12-02 against the live `fun
 | `scripts/ptrslice.py` | **5 gates, PASS** | targeted backward slicer; reports `depth_exceeded` distinctly |
 | `scripts/litmap.py` | **16 gates, PASS** | selftest replaced in wave 16; previously tautological |
 | `scripts/picmap.py` | prints `SELFTEST PASS`, **enumerates no gates** | **weak** — see below |
+| `scripts/gotxref.py` | **6 gates, PASS** | GOT-indirect slot loads; finds loaders, not dispatchers |
+| `scripts/vdispatch.py` | **7 gates, PASS** | anchored virtual-dispatch shapes; explicit object, vptr, and slot levels |
 | `scripts/ptrtrack.py` | **FAIL 1 of 4**, exit 1 | **do not cite its output** |
 
 ### 5.1 `structural_map.py` — rebuilt, and the one thing still worth doubting
@@ -500,6 +499,33 @@ an invented slot `0x6475dead` has 0 loaders; the GOT is the most-loaded base ima
 **Blind to:** a base arriving as an argument; an `addw rX,rGOT,#hi` / `ldr [rX,#lo]` split; stores
 *into* a slot. It reports **loaders, not dispatchers** — which is exactly why wave 24 could find
 the vtable installer and still not find the dispatch site.
+
+---
+
+### 5.9 `scripts/vdispatch.py` — 7 gates, new in wave 25
+
+This scans only function extents from `functions.json`, using `trace_cfg_lite` spans and a `0x10000`
+instruction cap. Its register model keeps `Obj -> VPtr(obj, sub_off) -> SlotFn(vptr, slot_off)` as
+separate states, so slot offset zero remains a two-dereference virtual call rather than collapsing
+into a single loaded callback. It also carries `add.w` sub-object offsets and stack spills. Per
+instruction it records a dispatch from PRE-state, computes bindings from PRE-state, invalidates all
+written registers and caller-saved registers on calls, then applies the bindings. Direct `bl` sites
+are not dispatches.
+
+```
+/usr/bin/python3 -I scripts/vdispatch.py selftest --cap 0x10000
+/usr/bin/python3 -I scripts/vdispatch.py find-slot 8 --limit 50000 --cap 0x10000
+/usr/bin/python3 -I scripts/vdispatch.py about-func 0x635e3c50 --cap 0x10000
+/usr/bin/python3 -I scripts/vdispatch.py scan --limit 80 --cap 0x10000
+```
+
+The seven selftest gates include positive controls at `0x635e3c60` (`+0x308`), `0x635e3c7c`
+(`+0x30c`), and `0x635f7358` (two-dereference slot zero), a `+0x14` embedded-vptr control, and
+negative controls for a direct `bl`, slot `+0x7fc`, and a single-dereference callback. These controls
+validate the scan shape; a hit does not establish runtime reachability or a resolved target object.
+The scan carries symbolic state across sorted CFG spans without path-sensitive state joins, so
+ambiguous joins can add or hide candidate shapes. Treat results as candidates for byte and REA
+review, not as a call graph.
 
 ---
 

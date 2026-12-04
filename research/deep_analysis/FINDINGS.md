@@ -3244,6 +3244,8 @@ produced. Building a dispatch scanner should begin by producing one.
 | Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
 | Pre-Wave-24 "0 references" negatives | **re-examine before reuse.** Any such conclusion drawn on PIC/MOVW/thunk/accessor channels alone was blind to channel 5 |
 
+(This Wave 24 list is superseded by **Open after Wave 25** below.)
+
 ### R15 — a control must be able to succeed
 
 R1 wants a positive control; R10 wants it on the same addressing channel; R14 wants it capable of
@@ -3251,3 +3253,164 @@ failing. S6 adds the mirror: **state what a passing control would look like, con
 reading a zero.** Wave 23 validated a virtual-dispatch scanner against a function reached only by
 direct `bl`. The control was impossible, so its failure carried no information — and a real scanner
 was discarded on it.
+
+## Wave 25 — virtual-dispatch scan and the `fileformat` caller
+
+### S0 — startup gates and REA procedure inventory
+
+Branch `deep-analysis`, firmware SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7` (18,449,784 bytes). The seven
+baseline selftests passed before any scan: `structural_map` 9, `litmap` 16, `picmap` 16,
+`picxref` 15, `recscan` 15, `ptrslice` 5, `gotxref` 6. Each script exited 0 and printed
+`SELFTEST PASS`.
+
+The single REA/Ghidra 12.2 session opened the raw image at `0x635c6000` with the required ARM
+`armv7e-m` Thumb settings. `list_procedures` reports 60,770 rows and complete coverage of its
+retained inventory view; its separate discovery-coverage field remains `unknown`
+(`ev_ad72b6c3fdc9bbbbbde3a0ce9f880316c5db9e94d3e284f45381ff74ea6aa89`, source
+`ev_9c0a48f1e6c7b25e76fb15ddfea5c9ae829fe9d46f92b6e4d4d6145bd0c0a846`). REA found and decompiled
+the requested procedures `0x636b12e4`, `0x636b0690`, `0x636b073c`, `0x636b08fc`, `0x63c48f76`,
+`0x6368e6b4`, `0x63c0cddc`, `0x635e3c50` and `0x635e3c6c`. Pseudocode evidence is retained at:
+
+| Procedure | Pseudocode evidence |
+|---|---|
+| `0x636b12e4` | `ev_7094fd42c8e86008d921dbafc3e376f1f624d7c3ae27c4bac7e64d090bf8d497`, `ev_c73ce920097337653880c8cddf4627812e99d9875146c7dca0686d9a5a269e44` |
+| `0x636b0690` / `0x636b073c` / `0x636b08fc` | `ev_c1df407bbd7a50b1195c69f88758f21dba14fbdb1dc3ba6e659bdf15d3510733`, `ev_441cf8fdfda410677d95a0bb0da77b004d47936f53846719e6c92a1103e3fdf1`, `ev_6a1b696a3aa630a218502f21018c481c5d740c569d3b49859e290114cbb1e7fa` |
+| `0x63c48f76` / `0x6368e6b4` / `0x63c0cddc` | `ev_6944e7a3d0b64f99767c6a17537066395c9b39f5fc82eb0a772c514cab463023`, `ev_f62179c1cc03a6b3825d273a7202ea8239cf13929d894de0d7a1d0c5872ce422`, `ev_41d6ce581a8e9459be7cf2d10a46151c8aa79a8bbd65b7378394f1b022eeb06f` |
+| `0x635e3c50` / `0x635e3c6c` | `ev_bbb0dd274506372386274b5683352eb7e85a007096a6febf9e82a44a9a8089cf`, `ev_09281fe4aa657ef10114c64b0da51695856b87c362352f7a629df2343cfe2ac3` |
+
+REA lists `0x636b073c` as a caller of `0x636b0690` (`ev_4d4295c6cb4b79b45d6d968af704591265ee4fc973ad661efa701c6fd8c881c3`). The four Wave 24 ctor-chain addresses, including `0x63651ca0`, remain absent from this fresh seeded inventory; no address-variant retry was made. Use raw bytes and the existing Capstone maps for those addresses.
+
+### S1 — hand-verified R15 controls (recorded before scanner work)
+
+The following are function/site pairs, with the register flow and slot offset stated explicitly.
+REA instruction evidence and raw-byte evidence are both recorded. File offsets use
+`VA - 0x635c6000`.
+
+| Function VA | Site VA | Instructions and register flow | Object origin | Slot offset | REA evidence |
+|---|---|---|---|---:|---|
+| `0x635e3c50` | `0x635e3c60` | `0x3c58 ldr r3,[r3,r2]`; `0x3c5a ldr r3,[r3,#0x14]`; `0x3c5c ldr.w r3,[r3,#0x308]`; `0x3c60 blx r3` | `r3` is loaded from `*(GOT+0x6964)`; the intermediate vptr is at root object `+0x14` | `0x308` | REA instructions `ev_6005067996319f4740a9aec665c15bf4f817f6bd59d7fe0c067501e14d71b977`; pseudocode `ev_bbb0dd274506372386274b5683352eb7e85a007096a6febf9e82a44a9a8089cf`; code bytes `ev_4a8eecbe2272d7d1fa2887e420565b0e0ea6a6ad9791dd03b53ab2d1a4f762ce`; pool bytes `ev_6c69ac1ec4ba6ccd272b017c2237f4d59e5ec26abe174abe9d15525d7453d790` |
+| `0x635e3c6c` | `0x635e3c7c` | `0x3c74 ldr r3,[r3,r2]`; `0x3c76 ldr r3,[r3,#0x14]`; `0x3c78 ldr.w r3,[r3,#0x30c]`; `0x3c7c blx r3` | Same GOT-derived root and `+0x14` vptr path as the preceding wrapper | `0x30c` | REA instructions `ev_2a431d4839dde249114e1cab551f62567393b26d0996caf1734715e094289736`; pseudocode `ev_09281fe4aa657ef10114c64b0da51695856b87c362352f7a629df2343cfe2ac3`; code bytes `ev_7b1309a779e37affe24138acbcc2f9333e2878e4fd5daeeba55bbc8026f6fd90`; pool bytes `ev_ea8d4c5dfc409da2afc8241d618f4aa0b7b863c3c028ee980609e764c823963d` |
+| `0x635f7344` | `0x635f7358` | `0x7354 ldr r3,[r0]`; `0x7356 ldr r3,[r3]`; `0x7358 blx r3` | `r0 = FUN_636026b8(*(param_1+4))`, confirmed in pseudocode | `0x0` | REA instructions `ev_e70a476b917491a82bd0ab7ef8c0df7abb5c2485377d7990119cd4d5d4eebecf`; pseudocode `ev_f9f151cb1a3ba4f0aab9308273a2cf550e177d5e1e779d242b46019854a50026`; code bytes `ev_da322de09ad93699f554ab55c09f658bea6f7e57e515b693b1cda839c8b129d4` |
+| `0x63690584` | `0x6369071e` | `0x071a ldr r3,[r5]`; `0x071c ldr r3,[r3,#8]`; `0x071e blx r3` | `r5` is the object pointer `piVar7`, loaded from the iterator result in this function | `0x8` | REA instructions `ev_23614b101e6665879925aaf8cb2a0440c7fde0392421bf038001a837b8f6d8cd`; pseudocode `ev_97bbd035ae091e18326b89d005c2088ea3181b58e1e7f2728c3e4e0568e4a28d`; bytes `ev_168a80bc92e2676f30a029df8ff5690ebf7ad3eeafb4a8b3225e92ce695f78cc` |
+
+The slot-zero case is not a single-dereference callback: at `0x635f7354` the first load fetches
+the object's vptr, the second fetches slot 0, and only then does `blx` occur. The comparison case
+in the same audited function at `0x63690642` is `ldr.w r3,[r9,#-0x68]; blx r3`, a single loaded
+function pointer with no preceding object-to-vptr load (REA `ev_23614b101e6665879925aaf8cb2a0440c7fde0392421bf038001a837b8f6d8cd`; raw bytes
+`ev_284c35df03e6be873191a2e35fb669ddf68463e97c5fd933f105f78b502144dc`).
+
+For the `0x635e3c50/0x635e3c6c` wrappers, the literal pool resolves the base to GOT `0x647538b4`
+and offset `0x6964`, so the slot address is `0x6475a218`; raw bytes there hold `0x635c6000`
+(`ev_a1c1c0fe715901bef5f1c3ca12c65fc5cfdf3809037994b0ede9af9c0324487e`). The word at root
+`+0x14` is `0x635c60b4` (`ev_7f770f1fe7f100b984dfa4334c3998da24151dc950d0307c7132cf41fa8ee302`). The code
+slot at `0x635c63bc` is zero in the raw image (`ev_ae5ea79899db101aab365d8bc4f6fff2837f4e576c41480f298e6d7e0cf6a0c9`), so these two sites
+validate the scanner's two-level, nonzero-slot shape; they do not establish that this slot is
+populated or reached at runtime. The class/type for this root is unknown.
+
+These controls satisfy the Wave 25.1 gate: real indirect vtable-style sites at nonzero slots,
+slot zero with an explicit two-dereference path, and the `+0x14` embedded-vptr offset case. The
+single-load callback is retained as a negative discriminator. **No scanner work begins before
+this section.**
+
+
+### S2 — `vdispatch.py`: R15 controls pass
+
+`research/deep_analysis/scripts/vdispatch.py` uses `picxref.BASE`, `load`, and `md_thumb`, then
+iterates `functions.json` extents through `trace_cfg_lite` spans with `--cap 0x10000`. Its state
+model distinguishes object pointers, loaded vptrs, and loaded slots; it tracks embedded/sub-object
+offsets and stack spills. The instruction order is the Wave 14 order: record a call from PRE-state,
+compute bindings from PRE-state, invalidate all written registers plus caller-saved registers on
+`bl`/`blx`, then apply the new bindings.
+
+The seven `selftest` gates passed: (1) function `0x635e3c50`, site `0x635e3c60`, slot `+0x308`;
+(2) `0x635e3c6c`, site `0x635e3c7c`, slot `+0x30c`; (3) function `0x635f7344`, site
+`0x635f7358`, double-dereference slot zero; (4) the embedded vptr at object `+0x14`; (5) direct
+`bl` site `0x635f734c` is not emitted; (6) impossible slot `+0x7fc` has no control hit; (7) the
+single-dereference callback at `0x63690646` is not slot zero. This is the positive-control gate
+that Wave 23 lacked.
+
+`find-slot 8 --limit 50000` reports **1,305** sites. The full anchored scan reports **12,933**
+virtual-dispatch-shaped sites across **112,059** `functions.json` entries. The output is a static
+shape inventory, not proof of runtime object identity or reachability. `trace_cfg_lite` spans are
+visited in sorted address order with one symbolic register state; the scanner does not join
+path-specific states at CFG merges. Treat ambiguous joins as possible false positives or negatives.
+
+### S3 — slot 2 caller and `msg` provenance remain open
+
+An anchored Capstone pass found **87** `#0x6b0` operand uses in **61** functions. The constructor
+path is byte-verified in the REA session: in `0x636519ec`, `0x63651a6c` (`file offset 0x8ba6c`)
+forms `r3 = r4 + 0x6b0`, then passes it in `r0` to direct `bl 0x63651850` at `0x63651a8a`.
+The separate site at `0x63651af6` loads a receiver from `[r4+0x30]`, then does
+`ldr r3,[r0] ; ldr r3,[r3,#0x20] ; blx r3`; `r1` contains `composite+0x6b0`. That is a
+slot-`+0x20` dispatch on the `[r4+0x30]` receiver with the timing sub-object passed as an argument,
+not a slot-`+8` dispatch on the timing object. REA raw bytes for `0x63651a66..0x63651b06` are
+`ev_3d6c5b9b0677bca129e6e2f1a4e785c3edc4161ab4de46d8abc0fc3c211bee6a`. The GOT query confirms
+`GOT+0x556c = 0x64758e20` is loaded at `0x6365169e` and `0x63651a00`, each yielding
+`0x646a6260`; `gotxref slot 0x64758e20` returned those two loaders.
+
+No `find-slot 8` row has `sub=0x6b0`. In particular, the two verified `#0x6b0` constructor
+uses do not produce a virtual slot-`+8` call in their containing functions. This narrows the search
+but does not rule out a caller that receives the sub-object pointer as its entry argument.
+
+The `functions.json` call map has two direct calls to `0x636b0690`: `0x636b073c:0x636b087c` and
+`0x636b1ca4:0x636b1cfa`. REA's `procedure_callers` result lists `0x636b073c` only
+(`ev_4d4295c6cb4b79b45d6d968af704591265ee4fc973ad661efa701c6fd8c881c3`); the second caller is
+retained as Capstone-only. `0x636b1ca4` is tagged in `functions.json` as a method in table
+`0x646a8648`, and `vdispatch about-func` finds no indirect dispatch in it. The REA-decompiled
+`0x636b073c` calls `0x63c645de` with `auStack_28`, then passes that local record to `0x636b0690`;
+`0x636b08fc` reaches that path through `0x636b073c`. `0x636b0690` reads its local parameter's
+words 0 and 2; this `execute_start` path does not identify the separate `sfmc_enc_timing_setup`
+producer (REA pseudocode: `0x636b0690`
+`ev_2cc251ed74f432b7a1b3234fb6a671c12d7b2665a2bb2c344891abe0513d5de1`, `0x636b073c`
+`ev_c29f713fc50f5737de0ca928d923552e3ff8c6d7371df4c58017a8cb0f08d906`, `0x636b08fc`
+`ev_757e7a9872d16dcaff103755f138b18f06ea2cb211a2775f4cb6f2cb5d242068`, and `0x63c645de`
+`ev_6d181494b830c25fe2a7c7e15b8cca9f337295314f7a19838b1b9b8d404c9743`).
+
+REA pseudocode for `0x636b12e4` identifies `msg+0x4` as the pointer to its nested parameter record
+and reads the one-byte `fileformat` at `msg+0x14` (`ev_69ac9ea38eed8567418b2902b6a0f71af4e31e37965cff371ac841a4620f731a`). The reads are
+independently byte-checked: `0x636b132a` (`file offset 0xeb32a`) is `ldr.w r4,[sb,#4]`
+(REA bytes `ev_f35556a3d75a6736d2a45e4d95154404626afb6b9c0856410626c472648ebcb0`);
+`0x636b1428` (`file offset 0xeb428`) is `ldrb.w r3,[sb,#0x14]` (REA bytes
+`ev_11a16c64170526f201ce6298e450995fc17d5b55e9f1591118b919b1f3fd5984`). The vtable word at
+`0x646a8650` (`file offset 0x10e2650`) is `0x636b12e5`, the Thumb pointer to the method
+(REA bytes `ev_4c5c44ff9d130f031d20cfca933f68cdadf9bae060441ef1d39de0dc5f3fe410`).
+
+`procedure_callers(0x636b12e4)` returns no direct callers (`ev_d37acfff7403eac95a8d374d46c70e0f33ff3ff49538eb6e6b6a3eb25e9b9db2`). `ptrslice.py slice` at
+`0x636b132a` with offset `+4` and at `0x636b1428` with offset `+0x14` both terminate as
+`vtable_entry`, owner `N8sfmc_enc15sfmc_enc_timingE`, table `0x646a8648`, with no caller chain.
+`gotxref resolves 0x636b12e4` finds the vtable word at `0x646a8650` but no GOT loader. The current
+evidence therefore does **not** identify who writes either field. No queue boundary (`0x635e3858`,
+`0x6392651c`, LiroSeq, or UIPC) is established by this slice; provenance stops at the virtual
+method entry. The prior Wave 24 branch analysis still shows code paths for `fileformat == 6`
+(`st=5`, XAVC_MXF_L) and `fileformat == 0xf` (`st=14`, HEVC_MP4), but whether either value is
+ever populated on the A7 III movie path remains **undetermined**.
+
+### S4 — Channel 5 re-audit
+
+`gotxref.py resolves` tests pointer words that are consumed through the identified PIC/GOT slot
+channel. A zero here means no matching word/loader through that channel; it is not a general xref
+result. REA xrefs and raw bytes are kept alongside each query.
+
+| Target | Channel 5 result | REA/raw cross-check |
+|---|---|---|
+| `0x646d719c` (`sm_output_` array) and `0x646d7194` | `resolves 0x646d719c`: 0 words; `slot 0x646d719c`: 0 loaders. `resolves 0x63ecc350` finds `0x646d7194`, 0 loaders. | REA xrefs to `0x646d719c` include `0x636966ba` (`ev_790a113be4d1e51ebdef1a9fa0f4b369485a236d4f628566a968230d26908d6a`). Bytes at `0x646d7194` show `0x63ecc350`, `0x646d7020`, then first array entry `0x63c4d039` (`ev_0b868648595052e073e301e203b88b12e38bf1ef1aff7454badaa73ff143a5e2`). Existing PIC-channel references remain; Channel 5 adds no GOT loader. |
+| `recording_stop_command`, `_comp_v`, `_comp_a` metadata | Resolving pointees `0x63ebb595`, `0x63ebbb86`, `0x63ebbb9c` finds metadata slots `0x646d6cec`/`0x646d6fb0`/`0x646da7c4`, `0x646d7004`, and `0x646d7008`, respectively; all have 0 GOT loaders. | REA xrefs to the three strings return those metadata locations (`ev_6e75e04e65ca068b550008e6cc2e2b14c4e126d2d15a377d3e9e4ad19ff560b3`, `ev_f4f526eb253f255c712f7d48da25d5b696d45b76f48517fca8d6cde70194ca0c`, `ev_36f7ffba24f33cb24310695f27ee62739870a694437e2c70868346f9186625c6`). Raw words at `0x646d6cec`, `0x646d7004`, `0x646d7008` are the corresponding string VAs (`ev_d7e4f79dae4fe8f27ec78d879375738c2ef17838d8c3a346653fd1364b1bdcbd`). Static metadata pointers exist; no GOT loader was found. |
+| ExlHelper aspect strings | `resolves` of `0x63ef3d33`, `0x63ef3d5d`, `0x63ef3da6`, `0x63ef3dcc`: 0 pointer words. | REA string search lists the `ExlHelper` strings at `0x63ef3d01`, `0x63ef3d33`, `0x63ef3d5d`, `0x63ef3da6`, `0x63ef3dcc` (`ev_b16a23aa3d9b1fd3ca3b2b508e8b3bedb85bfebb7400e821d697acf323e392b7`). Exact xrefs are empty for `0x63ef3d33`; other three checked strings have xrefs at `0x637808d0`, `0x63780930`, `0x63780a4e` (`ev_eaa54f172907da6146b3c6fe609e060d7e8521da1c5c733180d82afbdaace951`, `ev_3988d8e5e79a146dd77216a279b1a3dac92147f9cf2aca814cd824b54e498515`, `ev_3c1f2780e839d566ae11cb7a8d72f1f89c4c111283bd25bb13ba1e3b17f9b804`, `ev_63dc5aabeeb8fdf6608f1af28805f0bd388dfd0bafe0b19148e114c6a25d26eb`). No string-table base/reader is resolved by Channel 5. |
+| `config_start_param_avc` `0x63e34054`; `create_ch` `0x63e389d8` | `resolves` returns 0 pointer words for each; `slot` at each table VA returns 0 GOT loaders. | REA exact xrefs show 13 use sites for `0x63e34054` (`ev_4697b0f1a94cc941fb35153e27d4be955988000fae8f00cf9f42fb9dc83f0cc8`) and 3 for `0x63e389d8` (`ev_7473b1b7c4f2e5edc6b04ff9cbf0ddb1412773722eb331eb5b1a25aaf7d96024`). REA bytes at `0x63e34054` and `0x63e389d8` are `ev_2f35edc85e8e20e4971f9f7df88cf473cf887a399698c0c061ddbe7bf67118c5` and `ev_c32e12feab708f6ae39d37a546ae8c3dcd5e27632d40d98155dac1c46498d322`. These targets are used through other addressing forms; zero GOT results are not no-reference results. |
+
+The Channel 5 re-audit found no new GOT loader for the requested negatives. It also confirms why the
+channel has to be interpreted narrowly: the event array, recording-stop metadata, and two encoder
+tables have other exact xrefs or stored pointers that a `gotxref` zero alone cannot remove.
+
+### Open after Wave 25
+
+| Item | State |
+|---|---|
+| Caller that dispatches slot `+8` on `composite+0x6b0`; writers of `msg+0x4` and `msg+0x14` | **OPEN** — vdispatch has no such exact sub-object hit; `ptrslice` terminates at the `sfmc_enc_timing` vtable entry. No queue boundary or heap-table producer is yet proven. |
+| Whether `fileformat == 6` or `0xf` is populated on the A7 III movie path | **UNDETERMINED** — the handler has code paths for both values, but the writer is not identified. |
+| `vdispatch.py` R15 controls and CLI | **CLOSED** — 7/7 selftest gates pass; raw-byte/REA controls are recorded in S1. |
+| Channel 5 re-audit of `0x646d719c`, recording-stop metadata, ExlHelper strings, AVC/create_ch tables | **CLOSED** — zero GOT loaders on the queried values; direct xrefs and static metadata are recorded above. |
+| Composite allocation site above `0x63651ca0` | OPEN — not traced. |
+| Slot 3 target `0x636af7d0` | OPEN — still unnamed and not disassembled by design (R12). |
+| Independent re-derivation of Antigravity Wave 16 map counts (Q3) | OPEN — still deferred. |
