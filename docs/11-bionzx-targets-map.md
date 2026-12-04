@@ -151,6 +151,85 @@ recorded luma above 226 is **not established**. The static evidence also does no
 a fix is impossible: the exact downstream hardware clip control remains unmapped. A `.text`
 bypass would not survive `test18`.
 
+### Follow-up: DEV / DevYcSetter & Downstream Clamp Trace (Wave 30)
+
+This pass accepts the supplied `C0183.MP4` result as ground truth and did not repeat the camera
+test. With PP8 Knee set to Manual, Point=max, Slope=+5, the histogram still has a `Y=226` wall:
+13.095% (`35,842,561` pixels) at 226 and 0.046% at 227 (about a 286-fold drop). The unchanged wall rules
+out the menu Knee setting as the direct ceiling control.
+
+#### DEV / PQD0 address map
+
+The A7 III RTTI/vtable cluster identifies `DevYcSetter` at RTTI `0x646EDF1C` / vtable
+`0x646BA068` and `DevYcpSetter` at RTTI `0x646EDF28` / vtable `0x646BA078`. Their constructor
+wrappers (`0x6378197C`, `0x6378199C`) set the object vtable and call the common base constructor;
+their callback wrappers (`0x63CDDBC0`, `0x63CDDBD2`) then forward to `0x63ACD120`. These are
+object setup/dispatch wrappers, not direct register writes.
+
+At `.rodata` `0x63E46570` (file offset `0x880570`), an 8-byte-pair table stores device addresses
+alongside sequential descriptor IDs. The first 23 rows match the `DevYcSetter` register count;
+the next four match `DevYcpSetter`. This class grouping is a structural mapping: direct xrefs to
+the individual table rows and a PP8-specific call from the Movie setup path were not recovered.
+The address rows are:
+
+| Setter | Table range (VA; file offset) | Device register addresses | Descriptor IDs |
+|---|---|---|---|
+| `DevYcSetter` (23 rows) | `0x63E46570..0x63E46627`; `0x880570..0x880627` | `0xF3015A00`, `04`, `05`, `06`, `08`, `0C`, `10`, `14`, `16`, `18`, `1A`, `1C`, `1E`, `20`, `24`, `28`, `2A`, `2C`, `2E`, `30`, `32`, `34`, `38` | `0xFDA..0xFF0` |
+| `DevYcpSetter` (4 rows) | `0x63E46628..0x63E46647`; `0x880628..0x880647` | `0xF3015A40`, `44`, `48`, `4A` | `0xFF1..0xFF4` |
+
+The pair table maps register addresses to descriptor IDs; it does **not** contain the runtime
+register payloads or semantic labels such as Y-white-clip, black-clip, or full/legal-range. No
+specific row was identified as a 226/235 clamp. The 12-class Dev*/Head* RTTI cluster continues
+after these two classes, but its existence alone does not establish a connection to the Movie
+PP8 setup.
+
+The Movie setup branches at `0x63BB5B08` and `0x63BB7098` call `0x63BC7FD4`, `0x63B62FC4`, and
+`0x63BC5298` to build and hand off EC/YC state. No direct call from those paths to either
+DevYcSetter wrapper was found; an indirect registration/dispatch path remains possible. The local
+`[r4+0x0E..0x18]` setup fields are defaults and PP overrides passed through the YC setup chain, not
+a literal 226 threshold.
+
+#### EC fields, ISP descriptors, and downstream blocks
+
+The remaining static references to the EC bytes resolve to accessor serialization routines:
+`0x63B7D668` reads `[EC+0x5A6..0x5A7]`, `0x63B86684` reads `[EC+0x5A8]`, and `0x63B877A4`
+reads `[EC+0x5A9]` and the low byte of `[EC+0x1638]`. `0x63B8775C` reads `[EC+0x163C..0x163D]`.
+These getters copy values into callback output buffers; their direct bodies do not write DEV MMIO
+or ISP descriptors. The Movie setup path still sets offset 8 and gain 136 for PP-on gamma `0x1F`
+through `0x63BC85D0`, then passes the built YC parameters onward.
+
+`0x63D25AB4` and `0x63D25B20` update four-byte payloads in 12-byte ISP descriptor records; they
+are not the hardware writer. `0x63BAE984` uses tags `0x7807`, `0x7808`, and `0x780A` for primary
+and secondary gamma curves. Other direct callers program different tag groups, including
+`0x78A0..0x78DF`, `0x78B0..0x78BF`, `0x78EB..0x78EF`, `0x78F7..0x7920`, and `0x794A/0x794B`.
+`0x63BCD014` calculates one of these downstream ISP blocks and applies fixed-point limits such as
+`0..0x7800`, `0..0x400`, and `0x3CF..0x800`; none is a mapped 8-bit Y threshold or a named white
+clip. Tag meanings beyond the EC curve descriptors remain unresolved, so this ISP consumer remains
+a live target for further semantic decoding.
+
+The checked `3DLUT` and anti-clipping anchors did not yield a static 226 threshold or a proven
+Movie PP8 consumer. `0x639F12BC` builds an Imola encoder-start packet from stream configuration;
+`0x639E09B0` handles that start command. Those functions configure an encoder session and do not
+show a per-pixel luma clamp. The A6400 donor audit describes APL0/DCE/DCD transport as 8-bit, but
+that hardware mapping is not proof of A7 III range-clamp semantics. The firmware pass therefore
+does not locate the hard ceiling in DEV, APL0, 3DLUT, or IMOLA.
+
+#### Falsification target and persistence verdict
+
+The exact `Y=226` clamp remains **unresolved**. The next concrete static target is to resolve the
+consumer and payload semantics for `0xF3015A00..0xF3015A4A` together with the non-curve ISP tags
+`0x78EB..0x7920`, then falsify whether any PP8 setup value encodes a Y limit near 226. The table
+at `0x63E46570` is `.rodata` (file offset `0x880570`) and persists under `test18`, but it only
+maps register addresses to IDs; editing it is not a supported clip change. No exact clip address,
+payload, or safe patch target was identified, so no firmware patch is justified from this pass.
+
+The per-gamma gate `0x63E45868[0x1F]` at `0x63E458E4` (file offset `0x87F8E4`) and S-Log3 curve
+record `0x63E7D90C` are both persistent `.rodata`. Changing the gate could still alter the EC
+knee-selection branch, and raising curve entries above 887 can still alter the upstream curve up
+to the builder's 10-bit limit. Neither has a demonstrated route past the downstream 226 wall;
+the supplied Manual-Max result lowers the case for treating a knee-mode edit as the fix. Changes
+to `.text` setup code revert under `test18`, while runtime EC/YC values in BSS are rebuilt.
+
 ## 2. `movie_bitrate` / HD 50→100M — **MAPPED (STATIC, DATA TABLE)**
 
 ### `st=4` XAVCS_MP4 rows

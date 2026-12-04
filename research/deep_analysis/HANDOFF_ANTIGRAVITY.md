@@ -9,7 +9,7 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after waves 26a/26b/26c/26d, 28, and 29.** Wave 25 added `vdispatch.py` (§5.9) and its audit
+> **Updated after waves 26a/26b/26c/26d, 28, 29, and 30.** Wave 25 added `vdispatch.py` (§5.9) and its audit
 > withdrew two nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added
 > gate 8, and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only
 > camera follow-up. **Wave 28 is done (`FINDINGS.md`):** live `dump` reads on 4.04 measured
@@ -34,6 +34,13 @@ This document is self-contained: assume no access to the conversation that produ
 > data but no DATA-only path above `Y=226` is verified. Upstream A6400 `slog3_ext` reaches 882 and
 > reports only an assumed `201→221` estimate, not a measured MP4 maximum; tested Arrivederci adds
 > a separate ARRI curve and B8 matrix without a reported Y ceiling.
+> **Wave 30 is done (`docs/11` §1, `FINDINGS.md`):** the supplied PP8 Manual Knee/Point=max/Slope=+5
+> clip retains the `Y=226` wall. Static mapping associates the first 23 `.rodata` DEV/PQD0 address
+> rows (`0x63E46570`, file offset `0x880570`) with `DevYcSetter` registers `0xF3015A00..A38`, and
+> the next four with `DevYcpSetter` registers `0xF3015A40..A4A`; register semantics and the PP8
+> caller remain unverified. EC getters serialize fields into output buffers, while ISP descriptor
+> tags include other unresolved blocks (`0x78EB..0x7920`). No exact clip value or DATA-only bypass
+> was identified; the register table is persistent `.rodata` address metadata, not a clip payload.
 > Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remains a separate open audit.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the

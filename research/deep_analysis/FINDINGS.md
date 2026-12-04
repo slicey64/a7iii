@@ -3961,3 +3961,46 @@ truth and were not repeated. No camera, firmware, `.so`, or built mod was writte
   for recorded luma above 226 is verified, though the exact clip control is still unknown.
 - **Full map and Q1–Q3 candidate table:** [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md)
   §1, “Follow-up: Y = 226 Ceiling & Upstream Diff (Wave 29)”.
+
+## Wave 30 — DEV / DevYcSetter and Downstream Y=226 Trace (2026-12-04)
+
+Read-only analysis of A7 III FW 4.04 `av-cam.bin`, accepting the supplied `C0183.MP4` histogram
+as ground truth. The PP8 menu Knee was Manual, Point=max, Slope=+5; the clip retained the same
+`Y=226` wall (13.095%, 35,842,561 pixels) and only 0.046% at 227 (about a 286-fold drop). No camera test,
+firmware change, `.so` change, or push was performed.
+
+- **DEV/PQD0 map:** RTTI/vtables identify `DevYcSetter` (`0x646EDF1C` / `0x646BA068`) and
+  `DevYcpSetter` (`0x646EDF28` / `0x646BA078`). Their constructor/callback wrappers set up the
+  objects and forward to a common dispatcher; they do not directly write MMIO. `.rodata` table
+  `0x63E46570` (file offset `0x880570`) has 23 sequential descriptor rows for `DevYcSetter`, with
+  device offsets `F3015A00, A04, A05, A06, A08, A0C, A10, A14, A16, A18, A1A, A1C, A1E, A20,
+  A24, A28, A2A, A2C, A2E, A30, A32, A34, A38`; the next four rows map `DevYcpSetter` to
+  `F3015A40, A44, A48, A4A`. Class association follows the adjacent run and class register counts;
+  direct table-row xrefs and a PP8-specific call into these wrappers were not recovered. The
+  descriptor IDs are `0xFDA..0xFF0` and `0xFF1..0xFF4`, respectively. These rows map addresses
+  to IDs; they do not identify clip semantics or provide the runtime payloads.
+- **Movie/EC/YC path:** Movie branches `0x63BB5B08` and `0x63BB7098` call `0x63BC7FD4`,
+  `0x63B62FC4`, and `0x63BC5298` to construct and hand off EC/YC parameters. The `[r4+0x0E..0x18]`
+  fields are defaults/PP overrides. Accessors `0x63B7D668`, `0x63B86684`, `0x63B877A4`, and
+  `0x63B8775C` serialize EC offset/gain/knee bytes into output buffers; their direct bodies do not
+  write DEV MMIO or ISP descriptors. The PP-on gamma `0x1F` path still produces offset 8/gain 136.
+- **ISP descriptors:** `0x63D25AB4` and `0x63D25B20` update descriptor payload records. The EC
+  curve writer `0x63BAE984` programs `0x7807`, `0x7808`, and `0x780A`; other callers use groups
+  `0x78A0..0x78DF`, `0x78B0..0x78BF`, `0x78EB..0x78EF`, `0x78F7..0x7920`, and `0x794A/0x794B`.
+  `0x63BCD014` calculates one downstream block with fixed-point limits such as `0..0x7800`,
+  `0..0x400`, and `0x3CF..0x800`. No tag payload was identified as an 8-bit Y clip or 226/235
+  threshold; unresolved tag consumers remain plausible downstream processing stages.
+- **Downstream status:** the checked `3DLUT` and anti-clipping anchors yielded no mapped 226
+  threshold. `0x639F12BC` builds an Imola encoder-start packet and `0x639E09B0` handles that start
+  command; they do not show a per-pixel luma clamp. The A6400 APL0/DCE/DCD donor mapping is not
+  proof of A7 III luma-range behavior. Static evidence does not locate the wall in DEV, APL0,
+  3DLUT, or IMOLA, and the responsible software or silicon block remains unresolved.
+- **Persistence and next target:** the DEV address map at `0x63E46570` is `.rodata` and persists
+  under `test18`, but changing an address-to-ID map is not a supported clip edit. The knee gate at
+  `0x63E458E4` and S-Log3 record at `0x63E7D90C` also persist; changing either has no demonstrated
+  route above the measured wall. Higher curve values can still pass the builder through code 1023,
+  but values above 887 are not a verified bypass. Next static falsification target: resolve the
+  consumer/payload semantics of `F3015A00..F3015A4A` and ISP descriptor tags `0x78EB..0x7920` and
+  check whether any PP8 value encodes a Y limit near 226. No exact clip address or justified patch
+  target was found. See [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md)
+  §1, “Follow-up: DEV / DevYcSetter & Downstream Clamp Trace (Wave 30)”.
