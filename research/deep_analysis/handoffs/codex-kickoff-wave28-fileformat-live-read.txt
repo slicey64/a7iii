@@ -1,0 +1,142 @@
+You are continuing work on the Sony A7III (ILCE-7M3, fw 4.04) project in
+`/home/brennan/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 28**.
+
+**READ THIS FIRST: this is NOT a static-RE wave.** Waves 1-25 were static analysis of
+`av-cam.bin`, and waves 26/27 (already drafted in this directory) continue that. This wave is a
+**camera-side, read-only kit change**. You do not need REA or Ghidra for the main task. Do not open
+a Ghidra session out of habit — the static side of this question is closed as far as the image
+permits, and the whole point of this wave is that it cannot be answered statically.
+
+GOAL
+================================================================================
+Read the **live** `fileformat` value during a movie record on the camera, so the question
+"is `fileformat` 6 or `0xf` ever populated on the A7 III movie path?" is answered by observation
+instead of by non-exclusion.
+
+Deliverable: a read-only addition to the kit's `dump` step that prints the live value, plus the
+result from at least one real 4K and one real 1080p record, written up in `FINDINGS.md` as
+**Wave 28**.
+
+WHY STATIC WORK CANNOT FINISH THIS (do not re-attempt it)
+================================================================================
+Waves 22-25 all failed at the same wall, for a good reason. Read
+`FINDINGS.md` -> `## Wave 25 audit`, sections **A5, A6, A8, A9** in full before starting. Summary:
+
+  * The message holding the byte is a `McIf::PRM_AVSC_CMD` (A5), named from the signature string
+    at `0x63ec9dda` on `sfmc_enc::sfmc_enc_codec_video::open`. It is **not** covered by the
+    waves 11-12 `av_command_table` maps — `AVSC` appears in none of them.
+  * Both apparent consumer routes are one route (A6): `0x636b12e4` and `0x636b1ca4` are both
+    methods of vtable `0x646a8648`, both have **zero** static callers, and the "second,
+    non-virtual consumer" `0x63689420` sits *below* them via
+    `0x63c641da -> 0x63c4724c -> 0x6368b7f4`. There is no call-graph route in.
+  * The message is built in RAM at mode-init, so no static read of `av-cam.bin` can show its
+    contents. Every static result here is an absence of exclusion, never a positive value.
+
+**Do not** spend this wave on: the composite allocation above `0x63651ca0`, more `ptrslice`
+crossings, or more `gotxref` negatives. Those are still open but they are not this wave, and
+Wave 24's own notes record four discarded crossing attempts.
+
+THE LEVER (A9) — why this is now a one-field read
+================================================================================
+`0x636b12e4` does not merely read the argument, it retains a copy:
+
+    0x636b12ea  mov    r5, r0          ; r5 = this (sfmc_enc_timing object; its vptr is 0x646a8648)
+    0x636b12ec  mov    sb, r1          ; sb = arg2 (the McIf::PRM_AVSC_CMD message)
+    0x636b166c  ldrb.w r0, [sb,#0x14]  ; the fileformat byte
+    0x636b1670  str.w  r0, [r5,#0x1f4] ; retained as a WORD (zero-extended) in the object
+
+So the live value persists at **object + 0x1f4**, on an object whose **vtable address
+`0x646a8648` is static**. That is what makes a read-only RAM scan sufficient.
+
+PLAN
+================================================================================
+Step 0 — Verify the one unproven precondition (R15 applied to a camera read).
+  Establish whether `0x636b166c` is on an **unconditional** path through `0x636b12e4`, or sits
+  behind a branch. This matters: if it is conditional, an instance can exist with `+0x1f4` never
+  written, and a zero you read would be ambiguous rather than meaningful. State the answer
+  explicitly before you read any value. Capstone over `functions.json`'s extent for `0x636b12e4`
+  (1174 bytes, 465 instructions) is enough; `scripts/recscan.py` / `picxref.trace_cfg_lite` already
+  do CFG spans. **If it is conditional, say so and define what a zero means before proceeding.**
+
+Step 1 — Locate live instances, read-only.
+  Scan camera RAM for words equal to `0x646a8648`. Each hit is the vptr slot of a live
+  `sfmc_enc_timing` instance, so the object base is the hit address. Note the object is a
+  sub-object at `composite + 0x6b0` (Wave 24), so the composite base is `hit - 0x6b0` if you need it.
+
+Step 2 — Confirm you have a real instance, not a stale heap match.
+  Use the neighbouring retained fields from A9 as a signature before trusting `+0x1f4`:
+    `+0x1f8` and `+0x200` both hold `0x50` or `0x20` (same branch, so they should agree)
+    `+0x1f9`, `+0x1fa`, `+0x1fb` set on two alternative paths
+    `+0x39c`, `+0x3a0`, `+0x3a4` from `[r4+0x48]` / `[r4+0x34]`
+  A match whose `+0x1f8` and `+0x200` disagree is not a live instance. Report how many hits you
+  found and how many passed the signature — a single unexplained hit count is not a result.
+
+Step 3 — Read and decode.
+  Read 4 bytes LE at `+0x1f4`; the value is the zero-extended byte. Decode the input value through
+  the mapper, then name the resulting `stream_type` with the repo's own tool:
+
+      export FW=/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
+      python3 -I scripts/enumtab.py selftest
+      python3 -I scripts/enumtab.py decode 0x639fd39c --kind tbb --count 0x16
+
+  **Naming trap (A4), do not fall into it:** `fileformat` and `stream_type` are two different
+  enums. `fileformat` 6 maps to `stream_type` 5 = `XAVC_MXF_L`; `fileformat` 0xf maps to
+  `stream_type` 14 = `HEVC_MP4`. In the `stream_type` table, 6 and 0xf are `MPEG2_HD422_MXF` and
+  `MPEG2_HD_MP4` — NOT those names. Always say which enum a number belongs to.
+
+Step 4 — Record at least two modes.
+  One 4K record and one 1080p record, each with the raw value, the decoded name, the hit/signature
+  counts, and the dump directory. A single mode is not a movie-path answer.
+
+WHAT THE ANSWER IS WORTH (A8) — read this before deciding to run the wave
+================================================================================
+This question was opened in Wave 20 to decide whether the dormant `High 4:2:2` / 10-bit AVC rows
+and the HEVC table were live A7 III paths. **That motivation is obsolete.** `docs/06-real-10bit.md`
+settled 10-bit on camera on 2026-12-01: tests 19-24 were built and run, the YC/producer buffers are
+8-bit (`FUN_63d42b14` sizes the uncompressed case at exactly `w*h*2`), the encoder input depth field
+`McAvcYcData + 0x36` is never written, and the 10-bit levers are disconnected from the encoder by the
+8-bit buffer. 10-bit is architectural, not a flag. Do not re-chase it, and note that
+`docs/04-status-next.md` still has a stale "one cheap test would make it definitive" line that
+predates doc 06 — doc 06 is the authority.
+
+So what remains is narrower:
+  `fileformat` 6  -> `XAVC_MXF_L` : an **MXF container** path. Container/wrapper, not bit depth.
+  `fileformat` 0xf -> `HEVC_MP4`  : **HEVC** encoding, which depends on the separate codec blob
+                                    `vcd_firmware.bin` (nflasha15), outside `av-cam.bin` and never
+                                    examined by this project.
+Decide the wave is worth running on those terms. If you conclude it is not, say so in `FINDINGS.md`
+and close the item rather than leaving it open for a seventh wave.
+
+HARD CONSTRAINTS (non-negotiable)
+================================================================================
+1. Branch `deep-analysis`. Commit locally only. **NEVER `git push`**, never switch branches.
+2. **READ-ONLY on the camera.** This wave adds to the `dump` step, which is read-only by design
+   (`m3og.py` STEPS: "read-only dump: facts, logs, ... the live encoder pin parameter table").
+   Write **no** patch bytes. Do not build a `testNN` step for this.
+3. All kit operations are RAM only; nothing is flashed to NAND. A 10-second battery pull or
+   `putback` restores stock 4.04. Keep that true — if you find yourself needing a write to read a
+   value, stop and write up why instead.
+4. Every helper `.so` is SHA-256 pinned in
+   `windows/tools/camera_tests/K2_open_gate/m3og.py` and checked before upload. If you rebuild the
+   dump helper you **must** update its pin in `STEPS` and say so in the commit message. An
+   unpinned or stale-pinned helper is a hard stop, not a warning.
+5. Helper build: `helper/build_m3og.sh`, `zig cc` for arm-linux-gnueabi, cortex-a5, no FP/SIMD.
+   Keep `helper/*.pre_test19` backups intact.
+6. Logs and dumps land in `windows/camera_private/M3K2_<timestamp>_<step>/`, which is gitignored.
+   **Do not commit camera dumps.** Quote the values you need in `FINDINGS.md` instead.
+7. Verify `$FW` SHA-256 == `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`
+   (18,449,784 bytes, Thumb-2 LE, base `0x635C6000`) before any static cross-check.
+8. The project's rules R1-R15 in `HANDOFF_ANTIGRAVITY.md` §4 apply to a camera read as much as to a
+   scanner. In particular **R14** (a control must be able to fail) and **R15** (a control must be
+   able to succeed): Step 0 and Step 2 exist to satisfy them. A value read without the signature
+   check is not evidence.
+9. Do not cite a `0 sites` / `0 references` negative from any Capstone tool without reading
+   `## Wave 25 audit` A1 and A2 first. Two of `vdispatch.py`'s original positive controls were
+   withdrawn (their chain walks the LIRO image header into a zero word); gate 8 is the one to cite.
+
+IF THE CAMERA IS UNAVAILABLE
+================================================================================
+Then this wave cannot be completed, and that is a legitimate outcome — say so plainly rather than
+substituting more static work and calling the item progressed. The one static task that would still
+help is Step 0 (is `0x636b166c` unconditional?), which needs only `$FW` and Capstone. Do that,
+record it, and leave the rest.

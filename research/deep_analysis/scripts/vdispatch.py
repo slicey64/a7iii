@@ -211,6 +211,11 @@ def scan_function(img: bytes, md, f: dict, anchors: set[int], cap: int = CAP) ->
         new_sym: tuple[str, set] | None = None
         new_literal: tuple[str, int] | None = None
         new_pic: tuple[str, int] | None = None
+        # A POP/LDMIA restores several registers in one instruction, so reloads need a
+        # list. A single `new_sym` kept only the last register and silently dropped the
+        # rest (wave 25 audit); an object spilled across a call and popped back into a
+        # lower-numbered register lost its symbol. False negatives only.
+        reload_syms: list[tuple[str, set]] = []
         stack_writes: list[tuple[int, set]] = []
         sp_after = _stack_delta_update(ins, md, sp_delta)
 
@@ -327,7 +332,7 @@ def scan_function(img: bytes, md, f: dict, anchors: set[int], cap: int = CAP) ->
                 if op.type == ARM_OP_REG:
                     vals = set(stack.get(load_base + 4 * i, set()))
                     if vals:
-                        new_sym = (_name(md, op.reg), vals)
+                        reload_syms.append((_name(md, op.reg), vals))
 
         # (3) Invalidate all architecturally written registers, plus caller-saved on calls.
         for reg in written:
@@ -352,6 +357,8 @@ def scan_function(img: bytes, md, f: dict, anchors: set[int], cap: int = CAP) ->
         # (4) Apply computed bindings after invalidation.
         if new_sym:
             syms[new_sym[0]] = set(new_sym[1])
+        for reg, vals in reload_syms:
+            syms[reg] = set(vals)
         if new_literal:
             literals[new_literal[0]] = new_literal[1]
         if new_pic:
@@ -431,7 +438,7 @@ def cmd_about_func(args) -> int:
 
 def cmd_selftest(_args) -> int:
     img, md, (_, byva) = load(), md_thumb(), _funcs()
-    controls = {0x635E3C50, 0x635E3C6C, 0x635F7344, 0x63690584}
+    controls = {0x635E3C50, 0x635E3C6C, 0x635F7344, 0x63690584, 0x6374B6C4}
     rows = scan(img, md, byva, _args.cap, functions=controls)
     bysite = collections.defaultdict(list)
     for row in rows:
@@ -439,16 +446,16 @@ def cmd_selftest(_args) -> int:
 
     gates: list[tuple[str, bool, str]] = []
     hit_308 = [r for r in bysite.get(0x635E3C60, []) if r["slot_off"] == 0x308]
-    gates.append(("R15 positive: 0x635e3c50 dispatches slot +0x308",
+    gates.append(("shape gate (not R15 — see audit A1): 0x635e3c50 slot +0x308",
                   bool(hit_308), f"{len(hit_308)} row(s)"))
     hit_30c = [r for r in bysite.get(0x635E3C7C, []) if r["slot_off"] == 0x30C]
-    gates.append(("R15 positive: 0x635e3c6c dispatches slot +0x30c",
+    gates.append(("shape gate (not R15 — see audit A1): 0x635e3c6c slot +0x30c",
                   bool(hit_30c), f"{len(hit_30c)} row(s)"))
     hit_slot0 = [r for r in bysite.get(0x635F7358, []) if r["slot_off"] == 0]
-    gates.append(("R15 positive: 0x635f7358 is double-deref slot 0",
+    gates.append(("R15 positive (real object, unresolved target): 0x635f7358 double-deref slot 0",
                   bool(hit_slot0), f"{len(hit_slot0)} row(s)"))
     subobj = [r for r in hit_308 if r["sub_off"] == 0x14]
-    gates.append(("sub-object control: +0x14 vptr offset retained",
+    gates.append(("shape gate (not R15 — see audit A1): +0x14 vptr offset retained",
                   bool(subobj), f"{len(subobj)} row(s)"))
     gates.append(("direct-bl negative: 0x635f734c is not a dispatch site",
                   0x635F734C not in bysite, "no event at direct BL"))
@@ -458,6 +465,17 @@ def cmd_selftest(_args) -> int:
     callback = [r for r in bysite.get(0x63690646, []) if r["slot_off"] == 0]
     gates.append(("single-deref callback at 0x63690646 is not slot 0",
                   not callback, f"{len(callback)} slot-zero row(s)"))
+    # The strongest control available: both ends are RTTI-named and the slot is
+    # populated in the raw image. Object r0 and the slot target 0x63cbbb2a are both
+    # tagged N3VDF17SubsystemAccessorE; vtable 0x646b57b0 has all 825 slots filled
+    # with Thumb code pointers, and +0x904 holds 0x63cbbb2b (`adds r0,#4; bx lr`).
+    # Unlike the 0x635e3c50/0x635e3c6c pair, this control cannot be satisfied by a
+    # chain that walks the LIRO image header into a zero word (wave 25 audit, A1).
+    vdf = [r for r in bysite.get(0x6374B6CE, [])
+           if r["slot_off"] == 0x904 and r["sub_off"] == 0]
+    gates.append(("R15 positive (class-confirmed, populated slot): "
+                  "0x6374b6c4 dispatches slot +0x904",
+                  bool(vdf), f"{len(vdf)} row(s)"))
 
     ok = True
     print("vdispatch selftest")

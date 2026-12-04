@@ -9,10 +9,14 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after wave 25.** The fifth addressing channel remains §3.5: the four original channels
-> miss GOT-indirect slot loads. Wave 25 adds `vdispatch.py` (§5.9) with R15-positive controls and
-> explicit object/vptr/slot tracking. The `fileformat` writer for `sfmc_enc_timing_setup` remains
-> unresolved; see "Open after Wave 25" in `FINDINGS.md`.
+> **Updated after wave 25, then audited.** The fifth addressing channel remains §3.5: the four
+> original channels miss GOT-indirect slot loads. Wave 25 adds `vdispatch.py` (§5.9) with explicit
+> object/vptr/slot tracking. **Read "Wave 25 audit" in `FINDINGS.md` before using it**: two of its
+> three nonzero-slot positive controls were withdrawn (their chain walks the LIRO image header into
+> a zero word), a POP/LDMIA tracking defect was fixed with no change to the 12,933 row count, and a
+> class-confirmed control was added as gate 8. The `fileformat` writer is still unresolved, but the
+> message type is now named — `McIf::PRM_AVSC_CMD` — and the two apparent consumer routes are one.
+> The current open list is "Open after the Wave 25 audit".
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built
@@ -340,7 +344,8 @@ Every selftest below was run in this session on 2026-12-03 against the live `fun
 | `scripts/litmap.py` | **16 gates, PASS** | selftest replaced in wave 16; previously tautological |
 | `scripts/picmap.py` | prints `SELFTEST PASS`, **enumerates no gates** | **weak** — see below |
 | `scripts/gotxref.py` | **6 gates, PASS** | GOT-indirect slot loads; finds loaders, not dispatchers |
-| `scripts/vdispatch.py` | **7 gates, PASS** | anchored virtual-dispatch shapes; explicit object, vptr, and slot levels |
+| `scripts/enumtab.py` | **9 gates, PASS** | `tbb`/`tbh` arm decoder with PIC string-stub naming; distinguishes "no name" from "names X" |
+| `scripts/vdispatch.py` | **8 gates, PASS** | anchored virtual-dispatch shapes; explicit object, vptr, and slot levels. Gates 1/2/4 are **shape gates, not R15 positives** — see FINDINGS "Wave 25 audit" A1 |
 | `scripts/ptrtrack.py` | **FAIL 1 of 4**, exit 1 | **do not cite its output** |
 
 ### 5.1 `structural_map.py` — rebuilt, and the one thing still worth doubting
@@ -519,10 +524,22 @@ are not dispatches.
 /usr/bin/python3 -I scripts/vdispatch.py scan --limit 80 --cap 0x10000
 ```
 
-The seven selftest gates include positive controls at `0x635e3c60` (`+0x308`), `0x635e3c7c`
-(`+0x30c`), and `0x635f7358` (two-dereference slot zero), a `+0x14` embedded-vptr control, and
-negative controls for a direct `bl`, slot `+0x7fc`, and a single-dereference callback. These controls
-validate the scan shape; a hit does not establish runtime reachability or a resolved target object.
+The eight selftest gates cover `0x635e3c60` (`+0x308`), `0x635e3c7c` (`+0x30c`), `0x635f7358`
+(two-dereference slot zero), a `+0x14` embedded-vptr control, negative controls for a direct `bl`,
+slot `+0x7fc`, and a single-dereference callback, and gate 8 at `0x6374b6ce` (`+0x904`). These
+controls validate the scan shape; a hit does not establish runtime reachability or a resolved
+target object.
+
+**Which gates mean what (wave 25 audit).** The `0x635e3c60`, `0x635e3c7c` and `+0x14` gates are
+*shape gates only*: their GOT-rooted chain resolves into the LIRO image header (`0x635c6000`, word 0
+= `0xea00000a`, word 1 = `"ORIL"`) and the slot read is zero, so they cannot be R15 positives.
+`0x635f7358` is a real R15 positive with an unresolved target. **Gate 8 is the one to cite**:
+object and target are both tagged `N3VDF17SubsystemAccessorE`, vtable `0x646b57b0` has all 825 slots
+populated, and `+0x904` resolves to `0x63cbbb2a` (`adds r0,#4 ; bx lr`).
+
+A POP/LDMIA defect was fixed after wave 25 — the handler kept only the last restored register's
+symbol. Before/after scans are identical (12,933 rows, 0 new, 0 lost), so wave 25's counts stand and
+no gate was added, because no site in the image exercises the path.
 The scan carries symbolic state across sorted CFG spans without path-sensitive state joins, so
 ambiguous joins can add or hide candidate shapes. Treat results as candidates for byte and REA
 review, not as a call graph.

@@ -3414,3 +3414,284 @@ tables have other exact xrefs or stored pointers that a `gotxref` zero alone can
 | Composite allocation site above `0x63651ca0` | OPEN — not traced. |
 | Slot 3 target `0x636af7d0` | OPEN — still unnamed and not disassembled by design (R12). |
 | Independent re-derivation of Antigravity Wave 16 map counts (Q3) | OPEN — still deferred. |
+
+## Wave 25 audit — one control withdrawn, one defect fixed, the message named
+
+Run by an independent Claude session on 2026-12-03 against the same image
+(SHA-256 `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, 18,449,784 bytes),
+re-deriving Wave 25's byte claims with its own Capstone pass rather than reusing `vdispatch.py`
+or the REA evidence IDs.
+
+**Wave 25's reported data is accurate.** Every byte and instruction claim in S1 and S3 reproduced
+exactly: the `0x635e3c58`/`0x635e3c74` chains and their `+0x308`/`+0x30c` slots, `0x635f7354/56/58`,
+`0x636b132a` = `ldr.w r4,[sb,#4]`, `0x636b1428` = `ldrb.w r3,[sb,#0x14]`, `0x646a8650` = `0x636b12e5`,
+GOT `0x6475a218` = `0x635c6000`, root `+0x14` = `0x635c60b4`, and `0x635c63bc` = 0. `selftest`
+reproduced 7/7. `functions.json` was also checked as a denominator: 112,059 rows, 112,059 distinct
+VAs, no overlapping extents, all inside the `0x10000` cap — the 12,933 figure is not inflated by
+duplicate or nested entries.
+
+### A1 — the `0x635e3c50`/`0x635e3c6c` controls are withdrawn as R15 positives
+
+The GOT-rooted chain resolves into the **LIRO image header**, not an object. At `0x635c6000` the
+first word is `0xea00000a` (the ARM boot branch) and the second is `0x4c49524f` — `"ORIL"`. The
+"vptr" at root `+0x14` (`0x635c60b4`) is the sixth word of that header, and the slot read at
+`0x635c63bc` is zero. A root whose word 0 is a branch instruction is not a C++ object.
+
+Wave 25 stated this correctly in prose — *"they do not establish that this slot is populated or
+reached at runtime. The class/type for this root is unknown"* — and then recorded
+**CLOSED — 7/7 selftest gates pass** in "Open after Wave 25". Both cannot stand. R15 was written
+because Wave 23 discarded a working scanner on a control that could not succeed; this is the mirror
+failure, a control that *passes* on a shape that is not a dispatch. It gates instruction-pattern
+recognition, which is all a static shape inventory strictly requires, but it is not an R15 positive.
+
+Gates 1, 2 and 4 are relabelled in `vdispatch.py` as **shape gates**. Gate 3 (`0x635f7344`, object
+from `bl 0x636026b8`, double-dereference slot 0) is a real R15 positive with an unresolved target
+and keeps that label.
+
+**S6 addendum.** S6 says to state what a passing control would look like. A1 adds: state what the
+control's root *is*. A control whose root address is never printed cannot be audited, and both of
+these would have been caught by printing one word.
+
+### A2 — a real defect in `vdispatch.py`, fixed, with no observable effect on this image
+
+The POP/LDMIA handler assigned a single `new_sym` inside the loop over restored registers, so only
+the **last** popped register with a tracked value kept its symbol; the rest were dropped after step
+(3) invalidated them. An object pointer spilled across a call and popped back into a lower-numbered
+register lost tracking. The failure direction is false negatives only, never false positives.
+
+Fixed by accumulating `reload_syms` and applying every entry at step (4).
+
+**The fix changes nothing in this image.** Full anchored scans before and after, compared row by row
+on `(function, site, slot_off, sub_off, object_origin)`:
+
+| | rows | new | lost |
+|---|---:|---:|---:|
+| pre-fix (`318cf36`) | 12,933 | — | — |
+| post-fix | 12,933 | 0 | 0 |
+
+So 12,933 is exact with respect to this defect, not merely a floor. **No selftest gate was added for
+the fix**: no site in the image exercises the multi-register reload path into a later dispatch, so a
+control for it cannot succeed, and R15 forbids inventing one. The defect is recorded as a latent
+correctness fix — worth landing before anyone cites a `0 sites` negative from this tool, which is
+exactly what R14/R15 exist to protect.
+
+### A3 — a class-confirmed R15 positive, from the histogram Wave 25 printed and dropped
+
+`cmd_scan`'s slot histogram is stronger evidence that the scanner works than any of the hand
+controls, and S2 did not use it. Slot offsets concentrate at `0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18,
+0x1c, 0x20, 0x24, 0x28 …`, 4-aligned and decaying monotonically — the distribution of real vtable
+dispatch. A matcher firing on noise would not produce it.
+
+The one bucket that breaks that shape, **slot `+0x904` with 823 sites**, is not a false positive:
+
+- every row's object is `r0@entry` (or a traced return value) in functions tagged
+  `N3VDF17SubsystemAccessorE`, `N3VDF21SubsystemExportIfImplE`, `N3VDF14SystemCmdDebugE`;
+- `VDF::SubsystemAccessor`'s vtable is `0x646b57b0` and holds **825** methods, so `+0x904`
+  is slot 577, inside the table;
+- **all 825 slots are populated** with odd (Thumb) pointers into the code range in the raw image;
+- `0x646b57b0 + 0x904` = `0x646b60b4` = `0x63cbbb2b` → `0x63cbbb2a`, also tagged
+  `N3VDF17SubsystemAccessorE`, 4 bytes long: `adds r0,#4 ; bx lr`.
+
+So slot 577 is a trivial `this+4` sub-object accessor, which is why 823 wrapper methods open with
+`ldr r3,[r0] ; ldr.w r3,[r3,#0x904] ; blx r3` and then work at `+0x1a00` off the result.
+
+Both ends are RTTI-named, the slot is populated, and the target resolves — this is a strictly
+stronger positive control than anything in S1, and it is now selftest **gate 8**
+(`0x6374b6c4`, site `0x6374b6ce`, slot `+0x904`, `sub=0`). `vdispatch.py` selftest is **8 gates, PASS**.
+
+### A4 — the `stream_type` enum, independently double-sourced
+
+Wave 22 decoded the mapper's output enum from one printer (`0x639fd398`). There is a **second,
+independent printer** at `0x639fda4c` (`cmp r0,#0x10 ; tbb [pc,r0]`, table at `0x639fda54`). Both
+were decoded from their `tbb` tables and the PIC string stubs by
+`scripts/enumtab.py` (**9 gates, PASS**), and they are **identical on values 0..15**. They are not
+identical beyond that, and the difference is informative rather than a decode error: printer B's
+range ends at 15 and its value **16 is the `UNKNOWN` terminator**, while printer A continues through
+21 and terminates at 22. So printer B knows only the first sixteen stream types — the streaming and
+proxy variants are outside its set.
+
+| st | name | st | name |
+|---:|---|---:|---|
+| 0 | `MP4` | 9 | `MPEG2_IMX` |
+| 1 | `AVCHD` | 10 | `DVCAM_MXF` |
+| 2 | `MPEG2` | 11 | `MPEG4_SSTP` |
+| 3 | `DV` | 12 | `DNXHD_MXF` |
+| 4 | `XAVCS_MP4` | 13 | `PRO_RES_QT` |
+| **5** | **`XAVC_MXF_L`** | **14** | **`HEVC_MP4`** |
+| 6 | `MPEG2_HD422_MXF` | 15 | `MPEG2_HD_MP4` |
+| 7 | `MPEG2_HD420_MXF` | 16–21 | streaming / proxy variants |
+| 8 | `XAVC_MXF_I` | 22 | `UNKNOWN` (printer A); printer B terminates at 16 |
+
+This **confirms Wave 24's labels**: `st=5` is `XAVC_MXF_L` and `st=14` is `HEVC_MP4`. It also fixes a
+reading trap in the Wave 25 prose: `fileformat == 6` and `fileformat == 0xf` are **inputs** to the
+mapper, in a different and wider enum; 6 and 0xf are *not* `XAVC_MXF_L` and `HEVC_MP4` in the table
+above (those are 5 and 14). Writing "`fileformat == 6` (`st=5`, XAVC_MXF_L)" invites that collapse.
+Keep the two enums named apart: **`fileformat`** (input, `PRM_AVSC_CMD+0x14`) and **`stream_type`**
+(output, the table above).
+
+### A5 — the message is named: `McIf::PRM_AVSC_CMD`
+
+The object whose `+0x14` byte is the `fileformat` has a name. `0x6368b7f4` carries the signature
+string at `0x63ec9dda`:
+
+```
+void sfmc_enc::sfmc_enc_codec_video::open(const McIf::PRM_AVSC_CMD&,
+    const DataflowInfra_StdYc::PIN_YC_IMAGE_SIZE_INFO&,
+    DataflowInfra_StdYc::PIN_YC_CAPTURE_GAMMA,
+    DataflowInfra_StdYc::PIN_YC_COLORIMETRY)
+```
+
+with `0x63eb908d` = `'enc/sfmc_enc_codec_video.cpp'` and `0x63eb90c5` =
+`'[CODEC V   ]unsupported stream type'` on the mapper itself. `'McIf::PRM_AVSC_CMD'` is at
+`0x63ec8e83`. So **`msg` is a `McIf::PRM_AVSC_CMD`**, an AV-stream-codec command parameter block
+crossing the `McIf` command interface — a named boundary, where Wave 25 recorded "no queue boundary
+is established".
+
+Two cautions, both checked:
+
+- `McIf` is **not** the mapped `av_command_table` channel. `AVSC` appears nowhere in
+  `av_command_names.json`, `av_command_strings.json`, `av_command_attrs.json` or
+  `av_command_map.json`. The waves 11–12 command map does not cover this path.
+- Only four `McIf::` type names exist in the image (`PRM_AVSC_CMD`, `PRM_ENC_SET_QOS_PARAM`,
+  `RESULT`, `SA_USECASE`), and `0x63ec8e83`/`0x63ec8e89` have **no** PIC or literal references —
+  they are RTTI/signature text, not a runtime registry to walk.
+
+### A6 — the two consumers are one route, not two
+
+Wave 22 treated `0x63689420` (reached from `0x6368b7f4`) as a second, non-virtual consumer of the
+`fileformat` byte, and hoped it offered a call-graph route that `0x636b12e4` lacks. It does not.
+From `functions.json`'s caller map:
+
+```
+0x636b12e4 (vtable 0x646a8648, 0 callers) -> 0x63c641da -> 0x63c4724c -> 0x6368b7f4 -> 0x63689420
+0x636b1ca4 (vtable 0x646a8648, 0 callers) -> 0x63c6458c -> 0x63c641da -> (same tail)
+```
+
+The "other" consumer sits **below the same virtual entry**. Both entry points are methods of
+`0x646a8648` and both have zero static callers, so there is one provenance question, not two, and no
+call-graph route into it. This retires the Wave 22 S5 hope explicitly.
+
+### A7 — a producer candidate on the settings side, and why it is not yet an answer
+
+`'LiroSequencerMovieFileFormat : %d'` (`0x63f0e263`, PIC-referenced only from `0x638dbbda`) sits in
+`'init_cam_SetCamParam_Common.cpp'` (`0x63f0e243`), inside function **`0x638db9bc`** (574 bytes,
+single caller `0x638da4dc`). It is the app→cam movie-file-format converter:
+
+```
+0x638db9c0  subs r3, r1, #2        ; r1 = app movie file format
+0x638db9c6  cmp  r3, #0xc
+0x638db9c8  bhi.w 0x638dbbd0       ; -> the LiroSequencerMovieFileFormat log + assert (line 0x172)
+0x638db9cc  tbh  [pc, r3, lsl #1]  ; table at 0x638db9d0, 13 arms
+```
+
+Decoded table (index = input − 2, via `enumtab.py decode 0x638db9cc --kind tbh --count 0xc --bias 2`),
+writing a 4-byte record through `r5`:
+
+| app input | arm | meaning |
+|---:|---|---|
+| 2, 3, 4, 7, 9, 10, 11 | `0x638dba3a`, `0x638db9ea`, `0x638dba5c`, `0x638dbb00`, `0x638dbb1c`, `0x638dbb9a`, `0x638dbbb4` | real conversion arms |
+| **5, 6, 8** | `0x638dbbd0` | **the invalid/default path** — logs and asserts |
+| 12, 13, 14 | `0x638dbbf6` | function epilogue; no-op |
+
+It is tempting to read "input 6 falls to the invalid path" as the answer. **It is not, yet.** This is
+the *app movie file format* enum, bounded 2..14, and it writes `[r5+0..3]` — not a byte at `+0x14`.
+The `fileformat` value space observed at the consumer (`0x636b12e4` tests 1, 2, 4, 5, 6, 7, 8, 0xf,
+0x11, 0x12, 0x30, and Wave 22 names 48/49 arms) runs past 0x31 and therefore **cannot be the same
+enum**. Treat A7 as a lead whose precondition is explicit:
+
+> Before the 5/6/8 rejection is evidence about `fileformat`, show that `0x638db9bc`'s output record
+> feeds `PRM_AVSC_CMD+0x14`, or find the conversion between the two enums. Until then the overlap at
+> the value 6 is a coincidence of numbering.
+
+### Open after the Wave 25 audit
+
+| Item | State |
+|---|---|
+| `vdispatch.py` R15 controls | **re-opened, then closed differently** — A1 withdraws gates 1/2/4 to shape gates; A3 adds a class-confirmed positive with a resolved target. 8 gates, PASS |
+| POP/LDMIA multi-register reload defect | **CLOSED** — fixed; 0 rows changed, so prior counts stand (A2) |
+| `stream_type` enum names | **CLOSED** — double-sourced from two independent printers (A4) |
+| Identity of the `msg` type | **CLOSED** — `McIf::PRM_AVSC_CMD`; not covered by the waves 11–12 `av_command_table` (A5) |
+| A second, non-virtual route to the `fileformat` byte | **CLOSED NEGATIVE** — there is none; both consumers are below `0x646a8648` (A6) |
+| Writer of `PRM_AVSC_CMD+0x14`; whether `fileformat` 6 or `0xf` is populated | **OPEN, but redirected.** Not answerable statically on this image (A6, A8). A9 finds the value retained at `this+0x1f4` on an object with a static vtable, so the next step is a read-only camera read: `handoffs/codex-kickoff-wave28-fileformat-live-read.txt`. The remaining static leads (composite allocation above `0x63651ca0`, the `McIf` producer) are deprioritised |
+| Relationship between the app movie-file-format enum (2..14) and `fileformat` (to 0x31) | **OPEN — new.** Settling it would make A7 decisive either way |
+
+### Tooling added by this audit
+
+`scripts/enumtab.py` — **9 gates, PASS**. Decodes Thumb-2 `tbb`/`tbh` jump tables and names each arm
+when it is an `ldr r0,[pc,#d] ; add r0,pc ; bx lr` string stub, so an arm with no name is
+distinguishable from an arm naming something. It carries the three tables this audit relied on as
+named constants (`STREAM_TYPE_A`, `STREAM_TYPE_B`, `APP_MOVIE_FMT`) and an R14 negative control: a
+table address shifted by `0x40` must not reproduce the enum.
+
+One gate failed on first run and corrected a claim drafted for A4 — "the two printers agree on every
+shared value", eyeballed from two printed lists, was false at value 16. The gate is the only reason
+it did not ship. Recorded here because it is the same failure mode A1 describes: a result read off a
+listing without a control.
+
+### A8 — what the 6/`0xf` question is still for
+
+Wave 20 opened this line to decide whether the dormant `High 4:2:2` / 10-bit AVC rows `[43..65]`
+and the HEVC table were live A7 III paths or shared-platform entries (see the Wave 20 entry at the
+`st=5`/`st=14` reachability item). **That motivation is now obsolete**, and the next agent should not
+re-derive it: `docs/06-real-10bit.md` settled 10-bit independently and on camera on 2026-12-01.
+Tests 19–24 were built and run; the verdict is that the A7 III's YC/producer buffers are 8-bit
+(`FUN_63d42b14` sizes the uncompressed case at exactly `w*h*2`), the encoder input depth field
+(`McAvcYcData + 0x36`) is never written, and the 10-bit levers that exist are disconnected from the
+encoder by the 8-bit buffer. 10-bit is architectural, not a flag.
+
+Note also that `docs/04-status-next.md` (2026-11-27) still lists "one cheap test would make it
+definitive" for 10-bit. That line predates `docs/06` and tests 19–24 and is stale; doc 06 is the
+authority.
+
+So the `fileformat` 6/`0xf` question no longer decides anything about bit depth. What remains of it:
+
+| value | maps to | what reachability would actually mean |
+|---:|---|---|
+| 6 | `st=5` `XAVC_MXF_L` | an **MXF container** with XAVC Long — a container/wrapper path, not a depth change |
+| `0xf` | `st=14` `HEVC_MP4` | **HEVC encoding** on this body — gated by the separate codec blob `vcd_firmware.bin`, which is outside `av-cam.bin` and has not been examined |
+
+Both are worth knowing, neither is worth another five waves of pointer slicing. Whoever picks this
+up should decide the value on those terms first. If it is still wanted, the two routes are:
+
+1. **Static, bounded:** the composite allocation above `0x63651ca0` (already on the open list), or
+   the `McIf` command producer now that the type is named (A5).
+2. **Empirical, decisive:** the `dump` step already reports "the live encoder pin parameter table",
+   and the kit has read live encoder state before (`m3og.c` notes AVC row `0x63e341e4` "seen live").
+   Extending `dump` to also print the live `PRM_AVSC_CMD` bytes during a movie record would read the
+   `fileformat` value directly instead of inferring it. That is a read-only change to a read-only
+   step, and it answers the question positively rather than by non-exclusion — which no amount of
+   static work on this image can do, because the message is built in RAM at mode-init.
+
+### A9 — the `fileformat` byte is retained at `this+0x1f4`, which makes a live read possible
+
+The reason five waves could not reach the writer is that `fileformat` is an argument, and an argument
+is transient. But `0x636b12e4` does not only read it — it **keeps a copy**:
+
+```
+0x636b12e4  push.w {r4,r5,r6,r7,r8,sb,sl,fp,lr}
+0x636b12ea  mov    r5, r0        ; r5 = this  (the sfmc_enc_timing object, vptr 0x646a8648)
+0x636b12ec  mov    sb, r1        ; sb = arg2  (the McIf::PRM_AVSC_CMD message)
+...
+0x636b166c  ldrb.w r0, [sb,#0x14]   ; the fileformat byte
+0x636b1670  str.w  r0, [r5,#0x1f4]  ; retained, zero-extended, as a WORD in the object
+```
+
+So the live value survives the call at a **fixed offset in an object whose vtable address
+(`0x646a8648`) is static**. The thirteen stores through `r5` in this region give a usable signature
+for confirming a real instance rather than a stale heap match:
+
+| offset | store | note |
+|---|---|---|
+| `+0x1f4` | `str.w` (word) | **the `fileformat` value**, zero-extended from a byte |
+| `+0x1f8`, `+0x200` | `strb.w` | both get `0x50` or `0x20` from the same branch on `0x63c4659e` |
+| `+0x1f9`, `+0x1fa`, `+0x1fb` | `strb.w` | set on two alternative paths |
+| `+0x39c`, `+0x3a0`, `+0x3a4` | `str.w` / `strb.w` | from `[r4+0x48]` / `[r4+0x34]` |
+
+This converts the open question from "find the writer statically" (blocked — the message is built in
+RAM at mode-init) into "locate a live instance and read one field", which is a **read-only** camera
+operation. See the follow-up kickoff `handoffs/codex-kickoff-wave28-fileformat-live-read.txt`.
+
+**Not yet verified, and the kickoff says so:** whether `0x636b166c` is on an unconditional path
+through `0x636b12e4`. If it sits behind a branch, an instance may exist with `+0x1f4` never written,
+and a zero there would then be ambiguous rather than meaningful. Establish that before reading a
+zero as an answer — this is R15 applied to a camera read instead of a scanner.

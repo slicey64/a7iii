@@ -38,11 +38,11 @@ All detailed findings are maintained in [`docs/`](docs/), tagged by confidence (
 ### 1. Open Gate (`docs/01-open-gate.md`)
 
 - **Why capture-side patches freeze:** the taller frame arrives whole, but the receiver's `VTOTAL` (`3734` in `rt_t18` `0x641fece8` / `rt_t40` `0x641ff674`) is **invariant** across stock, `test14`, and a `size_rows` raise to `3468`. Frame 1 never completes before the next start → `camlog` shows `misfire?:Resource61`, `imgSGC/ZpdPreSGC: Last frame is not started`, and `DrvSgc0Start … H455,V3300`.
-- **Path A — VTOTAL Generator (live lead, [verified + decomp]):**
+- **Path A — VTOTAL Generator ([verified + decomp]; BLOCKED on-camera since 2026-11-28):**
   - `rt_t18` / `rt_t40` are zero at rest in `av-cam.bin` and generated at Movie-mode init by **`FUN_63b74f28`**.
   - In 24p/NTSC, `FUN_63b74f28` selects base constant **`0x1296` (`4758`)** (literals at `0x63b7536c`, `0x63b7539c`, `0x63b75414`) and computes `VTOTAL = 4758 − 0x400 = 3734` (sibling `3478 = 4758 − 0x500`).
-  - Because `FUN_63b74f28` is **ROM code** (`0x63b7xxxx`), patching the base constant or VTOTAL derivation persists across mode-init.
-  - **Next:** decompile `FUN_63b74f28` at C level in Ghidra to pin the exact VTOTAL field write, then build and test a ROM patch.
+  - ~~Because `FUN_63b74f28` is **ROM code** (`0x63b7xxxx`), patching the base constant or VTOTAL derivation persists across mode-init.~~ **Withdrawn — falsified on camera.** `test18` patched code immediates at `0x63b65f48` (the receiver V-total baseline in `FUN_63b652d0`), verified the write by read-back, and the camera **restored the code bytes** while a data byte written in the *same apply* persisted. Executable code in this region is not RAM-patchable by the kit, so "it is ROM, therefore the patch sticks" does not hold for any code lever, `FUN_63b74f28` included. See [`docs/01-open-gate.md`](docs/01-open-gate.md) §UPDATE 2026-11-28 and [`docs/04-status-next.md`](docs/04-status-next.md).
+  - **Status:** open gate is a **confirmed wall** for the RAM-patch kit. A C-level decompilation of `FUN_63b74f28` remains useful documentation, but a kit step built from it cannot persist. Only a permanent reflash could target it (brick risk, out of scope).
 - **Path B — Receiver-side tolerance (parallel option):** patch the SGC frame-start predicate (`0x637a8928` / `0x637a8948`) or `SetZpdPreOutParams` resource-busy check (`0x637a1e26`), complementary to upstream kit `v14` (`test16`/`test17` sensor-row trimming).
 - **Working fallback:** a 4-byte sensor-window patch (`0x646f0320 +0x10aa/+0x10c2/+0x10da/+0x10f2`) cleanly shifts the 4K frame ~9% vertically.
 
