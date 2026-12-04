@@ -16,7 +16,7 @@ else
   exit 1
 fi
 case "${M3_SCRIPT:-K1_readonly/m3_check.py}" in
-  K1_readonly/m3_check.py|K2_open_gate/m3og.py) SCRIPT="$PWD/../windows/tools/camera_tests/${M3_SCRIPT:-K1_readonly/m3_check.py}" ;;
+  K1_readonly/m3_check.py|K2_open_gate/m3og.py|K3_slog3_ext/slog3_ext.py) SCRIPT="$PWD/../windows/tools/camera_tests/${M3_SCRIPT:-K1_readonly/m3_check.py}" ;;
   *) echo "Unknown kit script: $M3_SCRIPT" >&2; exit 1 ;;
 esac
 PRIVATE="$PWD/../windows/camera_private"
