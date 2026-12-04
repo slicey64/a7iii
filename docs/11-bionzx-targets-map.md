@@ -244,6 +244,100 @@ NR-strength arrays.
   a validated persistent source/alternate data record or pointer target. No firmware or mod artifact
   was built.
 
-### Remaining Wave 26 target
+## 4. `rcraw` / RAW compression and bit-depth — **MAPPED (STATIC; NO DATA-ONLY MODE ENABLE)**
 
-- `rcraw` (RAW bit-depth / compression): pending string/PIC/GOT trace (`RAW_COMP`, `SET_STILL_FORMAT`).
+Static, read-only mapping of A7 III FW 4.04 `av-cam.bin` using the Wave 26d presearch,
+Ghidra 12.2 decompilation of the listed owners and their narrow callees, `picxref.py base
+0x645ff774`, and direct reads of the referenced `.rodata` / MMIO-base tables. File offsets below
+are `VA - 0x635C6000`. No firmware or mod artifact was changed or built.
+
+### `SET_STILL_FORMAT` stores an opaque RAW-format byte
+
+`SET_STILL_FORMAT` (`0x63BE4400`) reads four bytes from its request and stores them in the state
+object rooted at `0x645FF774`. The field mapping is:
+
+| Request byte | State field | Checker label |
+|---|---:|---|
+| `param+8` | `+0x5c` | `stl_size_type` |
+| `param+9` | `+0x68` | `stl_aspect` |
+| `param+10` | `+0x6c` | `stl_jpg_quality` |
+| `param+11` | `+0x74` | `stl_raw_format` |
+
+`CheckSetStillFormat` (`0x63BE7038`) compares those bytes with the current state. `picxref.py base
+0x645ff774` found 674 base-formation instances and 2,032 accesses overall; `+0x74` has one read
+(the checker) and two writes (the setter and bulk state initializer `0x63BEA53C`). No mapped
+imager, RCRAW, or encoder consumer reads this field. The raw-format value is therefore an opaque
+command-state byte in this image; its numeric values cannot be classified as compressed,
+uncompressed, or lossless from this path.
+
+### RCRAW calculation and AIF register selection
+
+- `0x6378CE38` validates the runtime spatial selector at `param+0x42` against `0`, `1`, or `2`
+  (other values are logged and coerced to `0`), then calls `0x6378BEE8`. The calculator selects one
+  of three packed 32-bit spatial parameter pairs from
+  `.rodata` **`0x63E4C39C`** (file offset `0x88639C`): `0x00F00160` (`352×240` as two little-endian
+  halfwords), `0x00D00180` (`384×208`), and `0x10000020` (`32×4096`). These are spatial calculation
+  values, not named image-compression formats. `0x6378C63C` separately accepts rate arguments `2`
+  and `4`; other values take its invalid-rate log path and the code falls back to the shift-by-two
+  calculation.
+- `0x6378C240` indexes a second `.rodata` table, **`0x63E4C378`** (file offset `0x886378`), using
+  `param4*3 + param3`. It contains four groups of three dimension pairs:
+
+  | Table group (`param4`) | Selector 0 | Selector 1 | Selector 2 |
+  |---:|---:|---:|---:|
+  | 0 | `160×106` | `160×90` | `320×240` |
+  | 1 | `320×212` | `320×180` | `640×480` |
+  | 2 | `640×424` | `640×360` | `320×240` |
+  | 3 | `352×240` | `384×208` | `32×4096` |
+
+  The routine compares these pairs with requested geometry and returns an error when the geometry
+  is below the table values. Neither table contains labels for compressed, uncompressed, or
+  lossless RAW modes.
+- `0x6378CEB0` applies the generated parameters to channel 0 and/or 1 according to the low and
+  high bytes of its runtime channel mask. Its callees `0x6379BA08` and `0x6379BA8C` select the AIF
+  register banks by channel index. Their `.rodata` base arrays are **`0x63E14D90`** (file offset
+  `0x854D90`, entries `0xF3020E40` / `0xF3020F40`) and **`0x63E14D78`** (file offset `0x854D78`,
+  entries `0xF3020E00` / `0xF3020F00`). The RCRAW conflict checker `0x6378CB94` validates and
+  coordinates AIF resources, including the logged “RCRAW AND SDEV AIF CONFLICT” case.
+- The mode selectors consumed by `0x6378C240` are read from BSS slots **`0x641FD3D0`** and
+  **`0x641FD3D4`** (file offsets `0xC373D0` and `0xC373D4`); generated parameter blocks are also
+  written to BSS. These fields are runtime state, not initialized `.rodata`/`.data` format tables.
+
+### Encoder and raw bit-number path
+
+The two owners of the string `encType must be ENC4 when RAW is precompressed in the imager.` are
+**`0x6377A428`** and **`0x6377D1F8`**. Both enforce the `ENC4` requirement in code while constructing
+codec input state for imager-precompressed RAW. Their path selects the codec/input surface and
+passes codec parameters through encoder setup routines; it does not select a named mode through
+`stl_raw_format` or either RCRAW geometry table.
+
+`SetRawBitNum` (`0x636DE750`, `.text`) maps its input selector `0 -> 4`, `1 -> 8`, and `2 -> 16`;
+other values log an error and return `0x10`. The callers use this helper while building raw-image
+parameter records. Those values establish the helper's bit-count field mapping, but do not prove
+sensor precision or a 14-bit continuous-RAW mode. `SetParamInRaw` (`0x636F40BC`) copies raw
+parameter fields into the downstream record; it does not translate the `stl_raw_format` byte.
+
+No `lossless` selector or explicit compressed/uncompressed RAW-mode label was found in these
+mapped paths. That is a limit of the static mapping: it does not prove such a numeric mode is absent
+elsewhere or that the runtime imager never selects it.
+
+### Persistence and A7 III portability verdict
+
+- **Persistent data surface:** the RCRAW spatial and geometry tables at `0x63E4C39C` and
+  `0x63E4C378`, and the AIF MMIO-base arrays at `0x63E14D78` / `0x63E14D90`, are in `.rodata` and
+  fall within the RAM kit's persistent data range. A value change there could persist, but the
+  mapped entries control geometry / channel-base selection; they do not expose a mode-enable row.
+- **Code / runtime gate:** the `0/1/2` spatial-selector validation, rate handling, `SetRawBitNum`
+  mapping, RCRAW parameter construction, and `ENC4` requirement are `.text`. The table selectors
+  and generated working blocks are in `.bss` and are populated at runtime. A `.text` patch reverts
+  on camera under `test18`; no persistent `.data` redirect to an alternate compression or depth
+  profile was found.
+- **Verdict:** **DATA edits can persistently tune existing RCRAW spatial/geometry parameters, but
+  this pass found no DATA-only enable for compressed/uncompressed/lossless RAW or 14-bit continuous
+  RAW.** The mapped path depends on runtime AIF selection and imager/codec hardware behavior as well
+  as code. The RCRAW implementation exists in A7 III `av-cam.bin`, but the experimental A6400
+  enable word and AIF/DMA setup do not establish portability to the A7 III sensor path. Feasibility
+  of a persistent DATA-only `rcraw` feature port is **not established**; the safe static conclusion
+  is that it is not a table-only port.
+
+No firmware patches, `.so`/`.bin` builds, or camera writes were made.
