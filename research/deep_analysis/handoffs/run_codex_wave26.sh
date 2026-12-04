@@ -43,7 +43,7 @@ run_one() {
     echo ""
     echo "## Pre-computed bionzx_presearch.py output (already verified; skip running it manually)"
     cat "$pre_file"
-  } | codex exec -C "$REPO" -s workspace-write --add-dir /tmp --approve-for-me -o "/tmp/wave26_${id}_last.md" -
+  } | codex exec -C "$REPO" --approve-for-me --add-dir /tmp -o "/tmp/wave26_${id}_last.md" -
 
   echo "=== Finished Wave $id; summary saved to /tmp/wave26_${id}_last.md ==="
 }
