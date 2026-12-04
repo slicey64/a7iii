@@ -1,0 +1,22 @@
+# CODEX KICKOFF — Wave 26d: `rcraw` (RAW Compression / Bit-Depth, `av-cam.bin` 4.04)
+
+Do ONLY `rcraw` static mapping (read-only RE; NO firmware patches, NO `.so`/`.bin` mod builds, NO `git push`).
+To minimize tokens, run the prebuilt scripts first instead of scanning from scratch.
+
+## Mandatory 1-command startup
+```bash
+export FW=/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
+/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py --target rcraw
+```
+
+## Context already verified (do not re-derive)
+- Read `docs/08-mod-portability-triage.md` (`rcraw` note) and `docs/11-bionzx-targets-map.md` (for format).
+- Pre-located anchors in `av-cam.bin`: `CheckSetStillFormat` (`0x63be7038`), `SET_STILL_FORMAT` (`0x63be4400`), `RCRAW` calc/conflict (`0x6378bee8`, `0x6378cb94`), `ENC4 when RAW is precompressed` (`0x6377a428`, `0x6377d1f8`), `SetRawBitNum` (`0x636de750`), `SetParamInRaw` (`0x636f40bc`).
+- Remember: A7 III RAM-kit `.text` patches revert on camera (`test18`); only `.rodata`/`.data` table patches persist.
+
+## Target checklist
+1. Run the `ghidra_decomp.sh` command printed by `bionzx_presearch.py --target rcraw` on the owner functions above.
+2. Trace `stl_raw_format` (`SET_STILL_FORMAT` `0x63be4400` / `CheckSetStillFormat` `0x63be7038`) via `picxref.py base 0x645ff774` to see all RAW compression / bit-depth modes (`compressed` vs `uncompressed` vs `lossless` if present) and how `RCRAW` / `ENC4` selects imager/AIF/codec compression registers or tables.
+3. Determine whether `rcraw` (or lossless/uncompressed/14-bit continuous RAW behavior) is gated by `.rodata`/`.data` config tables vs `.text` code + imager hardware, and issue an explicit **DATA-vs-CODE persistence verdict** + portability feasibility.
+4. Update `docs/11-bionzx-targets-map.md` (`§4 rcraw`) and `docs/README.md`, append Wave 26d to `research/deep_analysis/FINDINGS.md`, update `research/deep_analysis/HANDOFF_ANTIGRAVITY.md` banner, re-run `bionzx_presearch.py selftest`, and commit locally (`deep-analysis`, NO push, NO `.json`/binary files).
