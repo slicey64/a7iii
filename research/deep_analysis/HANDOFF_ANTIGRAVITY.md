@@ -9,15 +9,15 @@ P3 is **answered as far as this image permits**. Read this revision, not that on
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after wave 28.** Wave 25 added `vdispatch.py` (§5.9) and its audit withdrew two
-> nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added gate 8,
-> and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only camera
-> follow-up. **Wave 28 is now done (`FINDINGS.md`):** `0x636b166c` is verified unconditional inside
-> `0x636b12e4`, and live `dump` reads on 4.04 measured `fileformat = 0x05` (`XAVCS_MP4`) for both
-> `4K 24p 100M` (`M3K2_20261204T160423Z_dump`) and `1080p 24p 50M` (`M3K2_20261204T154108Z_dump`),
-> closing the `fileformat` live-read item. The current open list is **"Open after Wave 28"** in
-> `FINDINGS.md`, with next static waves drafted in `handoffs/codex-kickoff-wave26-bionzx-mods.txt`
-> and `handoffs/codex-kickoff-wave27-shards-and-q3.txt`.
+> **Updated after wave 26a (`slog3_ext`) & wave 28.** Wave 25 added `vdispatch.py` (§5.9) and its audit
+> withdrew two nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added
+> gate 8, and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only
+> camera follow-up. **Wave 28 is done (`FINDINGS.md`):** live `dump` reads on 4.04 measured
+> `fileformat = 0x05` (`XAVCS_MP4`) for both `4K 24p 100M` and `1080p 24p 50M`. **Wave 26a is done
+> (`docs/11-bionzx-targets-map.md`, `FINDINGS.md`):** `slog3_ext` mapped statically to `.rodata`
+> `0x63e7d90c` (`0x8b790c`, `[87..95]` = `0xc8c0` = `803 * 64`) via `.data` pointer `0x6472949c`
+> (`GOT+0x6e24`), DATA-only persistent verdict; remaining Wave 26 targets (`HD 50->100M`, `movie_nr`,
+> `rcraw`) and Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remain open.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built

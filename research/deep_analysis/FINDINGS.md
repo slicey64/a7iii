@@ -3760,5 +3760,43 @@ instances from unconfigured slots on camera RAM.
 |---|---|
 | Writer of `PRM_AVSC_CMD+0x14`; live `fileformat` on A7 III 4K & 1080p movie paths | **CLOSED EMPIRICALLY (Wave 28)** — both `4K 24p 100M` and `1080p 24p 50M` populate `fileformat = 0x05` (`XAVCS_MP4`), not `0x06` (`XAVC_MXF_L`) or `0x0f` (`HEVC_MP4`). Non-XAVC modes (AVCHD/MP4/proxy) were not tested |
 | Relationship between the app movie-file-format enum (2..14) and `fileformat` (to 0x31) | **DEPRIORITISED / CLOSED AS MOTIVATED** — 10-bit was independently closed on camera (`docs/06-real-10bit.md`), and live standard movie modes are confirmed at `0x05` |
-| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **NEXT STATIC TARGET** — see `handoffs/codex-kickoff-wave26-bionzx-mods.txt` and `docs/08-mod-portability-triage.md` |
+| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **`slog3_ext` MAPPED (Wave 26a)**; `HD 50->100M`, `movie_nr`, `rcraw` **OPEN** — see `docs/11-bionzx-targets-map.md` and `handoffs/codex-kickoff-wave26-bionzx-mods.txt` |
 | Structural/audit debt (Q3 Wave-16 re-derivation, empty Wave-3 batches, ORIL/ARM32 + MMIO pages) | **OPEN** — see `handoffs/codex-kickoff-wave27-shards-and-q3.txt` |
+
+---
+
+## Wave 26a — `slog3_ext` / S-Log3 Highlight Clip Static Mapping (`av-cam.bin`, 2026-12-04)
+
+Static read-only analysis using `picmap.json`, `litmap.json`, `functions.json`, Capstone disassembly,
+and Ghidra 12.2 headless decompilation (`DecompSelected.java`) verified against A7 III FW 4.04
+`av-cam.bin` (`18,449,784` B, SHA-256 `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`,
+`VA = file_offset + 0x635C6000`). All 5 baseline selftests (`picxref.py`, `gotxref.py`, `litmap.py`,
+`recscan.py`, `vdispatch.py`) passed before and after this wave, plus positive controls confirming
+`0x63e34054` (`config_start_param_avc`, `5` PIC hits in `0x639f1e78`) and `0x63e33e74`
+(`config_start_param_hevc`, `5` PIC hits in `0x639f1e78`).
+
+- **Master EC Gamma Table & S-Log3 Record:**
+  - `GOT + 0x6e24` (`0x6475a6d8`, file offset `0x11946d8`, loaded by all 4 `0x6e24` literal sites
+    `0x63bad536`, `0x63bad94e`, `0x63bae288`, `0x63bae964`) points to **`0x647293a0`** (`.data`,
+    file offset `0x11633a0`, `36 × 2` pointers indexed `[gamma_no * 2 + subindex]`).
+  - `0x63f8a8d0` (`GOT + 0x452c`) maps `PP_GammaType` index `12` (`0x0c`) to `gamma_no = 0x1f`, whose
+    `.data` pointer slot at **`0x6472949c`** (`[0x1f * 2 + 1]`, file offset `0x116349c`) resolves to
+    **`0x63e7d90c..0x63e7d9e5`** (`.rodata`, file offset `0x8b790c..0x8b79e5`, `0xda` = `218` B =
+    `109 × uint16`).
+  - Entries `[0..95]` (`+0x00..+0xbf`) hold Q6 (`10-bit × 64`) Y-values across 9 log2 X-segments
+    (`+0xc0..+0xd1`: `(3, 3, 4, 4, 3, 3, 3, 4, 3)` on starts `0x63e7be80` / widths `0x63e7bc2a`),
+    followed by metadata `+0xd2..+0xd9`: `(7, 0x1f, 0, 1)`.
+  - **`803` Clip Mechanism:** Entries `[87..95]` (`0x63e7d9ba..0x63e7d9cb`, file offset
+    `0x8b79ba..0x8b79cb`, covering `X = 3968..7680`) all hold **`0xc8c0`** (`51392 = 803 * 64`).
+    Global scans confirm zero copies of `0x63e7d90c`, zero other `5+`-word `0xc8c0` plateaus, and
+    zero literal loads of `0x323` (`803`) or `0xc8c0` in `av-cam.bin`.
+- **Consumer Pipeline & Persistence Verdict (DATA-ONLY):**
+  - `0x63bae268` (curve builder) + `0x63bad560` (validator, early-returns `0` for `gamma == 0x1f`
+    before `< 0x3ff` checks) + `0x63bae10c` (interpolator) + `0x63dbeaae`/`0x63dbea82` (1025-entry
+    `bgamma` tables `0x647294c0` / `0x64729364`) clamp only at 10-bit max `0x3ff` (`1023`), while
+    `0x63bae984` (`<- 0x63bcce84`) -> `0x63bae934` packs full Q6 values (`uVar5 << 2` up to 18-bit
+    `0x3fffc`) into ISP registers `0x7807`/`0x7808`/`0x780a` (`0x63d25ab4`/`0x63d25b20`).
+  - **Persistence Verdict:** **`slog3_ext` is a safe, DATA-only persistent RAM-kit target** (either
+    `.rodata` LUT edit at `0x63e7d98e..0x63e7d9cb` / `0x63e7d9ba..0x63e7d9cb`, or `.data` pointer
+    redirect at `0x6472949c`), requiring zero `.text` code patches. Full mapping in
+    [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md).
