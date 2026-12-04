@@ -166,22 +166,42 @@ wrappers (`0x6378197C`, `0x6378199C`) set the object vtable and call the common 
 their callback wrappers (`0x63CDDBC0`, `0x63CDDBD2`) then forward to `0x63ACD120`. These are
 object setup/dispatch wrappers, not direct register writes.
 
-At `.rodata` `0x63E46570` (file offset `0x880570`), an 8-byte-pair table stores device addresses
-alongside sequential descriptor IDs. The first 23 rows match the `DevYcSetter` register count;
-the next four match `DevYcpSetter`. This class grouping is a structural mapping: direct xrefs to
-the individual table rows and a PP8-specific call from the Movie setup path were not recovered.
-The address rows are:
+At `.rodata` `0x63E4656C` (file offset `0x88056C`), an 8-byte-row table maps descriptor IDs to
+device register addresses. **Row layout (corrected 2026-12-04):** each row is
+`{ u16 descriptor_id, u16 width_bytes, u32 device_addr }`, little-endian. The block is delimited
+by an all-zero 8-byte row at each end (`0x880564` before it, `0x88096C` after it); an
+`{addr, id, width}` reading instead makes the block appear to begin and end with a half-zero row,
+which is how the original Wave 30 pass shifted every ID by one row and every row boundary by
+4 bytes. The IDs and ranges below supersede the first revision of this subsection.
 
-| Setter | Table range (VA; file offset) | Device register addresses | Descriptor IDs |
+The block runs **128 contiguous rows**, `0x63E4656C..0x63E4696B` (file `0x88056C..0x88096B`),
+covering `0xF3015A00..0xF3015BA4` with IDs `0x0FD9..0x1058`; there is **no separator or gap at
+row 23 or row 27**, so the class split below is a count match against the A6400 donor audit
+(`DevYcSetter` 23 regs, `DevYcpSetter` 4 regs) plus the assumption that the Yc block starts
+exactly at `0xF3015A00`. Direct xrefs to the individual table rows and a PP8-specific call from
+the Movie setup path were not recovered, so the class association remains structural, not proven.
+
+| Setter | Table range (VA; file offset) | Descriptor IDs | Device register addresses (width) |
 |---|---|---|---|
-| `DevYcSetter` (23 rows) | `0x63E46570..0x63E46627`; `0x880570..0x880627` | `0xF3015A00`, `04`, `05`, `06`, `08`, `0C`, `10`, `14`, `16`, `18`, `1A`, `1C`, `1E`, `20`, `24`, `28`, `2A`, `2C`, `2E`, `30`, `32`, `34`, `38` | `0xFDA..0xFF0` |
-| `DevYcpSetter` (4 rows) | `0x63E46628..0x63E46647`; `0x880628..0x880647` | `0xF3015A40`, `44`, `48`, `4A` | `0xFF1..0xFF4` |
+| `DevYcSetter` (23 rows) | `0x63E4656C..0x63E46623`; `0x88056C..0x880623` | `0x0FD9..0x0FEF` | `0xF3015A00`(1), `A04`(1), `A05`(1), `A06`(1), `A08`(1), `A0C`(2), `A10`(2), `A14`(1), `A16`(1), `A18`(2), `A1A`(2), `A1C`(2), `A1E`(2), `A20`(1), `A24`(1), `A28`(1), `A2A`(1), `A2C`(2), `A2E`(2), `A30`(2), `A32`(2), `A34`(2), `A38`(2) |
+| `DevYcpSetter` (4 rows) | `0x63E46624..0x63E46643`; `0x880624..0x880643` | `0x0FF0..0x0FF3` | `0xF3015A40`(1), `A44`(1), `A48`(2), `A4A`(2) |
 
-The pair table maps register addresses to descriptor IDs; it does **not** contain the runtime
-register payloads or semantic labels such as Y-white-clip, black-clip, or full/legal-range. No
-specific row was identified as a 226/235 clamp. The 12-class Dev*/Head* RTTI cluster continues
-after these two classes, but its existence alone does not establish a connection to the Movie
-PP8 setup.
+Each row's ID is the first halfword and its address the trailing word, so e.g. file offset
+`0x88056C` is `id=0x0FD9, width=1, addr=0xF3015A00` and `0x880624` is
+`id=0x0FF0, width=1, addr=0xF3015A40`.
+
+The **width column is the one new lead this table offers.** Of the 23 `DevYcSetter` rows, 11 are
+1-byte and 12 are 2-byte (`A0C`, `A10`, `A18`, `A1A`, `A1C`, `A1E`, `A2C`, `A2E`, `A30`, `A32`,
+`A34`, `A38`); the A6400 donor audit reports `DevYcSetter` registers up to 9-bit (`0x1FF`), which
+can only live in the 2-byte rows. Any Y white-clip/black-clip threshold wider than 8 bits is
+therefore constrained to those 12 registers, which are the better-justified probe set than the
+table as a whole.
+
+The table maps register addresses to descriptor IDs and widths; it does **not** contain the
+runtime register payloads or semantic labels such as Y-white-clip, black-clip, or
+full/legal-range. No specific row was identified as a 226/235 clamp. The 12-class Dev*/Head* RTTI
+cluster continues after these two classes, but its existence alone does not establish a
+connection to the Movie PP8 setup.
 
 The Movie setup branches at `0x63BB5B08` and `0x63BB7098` call `0x63BC7FD4`, `0x63B62FC4`, and
 `0x63BC5298` to build and hand off EC/YC state. No direct call from those paths to either
@@ -221,7 +241,8 @@ consumer and payload semantics for `0xF3015A00..0xF3015A4A` together with the no
 `0x78EB..0x7920`, then falsify whether any PP8 setup value encodes a Y limit near 226. The table
 at `0x63E46570` is `.rodata` (file offset `0x880570`) and persists under `test18`, but it only
 maps register addresses to IDs; editing it is not a supported clip change. No exact clip address,
-payload, or safe patch target was identified, so no firmware patch is justified from this pass.
+payload, or safe patch target was identified, so no firmware patch is justified from this pass. The corrected row
+layout does not change this verdict: an ID/width/address map is address metadata either way.
 
 The per-gamma gate `0x63E45868[0x1F]` at `0x63E458E4` (file offset `0x87F8E4`) and S-Log3 curve
 record `0x63E7D90C` are both persistent `.rodata`. Changing the gate could still alter the EC

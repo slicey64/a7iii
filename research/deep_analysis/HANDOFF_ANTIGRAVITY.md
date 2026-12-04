@@ -36,9 +36,12 @@ This document is self-contained: assume no access to the conversation that produ
 > a separate ARRI curve and B8 matrix without a reported Y ceiling.
 > **Wave 30 is done (`docs/11` §1, `FINDINGS.md`):** the supplied PP8 Manual Knee/Point=max/Slope=+5
 > clip retains the `Y=226` wall. Static mapping associates the first 23 `.rodata` DEV/PQD0 address
-> rows (`0x63E46570`, file offset `0x880570`) with `DevYcSetter` registers `0xF3015A00..A38`, and
+> rows (`0x63E4656C`, file offset `0x88056C`) with `DevYcSetter` registers `0xF3015A00..A38`, and
 > the next four with `DevYcpSetter` registers `0xF3015A40..A4A`; register semantics and the PP8
-> caller remain unverified. EC getters serialize fields into output buffers, while ISP descriptor
+> caller remain unverified. **Row layout corrected post-review:** rows are
+> `{u16 id, u16 width, u32 addr}`, giving IDs `0x0FD9..0x0FEF` / `0x0FF0..0x0FF3`; the block is 128
+> contiguous rows to `0xF3015BA4` with no boundary at row 23, and 12 of the 23 `DevYcSetter` rows
+> are 2-byte registers — the only rows that can hold the donor's 9-bit (`0x1FF`) values. EC getters serialize fields into output buffers, while ISP descriptor
 > tags include other unresolved blocks (`0x78EB..0x7920`). No exact clip value or DATA-only bypass
 > was identified; the register table is persistent `.rodata` address metadata, not a clip payload.
 > Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remains a separate open audit.

@@ -3972,13 +3972,28 @@ firmware change, `.so` change, or push was performed.
 - **DEV/PQD0 map:** RTTI/vtables identify `DevYcSetter` (`0x646EDF1C` / `0x646BA068`) and
   `DevYcpSetter` (`0x646EDF28` / `0x646BA078`). Their constructor/callback wrappers set up the
   objects and forward to a common dispatcher; they do not directly write MMIO. `.rodata` table
-  `0x63E46570` (file offset `0x880570`) has 23 sequential descriptor rows for `DevYcSetter`, with
+  `0x63E4656C` (file offset `0x88056C`) has 23 sequential descriptor rows for `DevYcSetter`, with
   device offsets `F3015A00, A04, A05, A06, A08, A0C, A10, A14, A16, A18, A1A, A1C, A1E, A20,
   A24, A28, A2A, A2C, A2E, A30, A32, A34, A38`; the next four rows map `DevYcpSetter` to
   `F3015A40, A44, A48, A4A`. Class association follows the adjacent run and class register counts;
-  direct table-row xrefs and a PP8-specific call into these wrappers were not recovered. The
-  descriptor IDs are `0xFDA..0xFF0` and `0xFF1..0xFF4`, respectively. These rows map addresses
-  to IDs; they do not identify clip semantics or provide the runtime payloads.
+  direct table-row xrefs and a PP8-specific call into these wrappers were not recovered. These
+  rows map addresses to IDs and widths; they do not identify clip semantics or provide the runtime
+  payloads.
+- **Row-layout correction (2026-12-04, post-review):** each row is
+  `{ u16 descriptor_id, u16 width_bytes, u32 device_addr }`, not `{ addr, id, width }`. The block
+  is delimited by an all-zero 8-byte row at `0x880564` and `0x88096C`; the wrong field order makes
+  it appear to start and end with a half-zero row. Corrected values: `DevYcSetter` IDs
+  `0x0FD9..0x0FEF` at `0x63E4656C..0x63E46623` (file `0x88056C..0x880623`), `DevYcpSetter` IDs
+  `0x0FF0..0x0FF3` at `0x63E46624..0x63E46643` (file `0x880624..0x880643`). The first revision's
+  `0xFDA..0xFF0` / `0xFF1..0xFF4` IDs and its row boundaries were each shifted by one row / 4
+  bytes; the register address lists were unaffected. The block is **128 contiguous rows**
+  (`0xF3015A00..0xF3015BA4`, IDs `0x0FD9..0x1058`, ending `0x63E4696B`) with **no separator at row
+  23 or 27**, so the class split is a donor-count match, not a structural boundary. Widths are new
+  data: 11 of the 23 `DevYcSetter` rows are 1-byte and 12 are 2-byte (`A0C, A10, A18, A1A, A1C,
+  A1E, A2C, A2E, A30, A32, A34, A38`). Since the donor audit reports `DevYcSetter` values up to
+  9-bit (`0x1FF`), any >8-bit Y clip threshold must sit in one of those 12 registers — the
+  narrowest justified probe set from this table. Verified independently against `av-cam.bin`;
+  conclusions of Wave 30 are unchanged.
 - **Movie/EC/YC path:** Movie branches `0x63BB5B08` and `0x63BB7098` call `0x63BC7FD4`,
   `0x63B62FC4`, and `0x63BC5298` to construct and hand off EC/YC parameters. The `[r4+0x0E..0x18]`
   fields are defaults/PP overrides. Accessors `0x63B7D668`, `0x63B86684`, `0x63B877A4`, and
