@@ -55,8 +55,67 @@ All 4 literal references to `0x6e24` (`GOT+0x6e24`) and downstream EC / ISP call
 
 ---
 
-## 2. Remaining Wave 26 Targets — **PENDING**
+## 2. `movie_bitrate` / HD 50→100M — **MAPPED (STATIC, DATA TABLE)**
 
-- `HD 50->100M` (`movie_bitrate` / `config_start_param_avc` at `0x63e34054`): pending static audit of `0x63e34054` HD XAVC S rows vs `100M` bitrate fields (`docs/09-bitrate-table-map.md`).
+### `st=4` XAVCS_MP4 rows
+
+The AVC table begins at **`0x63e34054`** (`.rodata`, file offset `0x7e054`) with `0x64`-byte
+records. In the `st=4` dump, the HD nominal-60M entries store a 57.0 Mbps target; the seven
+nominal-50M entries store 50.0 Mbps. File offsets below are `VA - 0x635C6000`.
+
+| Mode class | Row | Row VA | File offset | Target (`+0x38`) | Peak/max (`+0x40`) | CPB (`+0x48`) |
+|---|---:|---:|---:|---:|---:|---:|
+| HD nominal 60M (57.0 target) | 8 | `0x63e34374` | `0x7e374` | `0x000d9700` | `0x00003937` (120M) | `249999` |
+| HD nominal 60M (57.0 target) | 9 | `0x63e343d8` | `0x7e3d8` | `0x000d9700` | `0x00003937` (120M) | `249999` |
+| HD 50M | 10 | `0x63e3443c` | `0x7e43c` | `0x000bebc1` | `0x00003937` (120M) | `249999` |
+| HD 50M | 11 | `0x63e344a0` | `0x7e4a0` | `0x000bebc1` | `0x00003937` (120M) | `249999` |
+| HD 50M | 12 | `0x63e34504` | `0x7e504` | `0x000bebc1` | `0x00003937` (120M) | `249999` |
+| HD 50M | 13 | `0x63e34568` | `0x7e568` | `0x000bebc1` | `0x00003937` (120M) | `249999` |
+| HD 50M | 14 | `0x63e345cc` | `0x7e5cc` | `0x000bebc1` | `0x00003937` (120M) | `249999` |
+| HD 50M | 22 | `0x63e348ec` | `0x7e8ec` | `0x000bebc1` | `0x00003937` (120M) | `249999` |
+| HD 50M | 23 | `0x63e34950` | `0x7e950` | `0x000bebc1` | `0x00003937` (120M) | `249999` |
+
+The target scale is at `+0x3c` (6 for these rows); peak scale is at `+0x44` (4). The target
+conversion is `raw / 15625`, and peak conversion is `raw * 8192 / 1e6`. For comparison, the three
+`st=4` 4K nominal-100M rows are `row[0] 0x63e34054 (0x7e054)`, `row[1] 0x63e340b8 (0x7e0b8)`,
+and `row[4] 0x63e341e4 (0x7e1e4)`: each has target `0x00172068` (97.0M), peak `0x00002fae`
+(100M), and CPB `203124`. HD rows 6–7 are a separate high-frame-rate 97/100M class; they are not
+the 50/60M rows above.
+
+### Encoder path and caps
+
+- **`0x639f1e78`** selects the `config_start_param_avc` row using stream type, dimensions, and
+  timing/quality keys, then stores its pointer at `param_1+0x7e0` for the AVC start path.
+- **`0x639f12bc`** copies the selected row's target, peak/max, and CPB fields into the Imola start
+  packet (`param_2+0xac`, `+0xb0`, `+0xb4`), preserving each value with its adjacent scale byte.
+  `0x639e09b0` is the `ImolaEncStart` handler; its `TargetBitRate` diagnostic is not a separate
+  fixed HD ceiling.
+- **`create_ch` (`0x63e389d8`, 168 × `0x28` bytes)** is selected separately by `0x639f45c4` and
+  consumed by `0x639f44ec` for channel geometry/settings. Its row layout has no target, peak, or
+  CPB fields; it is not the bitrate table or a second static bitrate cap.
+- **QoS:** `0x639f3344` and its runtime update path `0x63d5c6d8` encode target rate and clamp it
+  to an explicit maximum held in QoS state (`+0xa4`, or encoder state `+0xe944`) when that maximum
+  is lower. This is a dynamic bound, not a hard-coded 50/60M limit. This pass did not trace the
+  runtime QoS maximum's initializer back to the AVC row, so whether a live QoS state can impose a
+  lower-than-100M limit remains open.
+
+### Menu/API path and persistence verdict
+
+`SET_MOVIE_FORMAT` (`0x63be4c70`) validates and stores size, frame-rate, aspect, proxy, and raw
+format fields at `0x645ff774+0x20..+0x44`; `CheckSetMovieFormat` (`0x63be6120`) compares the
+size/frame-rate/aspect/sizeh fields. Neither request contains a bitrate value. The `+0x110`
+`hsrec_time` field has two writers (`0x63be403c`, `0x63bea53c`) and one reader in its checker
+(`0x63be61c0`); it is unrelated to this format command. No fixed 50/60M menu/API clamp was found.
+
+**Persistence:** the row table at `0x63e34054` is `.rodata`, so a row-value change is in the
+RAM-kit persistent data region. The inspected mapper, start-packet builder, and menu path do not
+require a `.text` edit to select or pass the table's bitrate fields; `.text` patches would revert
+on camera per `test18`. The existing 120M peak is above a 100M target, so the static row surface is
+the target field (`+0x38`) with its scale (`+0x3c`) left intact. This is a **DATA-only table
+verdict**, conditional on the separate runtime QoS maximum allowing 100M. No firmware or mod
+artifact was built.
+
+## 3. Remaining Wave 26 Targets — **PENDING**
+
 - `movie_nr` (movie noise reduction): pending string/PIC/GOT trace (`NR`, `CNR`, `YNR`, `CheckSetNRLevel`).
 - `rcraw` (RAW bit-depth / compression): pending string/PIC/GOT trace (`RAW_COMP`, `SET_STILL_FORMAT`).

@@ -3760,7 +3760,7 @@ instances from unconfigured slots on camera RAM.
 |---|---|
 | Writer of `PRM_AVSC_CMD+0x14`; live `fileformat` on A7 III 4K & 1080p movie paths | **CLOSED EMPIRICALLY (Wave 28)** — both `4K 24p 100M` and `1080p 24p 50M` populate `fileformat = 0x05` (`XAVCS_MP4`), not `0x06` (`XAVC_MXF_L`) or `0x0f` (`HEVC_MP4`). Non-XAVC modes (AVCHD/MP4/proxy) were not tested |
 | Relationship between the app movie-file-format enum (2..14) and `fileformat` (to 0x31) | **DEPRIORITISED / CLOSED AS MOTIVATED** — 10-bit was independently closed on camera (`docs/06-real-10bit.md`), and live standard movie modes are confirmed at `0x05` |
-| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **`slog3_ext` MAPPED (Wave 26a)**; `HD 50->100M`, `movie_nr`, `rcraw` **OPEN** — see `docs/11-bionzx-targets-map.md` and `handoffs/codex-kickoff-wave26-bionzx-mods.txt` |
+| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **`slog3_ext` MAPPED (Wave 26a); `HD 50->100M` MAPPED (STATIC, Wave 26b)**; `movie_nr`, `rcraw` **OPEN** — see `docs/11-bionzx-targets-map.md` and `handoffs/codex-kickoff-wave26-bionzx-mods.txt` |
 | Structural/audit debt (Q3 Wave-16 re-derivation, empty Wave-3 batches, ORIL/ARM32 + MMIO pages) | **OPEN** — see `handoffs/codex-kickoff-wave27-shards-and-q3.txt` |
 
 ---
@@ -3800,3 +3800,40 @@ and Ghidra 12.2 headless decompilation (`DecompSelected.java`) verified against 
     `.rodata` LUT edit at `0x63e7d98e..0x63e7d9cb` / `0x63e7d9ba..0x63e7d9cb`, or `.data` pointer
     redirect at `0x6472949c`), requiring zero `.text` code patches. Full mapping in
     [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md).
+
+## Wave 26b — `movie_bitrate` / HD 50→100M Static Mapping (`av-cam.bin`, 2026-12-04)
+
+Read-only analysis used the prebuilt `bionzx_presearch.py --target hd_bitrate` dump, the suggested
+Ghidra 12.2 decompilation set, `picxref.py base 0x645ff774`, and the existing FW 4.04 section map
+(`VA = file_offset + 0x635C6000`). The startup and final `bionzx_presearch.py selftest` both passed.
+
+- **`st=4` row map (`config_start_param_avc`, stride `0x64`, base `0x63e34054`, file offset
+  `0x7e054`):**
+  - HD nominal-60M rows 8/9 are at `0x63e34374` (`0x7e374`) and `0x63e343d8` (`0x7e3d8`), target
+    `0x000d9700` (57.0 Mbps), peak `0x3937` (120 Mbps), CPB `249999`.
+  - HD 50M rows 10–14 and 22–23 are at `0x63e3443c`/`0x7e43c`, `0x63e344a0`/`0x7e4a0`,
+    `0x63e34504`/`0x7e504`, `0x63e34568`/`0x7e568`, `0x63e345cc`/`0x7e5cc`,
+    `0x63e348ec`/`0x7e8ec`, and `0x63e34950`/`0x7e950`. Each has target `0x000bebc1` (50 Mbps),
+    peak `0x3937` (120 Mbps), CPB `249999`.
+  - The three `st=4` 4K nominal-100M comparison rows are 0 (`0x63e34054`, `0x7e054`), 1
+    (`0x63e340b8`, `0x7e0b8`), and 4 (`0x63e341e4`, `0x7e1e4`): target `0x172068` (97 Mbps),
+    peak `0x2fae` (100 Mbps), CPB `203124`. HD rows 6–7 are a separate 97/100M high-frame-rate
+    class.
+- **Field flow and limits:** `0x639f1e78` selects an AVC row by format/dimensions/timing keys.
+  `0x639f12bc` packs row target (`+0x38`), peak/max (`+0x40`), and CPB (`+0x48`) with their scale
+  bytes into Imola start-packet fields `+0xac/+0xb0/+0xb4`; the 50M row's existing 120M peak leaves
+  static headroom for a 100M target. The `create_ch` table (`0x63e389d8`, 168 × `0x28`) is selected
+  separately by `0x639f45c4` and supplies channel geometry/settings, not target/peak/CPB fields.
+  QoS conversion (`0x639f3344`, runtime update `0x63d5c6d8`) clips a requested target to an explicit
+  runtime maximum (`+0xa4` / encoder-state `+0xe944`) when lower. No hard-coded 50/60M ceiling was
+  found, but this pass did not trace that dynamic maximum's initializer back to the ROM row.
+- **Menu/state trace:** `SET_MOVIE_FORMAT` (`0x63be4c70`) validates and stores size, frame-rate,
+  aspect, proxy, and raw-format state at `0x645ff774+0x20..+0x44`; `CheckSetMovieFormat`
+  (`0x63be6120`) compares the core format fields. Its request contains no bitrate. The `+0x110`
+  `hsrec_time` field has 2 writes (`0x63be4046`, `0x63bea5c6`) and one checker read
+  (`0x63be61ce`), unrelated to bitrate selection.
+- **Persistence verdict:** `0x63e34054` is `.rodata`, inside the RAM-kit persistent data range; a
+  row-value change persists. No fixed `.text` gate requiring a code patch was found in the mapper,
+  start-packet builder, or menu path. The static verdict is **DATA-only**, conditional on the
+  separate runtime QoS maximum allowing the higher target. No firmware or mod artifact was built.
+  Detailed row table and field map: [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md) §2.
