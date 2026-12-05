@@ -4074,9 +4074,11 @@ per-address offsets, count tables, curve ranges, and triage evidence are in
   CODE/restored) forms base `0xF3015000` (MMIO; file offset and test18 persistence N/A), loaded
   at `0x63A57230` (file `0x491230`; CODE/restored) and used by a store at `0x63A57234`
   (file `0x491234`; CODE/restored). No complete literal/MOVW/MOVT address for
-  `0xF3015900..0xF3015C00` was found. The actual DEV MMIO addresses `0xF3015A00..0xF3015BA4`
-  are offsets +0xA00..+0xBA4 from that base, within Thumb-2 imm12; base-plus-offset writes
-  remain unsearched.
+  `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file offset N/A; test18 N/A) was found. The actual DEV MMIO addresses `0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A; test18 N/A)
+  are offsets +0xA00..+0xBA4 from that base, but the full stub uses the `0xF3015000` base only
+  at offset +0. This falsifies the immediate-offset path at the only measured formation. Wave 32
+  separately searched concrete non-pool bases, direct call arguments, and statically readable
+  global/GOT values; its store results and remaining runtime-pointer scope are below.
 - **Q7 and CFG scan correction:** `820..827` is scanned because under
   `Y=8+floor((C>>2)*136/128)`, `820..823` maps to 225 and `824..827` to 226; with +64 rounding
   those groups map to 226 and 227. The corrected scan used CFG code spans from
@@ -4106,3 +4108,45 @@ bounded to 0..`0x400`, and nearby generated fields include 0..`0x400` and
 proven PP8 connection. The gamma writer `0x63BAE984` (file `0x5E8984`; CODE/restored)
 programs 7807/7808/780A as 96-point curve payloads; other tag groups 78A0..78DF, 78B0..78BF,
 and 794A/794B carry runtime parameters whose exact curve/matrix roles remain unproven.
+
+
+## Wave 32 — Register-Index Bounds, MMIO Store Trace, and CFG Literals (2026-12-04)
+
+Read-only A7 III FW 4.04 `av-cam.bin` remeasurement (same verified image hash as Wave 31). The
+full 54-row access table, per-access CFG bound evidence, MMIO disassembly, pool words, corrected
+literal negatives, and CFG-only literal triage are in
+[`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md), §1, Wave 32.
+
+- **Register-index coverage:** remeasured all 54 `ldr`/`ldrh`/`ldrb` accesses through nearby table
+  bases with CFG spans. Tally: 33 proven non-overlapping with the delimiter-inclusive DEV span,
+  zero proven overlaps, and 21 unbounded. The formerly bounded access at `0x63E46A94` (file
+  `0x880A94`; DATA/persistent) still tops out above the span at `0x63E46ABC` (file `0x880ABC`;
+  DATA/persistent). No overlapping consumer was found to trace to a writer.
+- **MMIO base offsets:** the unique pool formation of `0xF3015000` (MMIO; file offset N/A;
+  test18 N/A) is at `0x63A57230` (file `0x491230`; CODE/restored), pool word
+  `0x63A57250` (file `0x491250`; CODE/restored). The 30-byte stub writes it only at `+0`, so
+  the `+0xA00..+0xBA4` hypothesis is falsified at this formation. The additional code-derived
+  store pass records 11 unique store instructions through F301-range bases; none reaches DEV
+  addresses `0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A; test18 N/A). The table's
+  `device_addr` values are serialized by its consumer, not used as store destinations in the
+  measured path. The scan does not assign an address to arbitrary runtime pointers.
+- **Nearest MMIO neighbours:** `0xF3015E00` (MMIO; file offset N/A; test18 N/A) is used by
+  word-sized read/modify/write bitfield routines; `0xF3015E1C` through `0xF3015E38` (each MMIO; file offset N/A; test18 N/A) is written by a helper with offsets 0 and 4. The 4A sites
+  `0xF3014A00` (MMIO; file offset N/A; test18 N/A) and `0xF3014A0C` (MMIO; file offset N/A; test18 N/A) are read and passed to a
+  helper. The firmware does not connect these groups to YC/luma; exact peripheral names remain
+  unresolved.
+- **`litmap.py` correction:** raw extent mode measured 163,693 literal loads / 125,396 distinct
+  values; CFG mode measured 168,452 / 129,108 (+4,759 / +3,712), with 160,672 distinct pool
+  slots in CFG mode. CFG mode is the default analysis output left in ignored local `litmap.json`.
+  The inclusive `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file offset N/A; test18 N/A) literal negative, DEV-span zero-literal result,
+  `who-loads 0x63E4656C` (file `0x88056C`; DATA/persistent) negative, and every zero entry in the Wave 31 candidate `litmap u32 LE`
+  column survive. Existing nonzero candidate counts are unchanged. CFG did recover 16
+  `0xF3015800` through `0xF3015854` MMIO literal sites (each address MMIO; file offset N/A; test18 N/A); disassembly
+  shows peripheral reads serialized to an output buffer, with no DEV write.
+- **Track C:** the direct Movie closure was recomputed at 828 functions from roots
+  `0x63BB5B08` (file `0x5EFB08`; CODE/restored) and `0x63BB7098` (file `0x5F1098`;
+  CODE/restored). It still does not reach `0x63BCD014` (file `0x607014`; CODE/restored); its
+  documented limits are unchanged.
+
+The four mandatory script selftests, the CFG literal positive controls, and `git diff --check`
+passed. No camera test, firmware or `.so` patch, binary output commit, or push was performed.

@@ -57,18 +57,23 @@ This document is self-contained: assume no access to the conversation that produ
 > `0x63ACD120` (file `0x507120`; CODE/restored) is an operator-delete/free wrapper using a
 > global allocator object's +0x1B0 vtable slot; its dispatch is not through the argument's
 > vptr. The DevYcSetter / DevYcpSetter vtables each contain only two destructor slots, and the
-> former constructor-wrapper labels are corrected in docs/11 and FINDINGS.md. Getter-aware
-> PIC analysis confirms one DEV table-base formation; 54 nearby register-indexed loads were
-> counted, with 53 unresolved index ranges below the span.
+> former constructor-wrapper labels are corrected in docs/11 and FINDINGS.md.
 >
-> Track B now uses CFG spans: 2,891,039 unique Thumb instructions across 112,059 functions
-> (the old raw extent scan counted 2,868,087). The corrected Q7 note says floor maps 820..823
-> to 225 and 824..827 to 226; +64 rounding maps them to 226 and 227. CMP.W, MOV.W, literal-pool
-> triage, and newly recovered CFG IDs are documented. The 72-entry gamma pointer vector is
-> followed to all 36 unique 109-entry curves, with byte/u16/Q6 counts shown separately from
-> the 14 BlackGamma curves. Track C remains unchanged: its 828-function Movie closure and
-> `0x63BCD014` (file `0x607014`; CODE/restored) limits are still measured, with no proven PP8
-> route or named Y-clip tag.
+> **Wave 32 closes the two coverage limits and corrects the literal method:** the 54 nearby
+> indexed accesses were remeasured with CFG bounds: 33 proven non-overlapping, 0 overlapping,
+> 21 still unbounded. The unique `0xF3015000` (MMIO; file offset N/A; test18 N/A) formation uses offset +0 only, falsifying the
+> immediate `+0xA00..+0xBA4` path at that site; the concrete non-pool store search found no
+> destination in the DEV MMIO rows `0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A; test18 N/A). `litmap.py` now has CFG-span mode. Raw/CFG totals are
+> 163,693/168,452 loads and 125,396/129,108 distinct values. The `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file offset N/A; test18 N/A),
+> DEV-span, `who-loads 0x63E4656C` (file `0x88056C`; DATA/persistent), and zero candidate-literal negatives survive. The 16 newly
+> recovered `0xF3015800` through `0xF3015854` constants (MMIO; file offset N/A; test18 N/A) are read-only register snapshots serialized to a
+> buffer, not DEV writes. Full evidence and file offsets are in docs/11, §1, Wave 32.
+>
+> Track C remains unchanged and reverified: the 828-function Movie closure does not reach
+> `0x63BCD014` (file `0x607014`; CODE/restored), whose mapped limits remain without a proven
+> PP8 route or named Y-clip tag. The 72-entry gamma pointer vector and all 36 master curves
+> remain reverified from Wave 31b; Q7, callback/vtable, setter-vtable, and gamma details remain
+> documented there. A6400 donor hypotheses remain separate from A7 III measured facts.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built

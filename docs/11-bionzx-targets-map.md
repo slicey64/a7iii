@@ -294,14 +294,15 @@ around the table.
 
 The separate MMIO-address check found a `litmap.json` u32 literal `0xF3015000` loaded at
 `0x63A57230` (file `0x491230`; CODE/restored), from pool word `0x63A57250` (file `0x491250`;
-Thumb `.text`, CODE/restored; u32 little-endian). The function stores through `[r3]` at
+Thumb `.text`, CODE/restored; u32 little-endian). The complete owner `0x63A57230` (file `0x491230`; CODE/restored) is exactly `0x1E` bytes and ends with `bx lr` at `0x63A5724C` (file `0x49124C`; CODE/restored). The function stores through `[r3]` at
 `0x63A57234` (file `0x491234`; CODE/restored). No `litmap` u32 or complete MOVW/MOVT address
-formation was found for `0xF3015900..0xF3015C00`; the scan found no MOVT with immediate `0xF301`
-and only ten unmatched MOVW low halves in that numeric interval. However, the mapped MMIO rows
-`0xF3015A00..0xF3015BA4` are `+0xA00..+0xBA4` from the formed `0xF3015000` base, within a
-Thumb-2 `[rB, #imm12]` offset. Base-plus-offset MMIO writes therefore remain an unsearched
-addressing path; the literal/MOVW/MOVT result does not establish that these MMIO accesses are
-absent. MMIO values have no firmware file offset and test18 persistence is N/A.
+formation was found for `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file offset N/A; test18 N/A); the scan found no MOVT with immediate `0xF301`
+and only ten unmatched MOVW low halves in that numeric interval. The mapped MMIO rows `0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A; test18 N/A) are `+0xA00..+0xBA4` from that base, within a
+Thumb-2 `[rB, #imm12]` offset, but the complete owning stub at `0x63A57230` (file `0x491230`;
+CODE/restored) uses the formed `0xF3015000` base only at offset `+0`. This falsifies that immediate
+offset path at the only measured formation. Wave 32 separately searched concrete non-pool bases,
+including direct call arguments and statically readable globals; see the Track A2 result below.
+MMIO values have no firmware file offset and test18 persistence is N/A.
 
 `0x63BB2E74` (file `0x5ECE74`; CODE/restored) selects a callback by mode. Its mode-1 caller
 `0x63BB41F4` (file `0x5EE1F4`; CODE/restored) passes the table base to
@@ -673,6 +674,478 @@ also called by `0x63BCCFD4` (file `0x606FD4`; CODE/restored). This establishes a
 parameter-limit path, not a PP8 connection. DATA-only persistence does not apply to these code
 calculations; test18 restores their CODE bytes. No named Y-white-clip tag or exact 226 limit was
 identified.
+
+#### Wave 32 — Close the Register-Index and Literal-Scan Limits (2026-12-04)
+
+Read-only remeasurement of the A7 III FW 4.04 `av-cam.bin` (18,449,784 bytes; SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; image base
+`0x635C6000`, file offset `0x0`). Thumb code is little-endian and test18 restores it
+(CODE/restored); file-backed tables and globals persist (DATA/persistent). An MMIO effective
+address is not part of the firmware file and has no test18 persistence verdict (MMIO; file offset
+N/A; test18 N/A). The DEV table's binary row order is `{u16 descriptor_id, u16 width_bytes,
+u32 device_addr}`, 8 bytes per row, little-endian. Every table below is an analysis report, not a
+new binary record: its fields are in displayed column order, with the access byte width shown
+where relevant.
+
+##### Track A1 — Register-indexed accesses through the nearby tables
+
+I reran `picxref.analyse` across the `structural_map.trace_cfg_lite` spans and remeasured all 54
+register-indexed loads through bases in `0x63E45000` (file `0x87F000`; DATA/persistent) through
+`0x63E47000` (file `0x881000`; DATA/persistent). The audited DEV span is inclusive from
+`0x63E46564` (file `0x880564`; DATA/persistent) through `0x63E46970` (file `0x880970`;
+DATA/persistent). Table columns are row number, base VA, access-site VA, opcode/width, owning
+function VA, CFG range evidence, and classification. Every address cell includes its file offset
+and test18 verdict. Evidence VAs use the same CODE/restored or DATA/persistent labels.
+
+The complete measured list is below. Counts are **33 proven non-overlapping**, **0 proven
+overlapping**, and **21 still unbounded**. This includes the formerly bounded access at
+`0x63BB4252` (file `0x5EE252`; CODE/restored), reverified with a `0..10` index and a maximum
+effective address of `0x63E46ABC` (file `0x880ABC`; DATA/persistent), which is above the audited
+span. Of the other 53 accesses, 32 now have image-derived finite bounds that keep their full
+access widths below or above the span; 21 still have no useful upper bound in their CFGs for the
+specific parameter, table-derived, or size-derived reasons shown. No class-(b) consumer exists to
+trace to a writer. Thus this pass narrows the coverage limit; it does not claim the 21 unbounded
+accesses are safe.
+
+| # | base VA / file / test18 | access site VA / file / test18 | op / width | owner VA / file / test18 | index range evidence; maximum effective address | class |
+|---:|---|---|---:|---|---|---|
+| 1 | `0x63e452bc` (file `0x87f2bc`; DATA/persistent) | `0x63b3444c` (file `0x56e44c`; CODE/restored) | `ldr.w` / 4 B | `0x63b34430` (file `0x56e430`; CODE/restored) | `r5`: no useful upper bound in the owning CFG. r5 = 3*r2 + r1; r1/r2 are parameters and the only CBNZ tests do not bound either. Evidence: `0x63b34436` (file `0x56e436`; CODE/restored), `0x63b34438` (file `0x56e438`; CODE/restored), `0x63b34444` (file `0x56e444`; CODE/restored), `0x63b34448` (file `0x56e448`; CODE/restored). | c — unbounded |
+| 2 | `0x63e45328` (file `0x87f328`; DATA/persistent) | `0x63b34ad0` (file `0x56ead0`; CODE/restored) | `ldr.w` / 4 B | `0x63b34ab4` (file `0x56eab4`; CODE/restored) | `r5`: no useful upper bound in the owning CFG. r5 = 3*r2 + r1; r1/r2 are parameters and the only CBNZ tests do not bound either. Evidence: `0x63b34aba` (file `0x56eaba`; CODE/restored), `0x63b34abc` (file `0x56eabc`; CODE/restored), `0x63b34ac8` (file `0x56eac8`; CODE/restored), `0x63b34acc` (file `0x56eacc`; CODE/restored). | c — unbounded |
+| 3 | `0x63e453b8` (file `0x87f3b8`; DATA/persistent) | `0x63b35aee` (file `0x56faee`; CODE/restored) | `ldr.w` / 4 B | `0x63b35ae4` (file `0x56fae4`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = 3*r2 + r1 from function parameters; no compare, mask, or loop cap precedes the access. Evidence: `0x63b35ae6` (file `0x56fae6`; CODE/restored), `0x63b35aea` (file `0x56faea`; CODE/restored). | c — unbounded |
+| 4 | `0x63e453dc` (file `0x87f3dc`; DATA/persistent) | `0x63b35df2` (file `0x56fdf2`; CODE/restored) | `ldr.w` / 4 B | `0x63b35de8` (file `0x56fde8`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = 3*r2 + r1 from function parameters; no compare, mask, or loop cap precedes the access. Evidence: `0x63b35dea` (file `0x56fdea`; CODE/restored), `0x63b35dee` (file `0x56fdee`; CODE/restored). | c — unbounded |
+| 5 | `0x63e45400` (file `0x87f400`; DATA/persistent) | `0x63b362d2` (file `0x5702d2`; CODE/restored) | `ldr.w` / 4 B | `0x63b362c8` (file `0x5702c8`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = 3*r2 + r1 from function parameters; no compare, mask, or loop cap precedes the access. Evidence: `0x63b362ca` (file `0x5702ca`; CODE/restored), `0x63b362ce` (file `0x5702ce`; CODE/restored). | c — unbounded |
+| 6 | `0x63e45430` (file `0x87f430`; DATA/persistent) | `0x63b36530` (file `0x570530`; CODE/restored) | `ldr.w` / 4 B | `0x63b36528` (file `0x570528`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = r1 + 4*r2 from function parameters; no local range check or mask. Evidence: `0x63b3652a` (file `0x57052a`; CODE/restored). | c — unbounded |
+| 7 | `0x63e45460` (file `0x87f460`; DATA/persistent) | `0x63b367d0` (file `0x5707d0`; CODE/restored) | `ldr.w` / 4 B | `0x63b367c8` (file `0x5707c8`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = r1 + 4*r2 from function parameters; no local range check or mask. Evidence: `0x63b367ca` (file `0x5707ca`; CODE/restored). | c — unbounded |
+| 8 | `0x63e454a0` (file `0x87f4a0`; DATA/persistent) | `0x63b36bc8` (file `0x570bc8`; CODE/restored) | `ldr.w` / 4 B | `0x63b36bc0` (file `0x570bc0`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = r1 + 2*r2 from function parameters; no local range check or mask. Evidence: `0x63b36bc2` (file `0x570bc2`; CODE/restored). | c — unbounded |
+| 9 | `0x63e454b0` (file `0x87f4b0`; DATA/persistent) | `0x63b36d44` (file `0x570d44`; CODE/restored) | `ldr.w` / 4 B | `0x63b36d3c` (file `0x570d3c`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = r1 + 4*r2 from function parameters; no local range check or mask. Evidence: `0x63b36d3e` (file `0x570d3e`; CODE/restored). | c — unbounded |
+| 10 | `0x63e454f0` (file `0x87f4f0`; DATA/persistent) | `0x63b36eb8` (file `0x570eb8`; CODE/restored) | `ldr.w` / 4 B | `0x63b36eb0` (file `0x570eb0`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = r1 + 4*r2 from function parameters; no local range check or mask. Evidence: `0x63b36eb2` (file `0x570eb2`; CODE/restored). | c — unbounded |
+| 11 | `0x63e45530` (file `0x87f530`; DATA/persistent) | `0x63b3842c` (file `0x57242c`; CODE/restored) | `ldr.w` / 4 B | `0x63b38418` (file `0x572418`; CODE/restored) | `r0` 0..3 (scale 4); cmp r0,#3; BHI skips the lookup, so index r0 is 0..3. Evidence: `0x63b38424` (file `0x572424`; CODE/restored), `0x63b38426` (file `0x572426`; CODE/restored). Max EA `0x63e4553c` (file `0x87f53c`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 12 | `0x63e45540` (file `0x87f540`; DATA/persistent) | `0x63b38f5a` (file `0x572f5a`; CODE/restored) | `ldr.w` / 4 B | `0x63b38f50` (file `0x572f50`; CODE/restored) | `r2`: no useful upper bound in the owning CFG. r2 = 3*r2 + r1 from function parameters; no compare, mask, or loop cap precedes the access. Evidence: `0x63b38f52` (file `0x572f52`; CODE/restored), `0x63b38f56` (file `0x572f56`; CODE/restored). | c — unbounded |
+| 13 | `0x63e4564c` (file `0x87f64c`; DATA/persistent) | `0x63b426ba` (file `0x57c6ba`; CODE/restored) | `ldr.w` / 4 B | `0x63b426ac` (file `0x57c6ac`; CODE/restored) | `r3` 0..6 (scale 4); r3 is loaded as a byte; cmp r3,#6 / BHI skips the four table lookups, so 0..6. Evidence: `0x63b426ae` (file `0x57c6ae`; CODE/restored), `0x63b426b2` (file `0x57c6b2`; CODE/restored), `0x63b426b4` (file `0x57c6b4`; CODE/restored). Max EA `0x63e45664` (file `0x87f664`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 14 | `0x63e45668` (file `0x87f668`; DATA/persistent) | `0x63b426c2` (file `0x57c6c2`; CODE/restored) | `ldr.w` / 4 B | `0x63b426ac` (file `0x57c6ac`; CODE/restored) | `r3` 0..6 (scale 4); Same dominating byte load and cmp r3,#6 / BHI guard as the adjacent lookups, so 0..6. Evidence: `0x63b426ae` (file `0x57c6ae`; CODE/restored), `0x63b426b2` (file `0x57c6b2`; CODE/restored), `0x63b426b4` (file `0x57c6b4`; CODE/restored). Max EA `0x63e45680` (file `0x87f680`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 15 | `0x63e45614` (file `0x87f614`; DATA/persistent) | `0x63b426ca` (file `0x57c6ca`; CODE/restored) | `ldr.w` / 4 B | `0x63b426ac` (file `0x57c6ac`; CODE/restored) | `r3` 0..6 (scale 4); Same dominating byte load and cmp r3,#6 / BHI guard as the adjacent lookups, so 0..6. Evidence: `0x63b426ae` (file `0x57c6ae`; CODE/restored), `0x63b426b2` (file `0x57c6b2`; CODE/restored), `0x63b426b4` (file `0x57c6b4`; CODE/restored). Max EA `0x63e4562c` (file `0x87f62c`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 16 | `0x63e45630` (file `0x87f630`; DATA/persistent) | `0x63b426d2` (file `0x57c6d2`; CODE/restored) | `ldr.w` / 4 B | `0x63b426ac` (file `0x57c6ac`; CODE/restored) | `r3` 0..6 (scale 4); Same dominating byte load and cmp r3,#6 / BHI guard as the adjacent lookup, so 0..6. Evidence: `0x63b426ae` (file `0x57c6ae`; CODE/restored), `0x63b426b2` (file `0x57c6b2`; CODE/restored), `0x63b426b4` (file `0x57c6b4`; CODE/restored). Max EA `0x63e45648` (file `0x87f648`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 17 | `0x63e45694` (file `0x87f694`; DATA/persistent) | `0x63b429be` (file `0x57c9be`; CODE/restored) | `ldr.w` / 4 B | `0x63b42990` (file `0x57c990`; CODE/restored) | `r2` 0..3 (scale 4); UXTB r2 then cmp r2,#3 / BHI returns 4; lookup index is 0..3. Evidence: `0x63b429ae` (file `0x57c9ae`; CODE/restored), `0x63b429b0` (file `0x57c9b0`; CODE/restored), `0x63b429b2` (file `0x57c9b2`; CODE/restored). Max EA `0x63e456a0` (file `0x87f6a0`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 18 | `0x63e456bc` (file `0x87f6bc`; DATA/persistent) | `0x63b4d7f8` (file `0x5877f8`; CODE/restored) | `ldr.w` / 4 B | `0x63b4d758` (file `0x587758`; CODE/restored) | `r3` 0..5 (scale 4); subs r3,#9; UXTB; cmp r3,#5 / BHI selects fallback; lookup index is 0..5. Evidence: `0x63b4d7dc` (file `0x5877dc`; CODE/restored), `0x63b4d7de` (file `0x5877de`; CODE/restored), `0x63b4d7e0` (file `0x5877e0`; CODE/restored), `0x63b4d7e8` (file `0x5877e8`; CODE/restored). Max EA `0x63e456d0` (file `0x87f6d0`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 19 | `0x63e456a4` (file `0x87f6a4`; DATA/persistent) | `0x63b4d7fe` (file `0x5877fe`; CODE/restored) | `ldr.w` / 4 B | `0x63b4d758` (file `0x587758`; CODE/restored) | `r3` 0..5 (scale 4); Same dominating computed selector r3 and cmp r3,#5 / BHI guard; index 0..5. Evidence: `0x63b4d7dc` (file `0x5877dc`; CODE/restored), `0x63b4d7de` (file `0x5877de`; CODE/restored), `0x63b4d7e0` (file `0x5877e0`; CODE/restored), `0x63b4d7e8` (file `0x5877e8`; CODE/restored). Max EA `0x63e456b8` (file `0x87f6b8`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 20 | `0x63e456d4` (file `0x87f6d4`; DATA/persistent) | `0x63b4f05a` (file `0x58905a`; CODE/restored) | `ldr.w` / 4 B | `0x63b4f050` (file `0x589050`; CODE/restored) | `r1` 0..6 (scale 4); cmp r1,#6 / BHI goes to the fallback before the four lookups; index r1 is 0..6. Evidence: `0x63b4f050` (file `0x589050`; CODE/restored), `0x63b4f054` (file `0x589054`; CODE/restored). Max EA `0x63e456ec` (file `0x87f6ec`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 21 | `0x63e456f0` (file `0x87f6f0`; DATA/persistent) | `0x63b4f062` (file `0x589062`; CODE/restored) | `ldr.w` / 4 B | `0x63b4f050` (file `0x589050`; CODE/restored) | `r1` 0..6 (scale 4); Same dominating cmp r1,#6 / BHI guard; index r1 is 0..6. Evidence: `0x63b4f050` (file `0x589050`; CODE/restored), `0x63b4f054` (file `0x589054`; CODE/restored). Max EA `0x63e45708` (file `0x87f708`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 22 | `0x63e4570c` (file `0x87f70c`; DATA/persistent) | `0x63b4f06a` (file `0x58906a`; CODE/restored) | `ldr.w` / 4 B | `0x63b4f050` (file `0x589050`; CODE/restored) | `r1` 0..6 (scale 4); Same dominating cmp r1,#6 / BHI guard; index r1 is 0..6. Evidence: `0x63b4f050` (file `0x589050`; CODE/restored), `0x63b4f054` (file `0x589054`; CODE/restored). Max EA `0x63e45724` (file `0x87f724`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 23 | `0x63e45728` (file `0x87f728`; DATA/persistent) | `0x63b4f072` (file `0x589072`; CODE/restored) | `ldr.w` / 4 B | `0x63b4f050` (file `0x589050`; CODE/restored) | `r1` 0..6 (scale 4); Same dominating cmp r1,#6 / BHI guard; index r1 is 0..6. Evidence: `0x63b4f050` (file `0x589050`; CODE/restored), `0x63b4f054` (file `0x589054`; CODE/restored). Max EA `0x63e45740` (file `0x87f740`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 24 | `0x63e45744` (file `0x87f744`; DATA/persistent) | `0x63b50078` (file `0x58a078`; CODE/restored) | `ldr.w` / 4 B | `0x63b5000c` (file `0x58a00c`; CODE/restored) | `r0` 0..1 (scale 4); This table arm is reached only for r0=0 or 1: cmp #2 at 0x5004e, BNE to 0x50072, then BHI skips values >2; the ==2 arm calls out and returns. Evidence: `0x63b5004e` (file `0x58a04e`; CODE/restored), `0x63b50052` (file `0x58a052`; CODE/restored), `0x63b50072` (file `0x58a072`; CODE/restored). Max EA `0x63e45748` (file `0x87f748`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 25 | `0x63e45768` (file `0x87f768`; DATA/persistent) | `0x63b51da8` (file `0x58bda8`; CODE/restored) | `ldr.w` / 4 B | `0x63b51d8c` (file `0x58bd8c`; CODE/restored) | `r4`: no useful upper bound in the owning CFG. r4 copies parameter r0; cmp r0,#3 only gates a logging call and does not cap the lookup index. Evidence: `0x63b51d8c` (file `0x58bd8c`; CODE/restored), `0x63b51d8e` (file `0x58bd8e`; CODE/restored), `0x63b51da8` (file `0x58bda8`; CODE/restored). | c — unbounded |
+| 26 | `0x63e45750` (file `0x87f750`; DATA/persistent) | `0x63b51dec` (file `0x58bdec`; CODE/restored) | `ldr.w` / 4 B | `0x63b51dcc` (file `0x58bdcc`; CODE/restored) | `r4`: no useful upper bound in the owning CFG. r4 copies parameter r0; cmp r0,#3 gates a logging call only; no upper bound before the stride-8 lookup. Evidence: `0x63b51dcc` (file `0x58bdcc`; CODE/restored), `0x63b51dce` (file `0x58bdce`; CODE/restored), `0x63b51dec` (file `0x58bdec`; CODE/restored). | c — unbounded |
+| 27 | `0x63e45750` (file `0x87f750`; DATA/persistent) | `0x63b51e2e` (file `0x58be2e`; CODE/restored) | `ldr.w` / 4 B | `0x63b51e20` (file `0x58be20`; CODE/restored) | `r4`: no useful upper bound in the owning CFG. r4 copies parameter r0; cmp r0,#3 gates a logging call only; no upper bound before the stride-8 lookup. Evidence: `0x63b51e22` (file `0x58be22`; CODE/restored), `0x63b51e2e` (file `0x58be2e`; CODE/restored). | c — unbounded |
+| 28 | `0x63e4578c` (file `0x87f78c`; DATA/persistent) | `0x63b57a98` (file `0x591a98`; CODE/restored) | `ldr.w` / 4 B | `0x63b57a90` (file `0x591a90`; CODE/restored) | `r1`: no useful upper bound in the owning CFG. r1 = r1 + 4*r0 from function parameters; no compare, mask, or loop cap precedes the lookup. Evidence: `0x63b57a92` (file `0x591a92`; CODE/restored), `0x63b57a98` (file `0x591a98`; CODE/restored). | c — unbounded |
+| 29 | `0x63e457fc` (file `0x87f7fc`; DATA/persistent) | `0x63b6239e` (file `0x59c39e`; CODE/restored) | `ldr.w` / 4 B | `0x63b6236c` (file `0x59c36c`; CODE/restored) | `r1` 0..1 (scale 4); r1 is loaded from [r8+0x1d0c], then decremented by 9; cmp r1,#1 / BHI bypasses this lookup, so index 0..1. Evidence: `0x63b6238c` (file `0x59c38c`; CODE/restored), `0x63b62390` (file `0x59c390`; CODE/restored), `0x63b62392` (file `0x59c392`; CODE/restored), `0x63b62396` (file `0x59c396`; CODE/restored). Max EA `0x63e45800` (file `0x87f800`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 30 | `0x63e457f0` (file `0x87f7f0`; DATA/persistent) | `0x63b627d2` (file `0x59c7d2`; CODE/restored) | `ldr.w` / 4 B | `0x63b6236c` (file `0x59c36c`; CODE/restored) | `r6`: no useful upper bound in the owning CFG. r6 has a full-word table-load path and an LDRH [object+0x1cc] path; later CMPs test only equality to 1/2 and permit other values to fall through to these table lookups. No upper bound. Evidence: `0x63b6239e` (file `0x59c39e`; CODE/restored), `0x63b623b2` (file `0x59c3b2`; CODE/restored), `0x63b623de` (file `0x59c3de`; CODE/restored), `0x63b62422` (file `0x59c422`; CODE/restored), `0x63b627d2` (file `0x59c7d2`; CODE/restored). | c — unbounded |
+| 31 | `0x63e457e4` (file `0x87f7e4`; DATA/persistent) | `0x63b627dc` (file `0x59c7dc`; CODE/restored) | `ldr.w` / 4 B | `0x63b6236c` (file `0x59c36c`; CODE/restored) | `r6`: no useful upper bound in the owning CFG. Same r6 value as adjacent lookups: full-word table-load or LDRH source; equality tests 1/2 do not bound it before this lookup. Evidence: `0x63b6239e` (file `0x59c39e`; CODE/restored), `0x63b623b2` (file `0x59c3b2`; CODE/restored), `0x63b623de` (file `0x59c3de`; CODE/restored), `0x63b62422` (file `0x59c422`; CODE/restored), `0x63b627dc` (file `0x59c7dc`; CODE/restored). | c — unbounded |
+| 32 | `0x63e457d8` (file `0x87f7d8`; DATA/persistent) | `0x63b627e6` (file `0x59c7e6`; CODE/restored) | `ldr.w` / 4 B | `0x63b6236c` (file `0x59c36c`; CODE/restored) | `r6`: no useful upper bound in the owning CFG. Same r6 value as adjacent lookups: full-word table-load or LDRH source; equality tests 1/2 do not bound it before this lookup. Evidence: `0x63b6239e` (file `0x59c39e`; CODE/restored), `0x63b623b2` (file `0x59c3b2`; CODE/restored), `0x63b623de` (file `0x59c3de`; CODE/restored), `0x63b62422` (file `0x59c422`; CODE/restored), `0x63b627e6` (file `0x59c7e6`; CODE/restored). | c — unbounded |
+| 33 | `0x63e457cc` (file `0x87f7cc`; DATA/persistent) | `0x63b627f0` (file `0x59c7f0`; CODE/restored) | `ldr.w` / 4 B | `0x63b6236c` (file `0x59c36c`; CODE/restored) | `r6`: no useful upper bound in the owning CFG. Same r6 value as adjacent lookups: full-word table-load or LDRH source; equality tests 1/2 do not bound it before this lookup. Evidence: `0x63b6239e` (file `0x59c39e`; CODE/restored), `0x63b623b2` (file `0x59c3b2`; CODE/restored), `0x63b623de` (file `0x59c3de`; CODE/restored), `0x63b62422` (file `0x59c422`; CODE/restored), `0x63b627f0` (file `0x59c7f0`; CODE/restored). | c — unbounded |
+| 34 | `0x63e45828` (file `0x87f828`; DATA/persistent) | `0x63b6324c` (file `0x59d24c`; CODE/restored) | `ldrh.w` / 2 B | `0x63b62fc4` (file `0x59cfc4`; CODE/restored) | `r2` 0..12 (scale 2); r2 is loaded from [r5+0x3f8], decremented, then cmp r2,#0xc / BHI selects zero fallback; index 0..12. Evidence: `0x63b6323c` (file `0x59d23c`; CODE/restored), `0x63b63240` (file `0x59d240`; CODE/restored), `0x63b63242` (file `0x59d242`; CODE/restored), `0x63b63244` (file `0x59d244`; CODE/restored). Max EA `0x63e45840` (file `0x87f840`; DATA/persistent) (last byte `+0x1`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 35 | `0x63e45b40` (file `0x87fb40`; DATA/persistent) | `0x63b63b82` (file `0x59db82`; CODE/restored) | `ldr.w` / 4 B | `0x63b63b30` (file `0x59db30`; CODE/restored) | `r4` 0..1 (scale 4); cmp r4,#1 / BHI skips the lookup, so index r4 is 0..1. Evidence: `0x63b63b7a` (file `0x59db7a`; CODE/restored), `0x63b63b7c` (file `0x59db7c`; CODE/restored). Max EA `0x63e45b44` (file `0x87fb44`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 36 | `0x63e458f8` (file `0x87f8f8`; DATA/persistent) | `0x63b63cee` (file `0x59dcee`; CODE/restored) | `ldr.w` / 4 B | `0x63b63c9c` (file `0x59dc9c`; CODE/restored) | `r0`: no useful upper bound in the owning CFG. Path requires parameter r0 > 0x1000, but has no upper bound before (3*r0 - 0x2f7f) ASR 8; result can range across the DEV span. Evidence: `0x63b63c9c` (file `0x59dc9c`; CODE/restored), `0x63b63caa` (file `0x59dcaa`; CODE/restored), `0x63b63ce2` (file `0x59dce2`; CODE/restored), `0x63b63ce8` (file `0x59dce8`; CODE/restored), `0x63b63cec` (file `0x59dcec`; CODE/restored). | c — unbounded |
+| 37 | `0x63e459c4` (file `0x87f9c4`; DATA/persistent) | `0x63b63d34` (file `0x59dd34`; CODE/restored) | `ldrh.w` / 2 B | `0x63b63d1c` (file `0x59dd1c`; CODE/restored) | `r0`: no useful upper bound in the owning CFG. r0 < 0xb00 maps to 0, but the other arm has no upper input bound before ((r0-0xac0) ASR 7)+1; table index unbounded above. Evidence: `0x63b63d1c` (file `0x59dd1c`; CODE/restored), `0x63b63d22` (file `0x59dd22`; CODE/restored), `0x63b63d24` (file `0x59dd24`; CODE/restored), `0x63b63d28` (file `0x59dd28`; CODE/restored), `0x63b63d2a` (file `0x59dd2a`; CODE/restored). | c — unbounded |
+| 38 | `0x63e45b34` (file `0x87fb34`; DATA/persistent) | `0x63b641e2` (file `0x59e1e2`; CODE/restored) | `ldr.w` / 4 B | `0x63b641d8` (file `0x59e1d8`; CODE/restored) | `r0` 0..2 (scale 4); subs r0,#1; cmp r0,#2 / BHI returns zero; lookup index 0..2. Evidence: `0x63b641d8` (file `0x59e1d8`; CODE/restored), `0x63b641da` (file `0x59e1da`; CODE/restored), `0x63b641dc` (file `0x59e1dc`; CODE/restored). Max EA `0x63e45b3c` (file `0x87fb3c`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 39 | `0x63e45b60` (file `0x87fb60`; DATA/persistent) | `0x63b6664e` (file `0x5a064e`; CODE/restored) | `ldr.w` / 4 B | `0x63b66644` (file `0x5a0644`; CODE/restored) | `r3` 0..42 (scale 8); loop starts r3=0, adds one per pass, and exits when r3==0x2b; load indices are 0..42. Evidence: `0x63b66644` (file `0x5a0644`; CODE/restored), `0x63b6665c` (file `0x5a065c`; CODE/restored), `0x63b6665e` (file `0x5a065e`; CODE/restored), `0x63b66660` (file `0x5a0660`; CODE/restored). Max EA `0x63e45cb0` (file `0x87fcb0`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 40 | `0x63e45b48` (file `0x87fb48`; DATA/persistent) | `0x63b67b88` (file `0x5a1b88`; CODE/restored) | `ldr.w` / 4 B | `0x63b67aac` (file `0x5a1aac`; CODE/restored) | `r2` 0..1 (scale 4); on the load arm, r2 is decremented then cmp r2,#1 / BHI skips; index 0..1. Evidence: `0x63b67b7c` (file `0x5a1b7c`; CODE/restored), `0x63b67b7e` (file `0x5a1b7e`; CODE/restored), `0x63b67b80` (file `0x5a1b80`; CODE/restored). Max EA `0x63e45b4c` (file `0x87fb4c`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 41 | `0x63e45b50` (file `0x87fb50`; DATA/persistent) | `0x63b697dc` (file `0x5a37dc`; CODE/restored) | `ldr.w` / 4 B | `0x63b67aac` (file `0x5a1aac`; CODE/restored) | `r0` 0..3 (scale 4); r0 = (r2 ASR 3) AND 3 before this lookup; index 0..3. Evidence: `0x63b697cc` (file `0x5a37cc`; CODE/restored), `0x63b697ce` (file `0x5a37ce`; CODE/restored), `0x63b697dc` (file `0x5a37dc`; CODE/restored). Max EA `0x63e45b5c` (file `0x87fb5c`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 42 | `0x63e45b60` (file `0x87fb60`; DATA/persistent) | `0x63b6b37a` (file `0x5a537a`; CODE/restored) | `ldr.w` / 4 B | `0x63b69920` (file `0x5a3920`; CODE/restored) | `r2` 0..42 (scale 8); UXTB r2; cmp r2,#0x2a / BHI skips this lookup, so index 0..42. Evidence: `0x63b6b362` (file `0x5a5362`; CODE/restored), `0x63b6b366` (file `0x5a5366`; CODE/restored), `0x63b6b368` (file `0x5a5368`; CODE/restored). Max EA `0x63e45cb0` (file `0x87fcb0`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 43 | `0x63e45cb8` (file `0x87fcb8`; DATA/persistent) | `0x63b6e3f0` (file `0x5a83f0`; CODE/restored) | `ldr.w` / 4 B | `0x63b6c238` (file `0x5a6238`; CODE/restored) | `r0` 0..3 (scale 4); r0 = (r2 ASR 3) AND 3 before this lookup; index 0..3. Evidence: `0x63b6e3de` (file `0x5a83de`; CODE/restored), `0x63b6e3e0` (file `0x5a83e0`; CODE/restored), `0x63b6e3f0` (file `0x5a83f0`; CODE/restored). Max EA `0x63e45cc4` (file `0x87fcc4`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 44 | `0x63e460a8` (file `0x8800a8`; DATA/persistent) | `0x63ba1b50` (file `0x5dbb50`; CODE/restored) | `ldr.w` / 4 B | `0x63ba1b48` (file `0x5dbb48`; CODE/restored) | `r0` 0..2 (scale 4); cmp r0,#2 / BHI falls to the no-table arm; index 0..2. Evidence: `0x63ba1b48` (file `0x5dbb48`; CODE/restored), `0x63ba1b4a` (file `0x5dbb4a`; CODE/restored). Max EA `0x63e460b0` (file `0x8800b0`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 45 | `0x63e45d84` (file `0x87fd84`; DATA/persistent) | `0x63ba1b8e` (file `0x5dbb8e`; CODE/restored) | `ldr.w` / 4 B | `0x63ba1b6c` (file `0x5dbb6c`; CODE/restored) | `r2` 0..47 (scale 4); BIC against sign, SXTB, cmp r2,#0x2f and MOVGE clamp give maximum positive index 47; negatives move below the base. Evidence: `0x63ba1b82` (file `0x5dbb82`; CODE/restored), `0x63ba1b86` (file `0x5dbb86`; CODE/restored), `0x63ba1b88` (file `0x5dbb88`; CODE/restored), `0x63ba1b8c` (file `0x5dbb8c`; CODE/restored). Max EA `0x63e45e40` (file `0x87fe40`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 46 | `0x63e460b4` (file `0x8800b4`; DATA/persistent) | `0x63ba514c` (file `0x5df14c`; CODE/restored) | `ldr.w` / 4 B | `0x63ba3880` (file `0x5dd880`; CODE/restored) | `r2` 0..3 (scale 4); on this arm cmp r2,#3 / BHI skips; index r2 is 0..3. Evidence: `0x63ba5142` (file `0x5df142`; CODE/restored), `0x63ba5144` (file `0x5df144`; CODE/restored). Max EA `0x63e460c0` (file `0x8800c0`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 47 | `0x63e45e44` (file `0x87fe44`; DATA/persistent) | `0x63ba8a46` (file `0x5e2a46`; CODE/restored) | `ldr.w` / 4 B | `0x63ba65fc` (file `0x5e05fc`; CODE/restored) | `r0` 0..255 (scale 4); r0 comes from helper 0x63db9bfe, which returns UXTB(r0); max 255. Evidence: `0x63ba8a36` (file `0x5e2a36`; CODE/restored), `0x63ba8a3a` (file `0x5e2a3a`; CODE/restored), `0x63db9c02` (file `0x7f3c02`; CODE/restored), `0x63db9c0c` (file `0x7f3c0c`; CODE/restored). Max EA `0x63e46240` (file `0x880240`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 48 | `0x63e46a94` (file `0x880a94`; DATA/persistent) | `0x63bb4252` (file `0x5ee252`; CODE/restored) | `ldr.w` / 4 B | `0x63bb41f4` (file `0x5ee1f4`; CODE/restored) | `r2` 0..10 (scale 4); ldrb r2,[r4,#0x1b]; cmp r2,#10 / BHI fallback; index 0..10. Evidence: `0x63bb4248` (file `0x5ee248`; CODE/restored), `0x63bb424a` (file `0x5ee24a`; CODE/restored), `0x63bb424c` (file `0x5ee24c`; CODE/restored). Max EA `0x63e46abc` (file `0x880abc`; DATA/persistent) (last byte `+0x3`), above DEV end `0x63e46970` (file `0x880970`; DATA/persistent). | a — proven non-overlap |
+| 49 | `0x63e45804` (file `0x87f804`; DATA/persistent) | `0x63bbcb7a` (file `0x5f6b7a`; CODE/restored) | `ldrb` / 1 B | `0x63bbcaf8` (file `0x5f6af8`; CODE/restored) | `r3` 0..18 (scale 1); this access arm is entered with r3==0x12 (cmp at 0xcb60 then BNE to other arm); r2 field <=6 guards table selection. Evidence: `0x63bbcb60` (file `0x5f6b60`; CODE/restored), `0x63bbcb62` (file `0x5f6b62`; CODE/restored), `0x63bbcb64` (file `0x5f6b64`; CODE/restored), `0x63bbcb68` (file `0x5f6b68`; CODE/restored), `0x63bbcb6a` (file `0x5f6b6a`; CODE/restored). Max EA `0x63e45816` (file `0x87f816`; DATA/persistent) (last byte `+0x0`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 50 | `0x63e45842` (file `0x87f842`; DATA/persistent) | `0x63bbe3a6` (file `0x5f83a6`; CODE/restored) | `ldrb.w` / 1 B | `0x63bbe368` (file `0x5f8368`; CODE/restored) | `r2` 0..6 (scale 1); cmp r2,#6 / BHI sets sl=0; otherwise the access uses r2=0..6. Evidence: `0x63bbe398` (file `0x5f8398`; CODE/restored), `0x63bbe39c` (file `0x5f839c`; CODE/restored), `0x63bbe39e` (file `0x5f839e`; CODE/restored). Max EA `0x63e45848` (file `0x87f848`; DATA/persistent) (last byte `+0x0`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 51 | `0x63e45849` (file `0x87f849`; DATA/persistent) | `0x63bbed94` (file `0x5f8d94`; CODE/restored) | `ldrb` / 1 B | `0x63bbed58` (file `0x5f8d58`; CODE/restored) | `r1` 0..17 (scale 1); ldrb r1,[r0,#0xac]; cmp r1,#0x11 / BHI skips this lookup; index 0..17. Evidence: `0x63bbed86` (file `0x5f8d86`; CODE/restored), `0x63bbed8a` (file `0x5f8d8a`; CODE/restored), `0x63bbed8c` (file `0x5f8d8c`; CODE/restored). Max EA `0x63e4585a` (file `0x87f85a`; DATA/persistent) (last byte `+0x0`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 52 | `0x63e4585c` (file `0x87f85c`; DATA/persistent) | `0x63bc1ea4` (file `0x5fbea4`; CODE/restored) | `ldr.w` / 4 B | `0x63bc1e58` (file `0x5fbe58`; CODE/restored) | `r2` 0..2 (scale 4); cmp r2,#2 / BHI selects fallback before table lookup; index 0..2. Evidence: `0x63bc1e96` (file `0x5fbe96`; CODE/restored), `0x63bc1e9c` (file `0x5fbe9c`; CODE/restored), `0x63bc1e9e` (file `0x5fbe9e`; CODE/restored). Max EA `0x63e45864` (file `0x87f864`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 53 | `0x63e45868` (file `0x87f868`; DATA/persistent) | `0x63bc8968` (file `0x602968`; CODE/restored) | `ldr.w` / 4 B | `0x63bc8910` (file `0x602910`; CODE/restored) | `r2` 0..35 (scale 4); ldrb r2,[r7,#0xb1c]; cmp r2,#0x23 / BHI skips lookup; index 0..35. Evidence: `0x63bc8950` (file `0x602950`; CODE/restored), `0x63bc8956` (file `0x602956`; CODE/restored), `0x63bc8962` (file `0x602962`; CODE/restored). Max EA `0x63e458f4` (file `0x87f8f4`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+| 54 | `0x63e45fdc` (file `0x87ffdc`; DATA/persistent) | `0x63bd16ac` (file `0x60b6ac`; CODE/restored) | `ldr.w` / 4 B | `0x63bd1268` (file `0x60b268`; CODE/restored) | `r0` 0..50 (scale 4); r1 is set to 0x32 before helper 0x63d93714; helper returns min(input, r1), hence r0 0..50. Evidence: `0x63bd16a2` (file `0x60b6a2`; CODE/restored), `0x63bd16a4` (file `0x60b6a4`; CODE/restored), `0x63d93714` (file `0x7cd714`; CODE/restored), `0x63d93718` (file `0x7cd718`; CODE/restored). Max EA `0x63e460a4` (file `0x8800a4`; DATA/persistent) (last byte `+0x3`), below DEV delimiter `0x63e46564` (file `0x880564`; DATA/persistent). | a — proven non-overlap |
+counts 33 21 0
+
+##### Track A2 — MMIO base-plus-offset stores
+
+The only literal-pool load that forms `0xF3015000` (MMIO; file offset N/A; test18 N/A) is at
+`0x63A57230` (file `0x491230`; CODE/restored), with pool word at `0x63A57250` (file `0x491250`;
+CODE/restored). I decoded the entire owning 30-byte stub directly from the image. The listing is
+keyed by file offset; each offset is a CODE/restored byte range. MMIO operands in its comments
+have no firmware file offset and test18 is N/A.
+
+```text
+file 0x491230  ldr   r3, [pc, #0x1c]
+file 0x491232  movs  r2, #1
+file 0x491234  str   r2, [r3]                 ; 0xF3015000 + 0
+file 0x491236  movw  r3, #0xffff
+file 0x49123a  ldr   r2, [pc, #0x18]
+file 0x49123c  str   r3, [r2]                 ; 0xF3000338 + 0
+file 0x49123e  ldr   r2, [pc, #0x18]
+file 0x491240  str   r3, [r2]                 ; 0xF3010304 + 0
+file 0x491242  adds  r2, #0x40
+file 0x491244  str   r3, [r2]                 ; 0xF3010304 + 0x40 = 0xF3010344
+file 0x491246  movs  r2, #2
+file 0x491248  ldr   r3, [pc, #0x10]
+file 0x49124a  str   r2, [r3]                 ; 0xF500E000 + 0
+file 0x49124c  bx    lr
+```
+
+The four pool fields, in PC-relative load-use order, are 4-byte unsigned words, little-endian:
+
+| Pool slot VA (file; test18) | u32 LE value | Bytes | Use |
+|---|---|---|---|
+| `0x63A57250` (file `0x491250`; CODE/restored) | `0xF3015000` (MMIO; file offset N/A; test18 N/A) | `00 50 01 F3` | store at file `0x491234`, offset `+0` |
+| `0x63A57254` (file `0x491254`; CODE/restored) | `0xF3000338` (MMIO; file offset N/A; test18 N/A) | `38 03 00 F3` | store at file `0x49123C`, offset `+0` |
+| `0x63A57258` (file `0x491258`; CODE/restored) | `0xF3010304` (MMIO; file offset N/A; test18 N/A) | `04 03 01 F3` | stores at file `0x491240` and `0x491244`, offsets `+0`, then `+0x40` |
+| `0x63A5725C` (file `0x49125C`; CODE/restored) | `0xF500E000` (MMIO; file offset N/A; test18 N/A) | `00 E0 00 F5` | store at file `0x49124A`, offset `+0` |
+
+The pool is four sequential `u32` values at `+0`, `+4`, `+8`, and `+0xC`; each is little-endian. It
+is literal-pool data, not a firmware structure. In particular, the only formed
+`0xF3015000` (MMIO; file offset N/A; test18 N/A) base is accessed at offset `+0`. This **falsifies
+at this site** the Thumb-2 `[rB,#imm12]` path from that base to the DEV device interval
+`0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A;
+test18 N/A), whose deltas would be `+0xA00..+0xBA4`. The measured stub contains no such offset.
+
+I then followed concrete F301-range values through literal loads, MOVW/MOVT, statically readable
+global/GOT words, register copies, immediate address arithmetic, and direct-call argument seeds.
+This found 11 unique store instructions through traceable F301-range bases. The report table uses
+field order: instruction site, opcode and access width, source base plus displacement/index, and
+all effective addresses. It is not a binary record. All code sites are CODE/restored. Every
+hardware address below is MMIO with file offset N/A and test18 N/A.
+
+| Store site VA (file; test18) | Opcode / width | Traceable base and index | Effective address(es) and DEV-span result |
+|---|---:|---|---|
+| `0x63A57234` (file `0x491234`; CODE/restored) | `str` / 4 B | `0xF3015000` (MMIO; file offset N/A; test18 N/A) `+0` | `0xF3015000` (MMIO; file offset N/A; test18 N/A), outside DEV interval |
+| `0x63A57240` (file `0x491240`; CODE/restored) | `str` / 4 B | `0xF3010304` (MMIO; file offset N/A; test18 N/A) `+0` | `0xF3010304` (MMIO; file offset N/A; test18 N/A), outside DEV interval |
+| `0x63A57244` (file `0x491244`; CODE/restored) | `str` / 4 B | `0xF3010304` (MMIO; file offset N/A; test18 N/A) `+0x40` | `0xF3010344` (MMIO; file offset N/A; test18 N/A), outside DEV interval |
+| `0x63B0E13A` (file `0x54813A`; CODE/restored) | `str` / 4 B | `0xF3015E00` (MMIO; file offset N/A; test18 N/A) `+0` | `0xF3015E00` (MMIO; file offset N/A; test18 N/A), above DEV interval |
+| `0x63B0E352` (file `0x548352`; CODE/restored) | `str` / 4 B | helper base from the eight wrapper call contexts below; `r4` loop index is 0 then 4 | `0xF3015E1C`, `0xF3015E20`, `0xF3015E24`, `0xF3015E28`, `0xF3015E2C`, `0xF3015E30`, `0xF3015E34`, `0xF3015E38` (each MMIO; file offset N/A; test18 N/A), all above DEV interval |
+| `0x63B0E37A` (file `0x54837A`; CODE/restored) | `str` / 4 B | `0xF3015E00` (MMIO; file offset N/A; test18 N/A) `+4` | `0xF3015E04` (MMIO; file offset N/A; test18 N/A), above DEV interval |
+| `0x63B0E388` (file `0x548388`; CODE/restored) | `str` / 4 B | `0xF3015E00` (MMIO; file offset N/A; test18 N/A) `+8` | `0xF3015E08` (MMIO; file offset N/A; test18 N/A), above DEV interval |
+| `0x63B0E3A6` (file `0x5483A6`; CODE/restored) | `str` / 4 B | `0xF3015E00` (MMIO; file offset N/A; test18 N/A) `+0x10` | `0xF3015E10` (MMIO; file offset N/A; test18 N/A), above DEV interval |
+| `0x63B0E3B4` (file `0x5483B4`; CODE/restored) | `str` / 4 B | `0xF3015E00` (MMIO; file offset N/A; test18 N/A) `+0x14` | `0xF3015E14` (MMIO; file offset N/A; test18 N/A), above DEV interval |
+| `0x63B0E3C2` (file `0x5483C2`; CODE/restored) | `str` / 4 B | `0xF3015E00` (MMIO; file offset N/A; test18 N/A) `+0xC` | `0xF3015E0C` (MMIO; file offset N/A; test18 N/A), above DEV interval |
+| `0x63B0E3D0` (file `0x5483D0`; CODE/restored) | `str` / 4 B | `0xF3015E00` (MMIO; file offset N/A; test18 N/A) `+0x18` | `0xF3015E18` (MMIO; file offset N/A; test18 N/A), above DEV interval |
+
+The `0x63B0E352` (file `0x548352`; CODE/restored) helper's four base arguments are loaded and
+passed at these wrapper instructions (all code addresses are CODE/restored): in owner
+`0x63B0E3E8` (file `0x5483E8`), loads at `0x63B0E428` (file `0x548428`),
+`0x63B0E432` (file `0x548432`), `0x63B0E43A` (file `0x54843A`), and
+`0x63B0E440` (file `0x548440`) pass, respectively,
+`0xF3015E1C`, `0xF3015E24`, `0xF3015E2C`, and `0xF3015E34` (each MMIO; file offset N/A;
+test18 N/A) to calls at `0x63B0E42A` (file `0x54842A`), `0x63B0E434` (file `0x548434`),
+`0x63B0E43C` (file `0x54843C`), and `0x63B0E446` (file `0x548446`). The second wrapper
+owner is `0x63B0E470` (file `0x548470`); literal loads at `0x63B0E506` (file `0x548506`),
+`0x63B0E516` (file `0x548516`), `0x63B0E51E` (file `0x54851E`), and
+`0x63B0E524` (file `0x548524`) pass the same four bases to calls at `0x63B0E50E`
+(file `0x54850E`), `0x63B0E518` (file `0x548518`), `0x63B0E520` (file `0x548520`), and
+`0x63B0E52A` (file `0x54852A`). In the helper, `r4` starts at 0, increments by 4, and exits
+when it reaches 8. This establishes the eight listed effective addresses; none lands in the DEV
+interval.
+
+The wrapper and helper instructions were decoded directly from the file. This report table's
+field order is literal-load site, pool slot, MMIO base argument, and helper call site; pool slots
+are 4-byte u32 little-endian words. Code and pool addresses are CODE/restored; each MMIO value
+has no file offset and test18 is N/A.
+
+| Load site VA (file; test18) | Pool slot VA (file; test18) | MMIO value | Call site VA (file; test18) |
+|---|---|---|---|
+| `0x63B0E428` (file `0x548428`; CODE/restored) | `0x63B0E458` (file `0x548458`; CODE/restored) | `0xF3015E1C` (MMIO; file offset N/A; test18 N/A) | `0x63B0E42A` (file `0x54842A`; CODE/restored) |
+| `0x63B0E432` (file `0x548432`; CODE/restored) | `0x63B0E45C` (file `0x54845C`; CODE/restored) | `0xF3015E24` (MMIO; file offset N/A; test18 N/A) | `0x63B0E434` (file `0x548434`; CODE/restored) |
+| `0x63B0E43A` (file `0x54843A`; CODE/restored) | `0x63B0E460` (file `0x548460`; CODE/restored) | `0xF3015E2C` (MMIO; file offset N/A; test18 N/A) | `0x63B0E43C` (file `0x54843C`; CODE/restored) |
+| `0x63B0E440` (file `0x548440`; CODE/restored) | `0x63B0E464` (file `0x548464`; CODE/restored) | `0xF3015E34` (MMIO; file offset N/A; test18 N/A) | `0x63B0E446` (file `0x548446`; CODE/restored) |
+| `0x63B0E506` (file `0x548506`; CODE/restored) | `0x63B0E53C` (file `0x54853C`; CODE/restored) | `0xF3015E1C` (MMIO; file offset N/A; test18 N/A) | `0x63B0E50E` (file `0x54850E`; CODE/restored) |
+| `0x63B0E516` (file `0x548516`; CODE/restored) | `0x63B0E540` (file `0x548540`; CODE/restored) | `0xF3015E24` (MMIO; file offset N/A; test18 N/A) | `0x63B0E518` (file `0x548518`; CODE/restored) |
+| `0x63B0E51E` (file `0x54851E`; CODE/restored) | `0x63B0E544` (file `0x548544`; CODE/restored) | `0xF3015E2C` (MMIO; file offset N/A; test18 N/A) | `0x63B0E520` (file `0x548520`; CODE/restored) |
+| `0x63B0E524` (file `0x548524`; CODE/restored) | `0x63B0E548` (file `0x548548`; CODE/restored) | `0xF3015E34` (MMIO; file offset N/A; test18 N/A) | `0x63B0E52A` (file `0x54852A`; CODE/restored) |
+
+```text
+owner 0x63B0E3E8 (file 0x5483E8; CODE/restored), wrapper call windows
+file 0x548428  ldr  r0, [pc, #0x2c]           ; pool file 0x548458
+file 0x54842A  bl   #file 0x548330
+file 0x548432  ldr  r0, [pc, #0x28]           ; pool file 0x54845C
+file 0x548434  bl   #file 0x548330
+file 0x54843A  ldr  r0, [pc, #0x24]           ; pool file 0x548460
+file 0x54843C  bl   #file 0x548330
+file 0x548440  ldr  r0, [pc, #0x20]           ; pool file 0x548464
+file 0x548446  bl   #file 0x548330
+
+owner 0x63B0E470 (file 0x548470; CODE/restored), wrapper call windows
+file 0x548506  ldr  r0, [pc, #0x34]           ; pool file 0x54853C
+file 0x54850E  bl   #file 0x548330
+file 0x548516  ldr  r0, [pc, #0x28]           ; pool file 0x548540
+file 0x548518  bl   #file 0x548330
+file 0x54851E  ldr  r0, [pc, #0x24]           ; pool file 0x548544
+file 0x548520  bl   #file 0x548330
+file 0x548524  ldr  r0, [pc, #0x20]           ; pool file 0x548548
+file 0x54852A  bl   #file 0x548330
+
+owner 0x63B0E330 (file 0x548330; CODE/restored), size 0x34
+file 0x548330  ldr    r3, [pc, #0x30]
+file 0x548332  push   {r4, r5, r6, r7, lr}
+file 0x548334  add    r3, pc
+file 0x548336  movs   r4, #0
+file 0x548338  b      #file 0x54835C
+file 0x54833A  ldr    r6, [pc, #0x2c]
+file 0x54833C  ldr    r7, [r3, r6]
+file 0x54833E  ldrb   r6, [r1, r2]
+file 0x548340  ldrb   r7, [r7, r6]
+file 0x548342  lsls   r6, r2, #3
+file 0x548344  adds   r2, #1
+file 0x548346  lsls.w r6, r7, r6
+file 0x54834A  cmp    r2, #4
+file 0x54834C  orr.w  r5, r5, r6
+file 0x548350  bne    #file 0x54833A
+file 0x548352  str    r5, [r0, r4]
+file 0x548354  adds   r4, #4
+file 0x548356  adds   r1, #4
+file 0x548358  cmp    r4, #8
+file 0x54835A  beq    #file 0x548362
+file 0x54835C  movs   r2, #0
+file 0x54835E  mov    r5, r2
+file 0x548360  b      #file 0x54833A
+file 0x548362  pop    {r4, r5, r6, r7, pc}
+```
+
+The search included `str`, `strb`, `strh`, `strd`, `stm`/`stmia`/`stmdb` forms and register-indexed
+memory operands. No other F301-range store base was resolved. The non-pool struct-field path is
+the DEV map itself. A direct little-endian `{u16 descriptor_id, u16 width_bytes, u32 device_addr}`
+parse remeasured 128 rows between the zero delimiter at `0x63E46564` (file `0x880564`;
+DATA/persistent) and the row sequence starting at `0x63E4656C` (file `0x88056C`;
+DATA/persistent); the final row begins at `0x63E46964` (file `0x880964`; DATA/persistent) and
+the next zero delimiter begins at `0x63E4696C` (file `0x88096C`; DATA/persistent). The first
+record is `{id=0x0FD9, width=1, device_addr=0xF3015A00}` and the last is
+`{id=0x1058, width=4, device_addr=0xF3015BA4}`; each device address is MMIO (file offset N/A;
+test18 N/A). This confirms the table record schema above, without drawing on the A6400 donor.
+
+Rerunning `picxref.py owners 0x63E4656C` found one base formation: function `0x63BB2E74`
+(file `0x5ECE74`; CODE/restored) forms the table at `0x63BB33E2` (file `0x5ED3E2`;
+CODE/restored), then calls its selected callback indirectly at `0x63BB33E4` (file `0x5ED3E4`;
+CODE/restored). The mode-1 call from `0x63BB41F4` (file `0x5EE1F4`; CODE/restored) enters
+`0x63BB2E74` at `0x63BB42BC` (file `0x5EE2BC`; CODE/restored) with `r0=1`. That branch loads
+the callback literal at `0x63BB2EA0` (file `0x5ECEA0`; CODE/restored) and the following PC add
+uses the 4-byte little-endian word `0x000012C1` (bytes `C1 12 00 00`) and resolves to Thumb
+pointer `0x63BB4159` (file `0x5EE159`; CODE/restored), the function at
+`0x63BB4158` (file `0x5EE158`; CODE/restored). The callback walks the 8-byte rows and formats
+them into a separate output buffer. Its stores use the output cursor; it copies row bytes and
+does not dereference `device_addr` as a store base. It checks the width at row `+2` and advances
+by 8 bytes.
+
+The callback body at `0x63BB4158` (file `0x5EE158`; CODE/restored) confirms that distinction:
+it saves the entry table pointer in `fp`, forms a row pointer in `sl`, reads the width with
+`ldrb.w [sl,#2]`, and copies bytes from `[fp,r6]` into output positions based on `r4`; `r6`
+advances by 8. The stores at file `0x5EE194`, `0x5EE1B0`, `0x5EE1B8`, `0x5EE1C0`, `0x5EE1C8`,
+and `0x5EE1DC` use output cursor registers. The table's device-address word is data being
+serialized, not a destination pointer for any of these stores.
+
+```text
+owner 0x63BB4158 (file 0x5EE158; CODE/restored)
+file 0x5EE15C  mov    fp, r0
+file 0x5EE166  add.w  sl, fp, r6
+file 0x5EE16A  ldrb.w r3, [sl, #2]            ; row width
+file 0x5EE17A  mov    r0, r4
+file 0x5EE18C  bl     #file 0x50E8CC           ; format/copy helper
+file 0x5EE1B2  ldrb.w r3, [sl, #1]
+file 0x5EE1B8  strb   r3, [r4, #2]
+file 0x5EE1BA  ldrb.w r3, [fp, r6]
+file 0x5EE1C0  strb   r3, [r4, #3]
+file 0x5EE1C2  ldr    r3, [r5]
+file 0x5EE1C8  str.w  r8, [r5]
+file 0x5EE1D2  bl     #file 0x50E8CC
+file 0x5EE1DC  str    r0, [r5]
+file 0x5EE1E0  adds   r4, #5
+file 0x5EE1E2  b      #file 0x5EE166
+```
+
+A raw GOT scan of `0x647538B4`
+(file `0x118D8B4`; DATA/persistent) through `0x6475E578` (file `0x1198578`; DATA/persistent)
+found no F301-range word at either 2-byte or 4-byte alignment. The tracked call-argument propagation
+found no additional store bases. This is the measured static-image result; arbitrary runtime
+pointers not represented by a fixed image value are not assigned an address by this scan.
+
+##### Track A3 — The closest measured MMIO neighbours
+
+All addresses in this subsection that start with `0xF3` are MMIO (file offset N/A; test18 N/A).
+The report fields are cluster/site, literal pool source, operation shown by the disassembly, and
+image-based relation to YC/luma. They are not binary structure fields. Literal-pool words are
+4-byte little-endian values; memory operation widths are given in the text.
+
+**`0xF3015E00` group.** Literal loads at `0x63B0E128` (file `0x548128`; CODE/restored),
+`0x63B0E372` (file `0x548372`; CODE/restored), and `0x63B0E39E` (file `0x54839E`;
+CODE/restored) resolve to `0xF3015E00` (MMIO; file offset N/A; test18 N/A). Pool words are at
+`0x63B0E140` (file `0x548140`; CODE/restored), `0x63B0E38C` (file `0x54838C`;
+CODE/restored), and `0x63B0E3D4` (file `0x5483D4`; CODE/restored), each containing `00 5E 01 F3`
+(u32 LE). The disassembly, keyed by file offset, shows:
+
+```text
+owner 0x63B0E128 (file 0x548128; CODE/restored), size 0x16
+file 0x548128  ldr   r3, [pc, #0x14]           ; literal = 0xF3015E00 (MMIO; file offset N/A; test18 N/A)
+file 0x54812A  cbnz  r0, #file 0x548134
+file 0x54812C  ldr   r2, [r3]
+file 0x54812E  bfi   r2, r0, #0x10, #1
+file 0x548132  b     #file 0x54813A
+file 0x548134  ldr   r2, [r3]
+file 0x548136  orr   r2, r2, #0x10000
+file 0x54813A  str   r2, [r3]
+file 0x54813C  bx    lr
+
+owner 0x63B0E36C (file 0x54836C; CODE/restored), size 0x20
+file 0x548372  ldr   r3, [pc, #0x18]           ; literal = 0xF3015E00 (MMIO; file offset N/A; test18 N/A)
+file 0x548374  ldr   r2, [r3, #4]
+file 0x548376  bfi   r2, r1, #0, #0xD
+file 0x54837A  str   r2, [r3, #4]
+file 0x548382  ldr   r2, [r3, #8]
+file 0x548384  bfi   r2, r1, #0, #0xD
+file 0x548388  str   r2, [r3, #8]
+file 0x54838A  bx    lr
+
+owner 0x63B0E398 (file 0x548398; CODE/restored), size 0x3C
+file 0x54839E  ldr   r3, [pc, #0x34]           ; literal = 0xF3015E00 (MMIO; file offset N/A; test18 N/A)
+file 0x5483A0  ldr   r2, [r3, #0x10]
+file 0x5483A2  bfi   r2, r1, #0, #8
+file 0x5483A6  str   r2, [r3, #0x10]
+file 0x5483AE  ldr   r2, [r3, #0x14]
+file 0x5483B0  bfi   r2, r1, #0, #5
+file 0x5483B4  str   r2, [r3, #0x14]
+file 0x5483BC  ldr   r2, [r3, #0xC]
+file 0x5483BE  bfi   r2, r1, #0, #5
+file 0x5483C2  str   r2, [r3, #0xC]
+file 0x5483CA  ldr   r2, [r3, #0x18]
+file 0x5483CC  bfi   r2, r1, #0, #7
+file 0x5483D0  str   r2, [r3, #0x18]
+file 0x5483D2  bx    lr
+```
+
+The group performs word-sized read/modify/write operations over offsets `0`, `4`, `8`, `0xC`,
+`0x10`, `0x14`, and `0x18`. The two wrappers and helper at `0x63B0E330` (file `0x548330`;
+CODE/restored) use four fixed bases and a two-pass loop as detailed above. This is an unlabelled
+peripheral register group. The image does not connect it to the DEV map or a YC/luma setup path;
+the audit classifies it as unrelated to the measured YC/luma block based on that missing code
+path, an inference rather than a decoded hardware name. The peripheral's exact name remains
+unknown.
+
+**`0xF3014A00` and `0xF3014A0C` reads.** At `0x6397CD98` (file `0x3B6D98`; CODE/restored),
+the literal pool at `0x6397CE14` (file `0x3B6E14`; CODE/restored) contains `0xF3014A00` (MMIO;
+file offset N/A; test18 N/A); the next instruction at file `0x3B6D9A` reads `[r3]`, then the code
+passes values to helper `0x6396ABC0` (file `0x3A4BC0`; CODE/restored). At
+`0x6397CEA6` (file `0x3B6EA6`; CODE/restored), the pool word at `0x6397CF28`
+(file `0x3B6F28`; CODE/restored) is `0xF3014A0C` (MMIO; file offset N/A; test18 N/A); the
+instruction at file `0x3B6EAA` reads `[r3]` and the value is forwarded to the same helper. These
+are read/serialization paths, not stores into the 4A block. The unlabelled 4A registers are not
+shown as YC/luma registers in the image, so they are classified as unrelated to the measured
+YC/luma block based on that code path, an inference rather than a decoded hardware name.
+
+The literal index agrees in raw and CFG modes for these clusters. `0xF3014A00` (MMIO; file
+offset N/A; test18 N/A) has two load sites: `0x6397CD98` (file `0x3B6D98`; CODE/restored) and
+`0x6397CEB0` (file `0x3B6EB0`; CODE/restored). `0xF3014A0C` (MMIO; file offset N/A; test18 N/A)
+also has two: `0x6397CD8E` (file `0x3B6D8E`; CODE/restored) and `0x6397CEA6` (file `0x3B6EA6`;
+CODE/restored). For the 5E cluster, `0xF3015E00` has the three sites listed above, and the
+wrapper table records two sites apiece for `0xF3015E1C`, `0xF3015E24`, `0xF3015E2C`, and
+`0xF3015E34`; each value is MMIO (file offset N/A; test18 N/A). These are literal-load counts,
+not counts of unique register operations.
+
+##### Track B — CFG-span literal map and corrected negatives
+
+`litmap.py` now offers `--mode cfg`, which calls `structural_map.trace_cfg_lite` and deduplicates
+instruction addresses per function; `--mode raw` retains the old recorded-extent scan for
+comparison. Its selftest retains all 14 positive literal controls and also checks that CFG mode
+recovers all 14. The outputs below are counted from `av-cam.bin`; table columns are mode,
+`total_loads`, distinct u32 literal values, and distinct pool slots (little-endian 32-bit words).
+These are scan metrics, not binary table fields.
+
+| Mode | total_loads | distinct_values | distinct_pool_slots |
+|---|---:|---:|---:|
+| raw recorded extents | 163,693 | 125,396 | 156,077 |
+| CFG spans | 168,452 | 129,108 | 160,672 |
+| CFG minus raw | +4,759 | +3,712 | +4,595 |
+
+For the inclusive MMIO literal-value interval `0xF3000000` (MMIO; file offset N/A; test18 N/A)
+through `0xF3020000` (MMIO; file offset N/A; test18 N/A), raw mode has 118 distinct values and
+163 load sites; CFG mode has 146 distinct values and 203 sites. The Wave 31b seed's 118-value
+count is therefore **reverified for raw mode**; the corrected CFG index has 146. In the inclusive
+subrange `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file
+offset N/A; test18 N/A), both modes have zero values and zero sites. The negative survives the
+corrected scan. The newly recovered CFG-only F301 literals in `0xF3015800..0xF3015854` (each
+address MMIO; file offset N/A; test18 N/A) are listed and triaged below; each is a read from an
+unlabelled peripheral register, then serialized to a distinct output-buffer byte/halfword. None
+is a DEV-span write.
+
+The CFG `who-loads` query for `0x63E4656C` (file `0x88056C`; DATA/persistent) has empty
+`by_value` and `by_storage` lists. The literal scan restricted to the delimiter-inclusive DEV
+span from `0x63E46564` (file `0x880564`; DATA/persistent) through `0x63E46970`
+(file `0x880970`; DATA/persistent) also has zero values and zero sites. Both negatives survive
+under CFG spans.
+
+Candidate values below are checked as exact u32 little-endian literal-pool words. Table columns
+are candidate value, raw load-site count, CFG load-site count, and result; not binary structure
+fields. A zero remains a negative. Nonzero counts are unchanged positive controls, with no new
+site recovered by CFG mode.
+
+| Candidate u32 LE | Raw sites | CFG sites | Result |
+|---:|---:|---:|---|
+| `0xE2` | 0 | 0 | Negative survives |
+| `0xE3` | 0 | 0 | Negative survives |
+| `0xEB` | 0 | 0 | Negative survives |
+| `0xF0` | 3 | 3 | Existing hits unchanged |
+| `0x386` | 0 | 0 | Negative survives |
+| `0x387` | 0 | 0 | Negative survives |
+| `0x388` | 1 | 1 | Existing hit unchanged |
+| `0x389` | 0 | 0 | Negative survives |
+| `0x38A` | 0 | 0 | Negative survives |
+| `0x38B` | 0 | 0 | Negative survives |
+| `0x38C` | 1 | 1 | Existing hit unchanged |
+| `0x377` | 0 | 0 | Negative survives |
+| `0x1C2` | 0 | 0 | Negative survives |
+| `0x1FF` | 0 | 0 | Negative survives |
+| `0x334` | 2 | 2 | Existing hits unchanged |
+| `0x335` | 0 | 0 | Negative survives |
+| `0x336` | 0 | 0 | Negative survives |
+| `0x337` | 0 | 0 | Negative survives |
+| `0x338` | 1 | 1 | Existing hit unchanged |
+| `0x339` | 0 | 0 | Negative survives |
+| `0x33A` | 0 | 0 | Negative survives |
+| `0x33B` | 0 | 0 | Negative survives |
+
+All 16 CFG-only literal load sites in the interval `0xF3015800..0xF3015854` (each value MMIO;
+file offset N/A; test18 N/A) belong to `0x63BB2E74` (file `0x5ECE74`; CODE/restored). The
+pool words are u32 little-endian; the report columns are MMIO value, load-site VA, pool-slot VA,
+and subsequent MMIO read width/output-buffer offset. All code/pool addresses include file offsets
+and test18 status. The MMIO values themselves have no firmware offset or test18 persistence.
+
+| MMIO literal value | Load site VA (file; test18) | Pool slot VA (file; test18) | Read and output-buffer offset |
+|---|---|---|---|
+| `0xF3015800` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CB2` (file `0x5EDCB2`; CODE/restored) | `0x63BB3DCC` (file `0x5EDDCC`; CODE/restored) | `ldrb`, byte `+0` |
+| `0xF3015808` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CC2` (file `0x5EDCC2`; CODE/restored) | `0x63BB3DD0` (file `0x5EDDD0`; CODE/restored) | `ldrb`, byte `+1` |
+| `0xF3015810` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CC8` (file `0x5EDCC8`; CODE/restored) | `0x63BB3DD4` (file `0x5EDDD4`; CODE/restored) | `ldrb`, byte `+2` |
+| `0xF3015814` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CCE` (file `0x5EDCCE`; CODE/restored) | `0x63BB3DD8` (file `0x5EDDD8`; CODE/restored) | `ldrb`, byte `+3` |
+| `0xF3015818` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CD4` (file `0x5EDCD4`; CODE/restored) | `0x63BB3DDC` (file `0x5EDDDC`; CODE/restored) | `ldrb`, byte `+4` |
+| `0xF301581C` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CDA` (file `0x5EDCDA`; CODE/restored) | `0x63BB3DE0` (file `0x5EDDE0`; CODE/restored) | `ldrb`, byte `+5` |
+| `0xF3015820` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CE0` (file `0x5EDCE0`; CODE/restored) | `0x63BB3DE4` (file `0x5EDDE4`; CODE/restored) | `ldrh`, halfword `+6..+7` |
+| `0xF3015824` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CE6` (file `0x5EDCE6`; CODE/restored) | `0x63BB3DE8` (file `0x5EDDE8`; CODE/restored) | `ldrb`, byte `+8` |
+| `0xF3015828` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CEC` (file `0x5EDCEC`; CODE/restored) | `0x63BB3DEC` (file `0x5EDDEC`; CODE/restored) | `ldrb`, byte `+9` |
+| `0xF3015830` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CF2` (file `0x5EDCF2`; CODE/restored) | `0x63BB3DF0` (file `0x5EDDF0`; CODE/restored) | `ldrb`, byte `+0xA` |
+| `0xF3015838` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CF8` (file `0x5EDCF8`; CODE/restored) | `0x63BB3DF4` (file `0x5EDDF4`; CODE/restored) | `ldrb`, byte `+0xB` |
+| `0xF301583C` (MMIO; file offset N/A; test18 N/A) | `0x63BB3CFE` (file `0x5EDCFE`; CODE/restored) | `0x63BB3DF8` (file `0x5EDDF8`; CODE/restored) | `ldrb`, byte `+0xC` |
+| `0xF3015848` (MMIO; file offset N/A; test18 N/A) | `0x63BB3D04` (file `0x5EDD04`; CODE/restored) | `0x63BB3DFC` (file `0x5EDDFC`; CODE/restored) | `ldrh`, halfword `+0xE..+0xF` |
+| `0xF301584C` (MMIO; file offset N/A; test18 N/A) | `0x63BB3D0A` (file `0x5EDD0A`; CODE/restored) | `0x63BB3E00` (file `0x5EDE00`; CODE/restored) | `ldrh`, halfword `+0x10..+0x11` |
+| `0xF3015850` (MMIO; file offset N/A; test18 N/A) | `0x63BB3D10` (file `0x5EDD10`; CODE/restored) | `0x63BB3E04` (file `0x5EDE04`; CODE/restored) | `ldrh`, halfword `+0x12..+0x13` |
+| `0xF3015854` (MMIO; file offset N/A; test18 N/A) | `0x63BB3D16` (file `0x5EDD16`; CODE/restored) | `0x63BB3E08` (file `0x5EDE08`; CODE/restored) | `ldrh`, halfword `+0x14..+0x15` |
+
+Direct disassembly at file `0x5EDCB2..0x5EDD1A` (owner `0x63BB2E74`, file `0x5ECE74`,
+CODE/restored) shows each loaded peripheral address feeding `ldrb` or `ldrh`; the sampled value
+is then stored through a separate PC-relative output pointer at the listed byte/halfword offset.
+Those stores have output-buffer bases, not MMIO bases. The addresses are below the DEV interval
+and the observed use is read/serialization. No image evidence links these CFG-only values to YC
+or luma processing.
+
+##### Track C — Preserved and reverified
+
+I recomputed the direct `functions.json` callee closure from Movie roots `0x63BB5B08`
+(file `0x5EFB08`; CODE/restored) and `0x63BB7098` (file `0x5F1098`; CODE/restored): it remains
+828 functions. It does not reach `0x63BCD014` (file `0x607014`; CODE/restored) or the mapped
+writer helpers. The measured limits in `0x63BCD014` (file `0x607014`; CODE/restored), including
+`0..0x400` and `0x3CF..0x800`, remain as documented in Wave 31; no PP8 route or named Y-clip
+meaning is established. Track C is unchanged.
 
 ## 2. `movie_bitrate` / HD 50→100M — **MAPPED (STATIC, DATA TABLE)**
 
