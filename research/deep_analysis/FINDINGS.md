@@ -3969,16 +3969,19 @@ as ground truth. The PP8 menu Knee was Manual, Point=max, Slope=+5; the clip ret
 `Y=226` wall (13.095%, 35,842,561 pixels) and only 0.046% at 227 (about a 286-fold drop). No camera test,
 firmware change, `.so` change, or push was performed.
 
-- **DEV/PQD0 map:** RTTI/vtables identify `DevYcSetter` (`0x646EDF1C` / `0x646BA068`) and
-  `DevYcpSetter` (`0x646EDF28` / `0x646BA078`). Their constructor/callback wrappers set up the
-  objects and forward to a common dispatcher; they do not directly write MMIO. `.rodata` table
-  `0x63E4656C` (file offset `0x88056C`) has 23 sequential descriptor rows for `DevYcSetter`, with
-  device offsets `F3015A00, A04, A05, A06, A08, A0C, A10, A14, A16, A18, A1A, A1C, A1E, A20,
-  A24, A28, A2A, A2C, A2E, A30, A32, A34, A38`; the next four rows map `DevYcpSetter` to
-  `F3015A40, A44, A48, A4A`. Class association follows the adjacent run and class register counts;
-  direct table-row xrefs and a PP8-specific call into these wrappers were not recovered. These
-  rows map addresses to IDs and widths; they do not identify clip semantics or provide the runtime
-  payloads.
+- **DEV/PQD0 map (constructor audit correction in Wave 31b):** RTTI
+  `0x646EDF1C` (file `0x1127F1C`; DATA/persistent) and vtable address point `0x646BA068`
+  (file `0x10F4068`; DATA/persistent) identify DevYcSetter; RTTI `0x646EDF28`
+  (file `0x1127F28`; DATA/persistent) and address point `0x646BA078` (file `0x10F4078`;
+  DATA/persistent) identify DevYcpSetter. Their vtables each contain only the complete and
+  deleting destructor slots; `0x6378197C` / `0x6378199C` (files `0x1BB97C` / `0x1BB99C`;
+  CODE/restored) are complete destructors, not constructor wrappers. The actual constructors
+  are `0x637820C0` / `0x637820E0` (files `0x1BC0C0` / `0x1BC0E0`; CODE/restored); they
+  initialize the descriptor-handle objects and do not directly write MMIO. The table at
+  `0x63E4656C` (file `0x88056C`; `.rodata`, DATA/persistent) has sequential 8-byte descriptor
+  rows. The separate A7 III row order, donor-only class grouping, and runtime-payload limits
+  are detailed below; direct table-row xrefs and a PP8-specific path into a DEV writer remain
+  unproven.
 - **Row-layout correction (2026-12-04, post-review):** each row is
   `{ u16 descriptor_id, u16 width_bytes, u32 device_addr }`, not `{ addr, id, width }`. The block
   is delimited by an all-zero 8-byte row at `0x880564` and `0x88096C`; the wrong field order makes
@@ -4029,87 +4032,67 @@ firmware or `.so` patch, or push was performed. The mandatory startup and final
 `bionzx_presearch.py selftest` passed. Detailed search tables are in
 [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md), §1, Wave 31.
 
-### DEV table consumer
+### Wave 31b audit corrections
 
-- **Reproducible xref method:** decoded all 112,059 function extents from `functions.json`
-  and ran `picxref.analyse(img, f, md, want=None)`, retaining every formed target inside the
-  DEV block. Exactly one PC-relative table-base formation was found: function
-  `0x63BB2E74` (file `0x5ECE74`; CODE/restored), at site `0x63BB33E2` (file `0x5ED3E2`;
-  CODE/restored), forming table VA `0x63E4656C` (file `0x88056C`; DATA/persistent).
-  Across every formed PIC base and recorded access, no static access resolved inside
-  `0x63E4656C..0x63E4696B` (file `0x88056C..0x88096B`; DATA/persistent); the one table-base
-  formation has no direct load/store because it passes the pointer to a callback. There were
-  also no register-indexed accesses through a base in the table span. Of 3,241 raw
-  PC-relative argument-thunk shapes, 312 were retained as real thunks and none forms a target
-  in the table span.
-- `litmap` has no literal targets inside the span, and `litmap.py who-loads 0x63E4656C`
-  (file `0x88056C`; DATA/persistent) reports no literal or pool-slot loads.
-  `gotxref.py resolves 0x63E4656C` (file `0x88056C`; DATA/persistent) found zero matching
-  pointer words; a separate full-image scan of 2-byte-aligned words found no pointer-like
-  values to any address inside the span. A full-function MOVW/MOVT pass with register-copy and
-  immediate add/sub propagation formed zero addresses in the span. The `picxref.py`,
-  `litmap.py`, and `gotxref.py` selftests passed.
-- The mode-1 route through caller `0x63BB41F4` (file `0x5EE1F4`; CODE/restored) invokes
-  `0x63BB4158` (file `0x5EE158`; CODE/restored). The consumer walks 8-byte rows in order,
-  stops when row+2 width is zero, and reads ID, width, and address at offsets +0, +2, and +4.
-  It formats/serializes descriptors through `0x63AD48CC` (file `0x50E8CC`; CODE/restored)
-  and `0x63DBEF70` (file `0x7F8F70`; CODE/restored). The byte serializer copies
-  `width_bytes` bytes in reverse order. Width controls output formatting and byte count; this
-  path has no 1/2/4-byte MMIO store, descriptor-ID search, binary search, index lookup, or
-  payload mask/saturation.
-- **Measured A7 III row layout:** `{u16 descriptor_id, u16 width_bytes, u32 device_addr}`,
-  little-endian. The 128 contiguous 8-byte rows span `0x63E4656C..0x63E4696B` (file
-  `0x88056C..0x88096B`; `.rodata`, DATA/persistent), IDs `0x0FD9..0x1058`, device addresses
-  `0xF3015A00..0xF3015BA4`. All-zero delimiter rows at `0x63E46564` (file `0x880564`;
-  `.rodata`, DATA/persistent) and `0x63E4696C` (file `0x88096C`; `.rodata`,
-  DATA/persistent), together with the consumer's +0/+2/+4 reads, establish the order. The
-  MMIO device addresses have no firmware file offset. There is no structural divider at row
-  23 or 27.
-- The first 23 / next 4 row class split matches the **A6400 donor audit only**. This is a
-  donor-derived hypothesis; A7 III `av-cam.bin` does not structurally mark that class split.
-  The donor audit's reported values through `0x1FF` are likewise a hypothesis generator, not
-  proof of A7 III semantics. The 12 measured width-2 rows listed in Wave 30 remain the
-  narrowest candidate set if that donor-reported range applies to an A7 III payload.
-- Constant-ID call review found no constant payload paired with a DEV ID near 226, 235, 904,
-  or `0x1FF`. Descriptor-shaped cases: ID `0x0FDC` resolves in the measured table to MMIO
-  `0xF3015A06`, width 1; code site `0x635CD30A` (file `0x730A`; CODE/restored) copies a
-  runtime u16 from the selected input record. ID `0x0FF0` resolves to MMIO `0xF3015A40`,
-  width 1; getter sites `0x638B9B32` (file `0x2F3B32`; CODE/restored) and
-  `0x638B9B62` (file `0x2F3B62`; CODE/restored) return runtime global/config values.
-  ID `0x0FF2` resolves to MMIO `0xF3015A48`, width 2; calls at `0x63A89310` (file
-  `0x4C3310`; CODE/restored) and `0x63A8960E` (file `0x4C360E`; CODE/restored) register
-  runtime input fields and computed parameters through helper `0x63A88FB8` (file
-  `0x4C2FB8`; CODE/restored). These are payloads from runtime fields/calculation, not numeric
-  literals. The common callback `0x63ACD120` (file `0x507120`; CODE/restored) dispatches
-  virtually; its DevYcSetter entry `0x63CE0540` (file `0x71A540`; CODE/restored) returns 0.
+The independent audit confirmed the qualitative Track C findings below and the DEV row layout,
+but corrected one Track A attribution and the Track B scan coverage and counts. Full word dumps,
+per-address offsets, count tables, curve ranges, and triage evidence are in
+[docs/11-bionzx-targets-map.md](../../docs/11-bionzx-targets-map.md), section 1, Wave 31.
 
-### Counted Y=226 candidate search
-
-- Candidate inputs included the required 8-bit values E2/E3/EB/F0, 10-bit legal-range
-  preimages 386..38C, S-Log3 ceiling 377, and 9-bit 1C2/1FF. For the nominal Q7 forms
-  `8 + floor((C >> 2) * 136 / 128)` and `8 + floor(C * 136 / 512)`, the integer preimages
-  are respectively 820..827 and 821..824. These are arithmetic search models; offset 8 and
-  gain 136 do not establish the final pixel transfer equation.
-- Capstone decoded 2,868,087 Thumb instructions in 112,059 function extents and separately
-  counted MOVW, MOV/MOVS imm8, CMP imm8, MVN operands/results, and MOV.W modified immediates.
-  The mapped-data scan counted raw bytes and aligned little-endian halfwords in the gate,
-  DEV map, S-Log3 record, mapped EC gamma/BlackGamma vectors and curves, selector map, and
-  segment arrays. Whole-image byte/halfword counts are recorded as denominators in the Wave 31
-  tables in `docs/11`.
-- The gate at `0x63E45868..0x63E458E7` (file `0x87F868..0x87F8E7`; `.rodata`,
-  DATA/persistent) and S-Log3 record `0x63E7D90C..0x63E7D9E5` (file `0x8B790C..0x8B79E5`;
-  `.rodata`, DATA/persistent) had zero direct candidate hits. The DEV map had zero candidate
-  halfwords; E2/E3/EB/F0 byte matches there are descriptor-ID low bytes. Four EC-curve
-  halfword hits were measured: 227 at `0x63E7FA76` (file `0x8B9A76`; DATA/persistent),
-  904 at `0x63E846A6` (file `0x8BE6A6`; DATA/persistent), 908 at `0x63E7E3D6` (file
-  `0x8B83D6`; DATA/persistent), and 820 at `0x63E7FA86` (file `0x8B9A86`;
-  DATA/persistent). They are values in mapped BlackGamma curves, not ID/register/payload
-  pairs. Full immediate and region/whole-image counts, including nonzero unrelated code hits,
-  are tabulated in `docs/11`.
-- **Falsification boundary:** the documented immediate encodings and mapped data regions
-  contain no identified DEV payload or named luma limit at 226/235/904/511. This does not
-  exclude a clamp computed dynamically or reached through indirect hardware dispatch. The
-  software-versus-silicon location remains unresolved.
+- **Callback/vtable correction:** `0x63ACD120` (file `0x507120`; CODE/restored) tests whether
+  r0 is nonzero and tail-calls `0x635E3778` (file `0x1D778`; CODE/restored). That helper uses
+  global allocator state loaded through GOT slot `0x6475A218` (file `0x1194218`; DATA/persistent)
+  and calls the global allocator object's vtable slot +0x1B0; it does not dispatch through the
+  argument's vptr. `0x646BA068` (file `0x10F4068`; DATA/persistent) + `0x1B0` lands at
+  `0x646BA218` (file `0x10F4218`; DATA/persistent), the third slot in unrelated FunctionCam
+  vtable `0x646BA210` (file `0x10F4210`; DATA/persistent), RTTI `0x646EE468`
+  (file `0x1128468`; DATA/persistent). Its Thumb target `0x63CE0540` (file `0x71A540`;
+  CODE/restored) returns zero.
+- **Setter structure:** DevYcSetter and DevYcpSetter address points are `0x646BA068` /
+  `0x646BA078` (files `0x10F4068` / `0x10F4078`; DATA/persistent); each has only two
+  little-endian `u32` function-pointer slots: complete destructors `0x6378197C` /
+  `0x6378199C` (files `0x1BB97C` / `0x1BB99C`; CODE/restored), then deleting destructors
+  `0x63CDDBC0` / `0x63CDDBD2` (files `0x717BC0` / `0x717BD2`; CODE/restored). The former
+  Wave 30/31 labels of the complete destructors as constructor wrappers were wrong. Real
+  constructors are `0x637820C0` / `0x637820E0` (files `0x1BC0C0` / `0x1BC0E0`; CODE/restored);
+  both call base constructor `0x63781BDC` (file `0x1BBBDC`; CODE/restored), which installs the
+  two-slot base vtable at `0x646B9A68` (file `0x10F3A68`; DATA/persistent) and initializes
+  `{vptr, +4=0, +8=0}`. Caller `0x63CDDD56` (file `0x717D56`; CODE/restored) initializes
+  12-byte descriptor handles. GOT slot loads and full class/RTTI word layouts are recorded in
+  docs/11.
+- **Corrected table xrefs:** the rerun passed getters=getters to picxref.analyse over all
+  picxref.funcs_index() functions and checked both formed targets and target-plus-fixed-offset
+  accesses against `0x63E46564..0x63E46970` (file `0x880564..0x880970`; DATA/persistent).
+  One target formation remains: `0x63BB2E74` (file `0x5ECE74`; CODE/restored) forms
+  `0x63E4656C` (file `0x88056C`; DATA/persistent) at `0x63BB33E2` (file `0x5ED3E2`;
+  CODE/restored). No getter, thunk, fixed access, or known effective access resolved into the
+  span. The nearby-base check found 54 register-indexed loads: one bounded base at
+  `0x63E46A94` (file `0x880A94`; DATA/persistent) stays above the span; 53 bases below it have
+  unresolved index ranges and remain a coverage limit. The prior claim of zero such accesses
+  was incorrect.
+- **MMIO address formation:** a little-endian literal at `0x63A57250` (file `0x491250`;
+  CODE/restored) forms base `0xF3015000` (MMIO; file offset and test18 persistence N/A), loaded
+  at `0x63A57230` (file `0x491230`; CODE/restored) and used by a store at `0x63A57234`
+  (file `0x491234`; CODE/restored). No complete literal/MOVW/MOVT address for
+  `0xF3015900..0xF3015C00` was found. The actual DEV MMIO addresses `0xF3015A00..0xF3015BA4`
+  are offsets +0xA00..+0xBA4 from that base, within Thumb-2 imm12; base-plus-offset writes
+  remain unsearched.
+- **Q7 and CFG scan correction:** `820..827` is scanned because under
+  `Y=8+floor((C>>2)*136/128)`, `820..823` maps to 225 and `824..827` to 226; with +64 rounding
+  those groups map to 226 and 227. The corrected scan used CFG code spans from
+  structural_map.trace_cfg_lite for all 112,059 functions, deduplicated addresses per function,
+  and counted 2,891,039 instructions (raw extents had 2,868,087). It separately reports MOVW,
+  2-byte MOV/MOVS imm8, 2-byte CMP imm8, 4-byte CMP.W, 4-byte MOV.W/MOVS.W, MVN
+  operand/complement widths, and litmap.json u32 LE values. The corrected E2 CMP imm8 count
+  is 3 (not 5). Disassembled CMP.W and newly recovered CFG hits are command IDs, schema fields,
+  descriptor/status IDs, or packet dispatch; literal-pool hits are pointer displacements, vptr
+  setup, or settings IDs. Detailed sites and classifications are in docs/11.
+- **Master gamma pointer coverage:** the 72-entry little-endian u32 vector at
+  `0x647293A0..0x647294BF` (file `0x11633A0..0x11634BF`; DATA/persistent) resolves to 36 unique,
+  non-null .rodata curves, each 109 little-endian u16 Q6 entries (`0xDA` bytes). This includes
+  the S-Log3 target `0x63E7D90C..0x63E7D9E5` (file `0x8B790C..0x8B79E5`; DATA/persistent).
+  Candidate byte/u16/Q6 hit counts are tabulated separately for these 36 curves and the
+  14 BlackGamma curves; this closes the pointer-following gap without changing Track C.
 
 ### ISP tag groups
 

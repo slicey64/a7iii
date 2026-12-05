@@ -263,15 +263,25 @@ code address below, the file offset is `VA - 0x635C6000` and test18 treats it as
 
 #### Table-first xrefs and consumer
 
-The reproducible xref pass decoded all 112,059 entries in `functions.json` with
-`picxref.analyse(..., want=None)` and retained formed targets inside the DEV span. It found
-exactly one PC-relative formation: `0x63BB2E74` (file `0x5ECE74`; CODE/restored) forms
-`0x63E4656C` (file `0x88056C`; DATA/persistent) at site `0x63BB33E2` (file `0x5ED3E2`;
-CODE/restored). Across all PC-relative bases and their recorded accesses, zero static access
-addresses resolved inside `0x63E4656C..0x63E4696B` (file `0x88056C..0x88096B`; DATA/persistent);
-the one base formation has no direct loads/stores because it passes the pointer to a callback.
-The scan also found zero register-indexed accesses through a base in this span. Of 3,241 raw
-argument-thunk shapes, 312 were retained as real thunks and none forms a target in the span.
+The corrected reproducible xref pass decoded all 112,059 entries in `functions.json` with
+`picxref.analyse(..., want=None, getters=getters)`, passing the getter set used by `picxref.py`.
+It checked both each formed `r['target']` and each fixed `r['target'] + a['offset']` against the
+delimiter-inclusive audit span `0x63E46564..0x63E46970` (file
+`0x880564..0x880970`; `.rodata`, DATA/persistent). Exactly one PC-relative formation landed
+there: function `0x63BB2E74` (file `0x5ECE74`; CODE/restored) forms `0x63E4656C` (file
+`0x88056C`; DATA/persistent) at `0x63BB33E2` (file `0x5ED3E2`; CODE/restored). No getter target,
+argument-thunk target, fixed access, or resolved effective address from a formed PIC base landed
+in the span. Of 3,241 raw argument-thunk shapes, 312 were retained as real thunks; neither their
+formed targets nor known fixed accesses landed there.
+
+The nearby-base register-indexed check found 54 load accesses through bases in
+`0x63E45000..0x63E47000` (file `0x87F000..0x881000`; `.rodata`, DATA/persistent). Fifty-three bases are below the audited table span and their index
+ranges are unresolved by `picxref`; they are not counted as proven non-overlapping. The one
+base above the table, `0x63E46A94` (file `0x880A94`; DATA/persistent), is accessed with `r2 <= 10`,
+so its maximum effective address is `0x63E46ABC` (file `0x880ABC`; DATA/persistent), still above
+the span. Thus no known target/effective address resolves into the DEV block, while the 53
+unbounded register-indexed accesses remain an explicit coverage limit. The earlier Wave 31
+statement that there were zero nearby register-indexed accesses was incorrect.
 `litmap`'s literal-value index has zero targets inside the span, and
 `litmap.py who-loads 0x63E4656C` (file `0x88056C`; DATA/persistent) returns no literal or
 pool-slot loads. The `gotxref.py resolves 0x63E4656C` query (same table VA, file
@@ -281,6 +291,17 @@ span. A full-function MOVW/MOVT constant-propagation pass, including register co
 immediate add/sub, formed zero addresses in the span. The `picxref.py`, `litmap.py`, and
 `gotxref.py` selftests passed. These are full-function/image scans, not a disassembly window
 around the table.
+
+The separate MMIO-address check found a `litmap.json` u32 literal `0xF3015000` loaded at
+`0x63A57230` (file `0x491230`; CODE/restored), from pool word `0x63A57250` (file `0x491250`;
+Thumb `.text`, CODE/restored; u32 little-endian). The function stores through `[r3]` at
+`0x63A57234` (file `0x491234`; CODE/restored). No `litmap` u32 or complete MOVW/MOVT address
+formation was found for `0xF3015900..0xF3015C00`; the scan found no MOVT with immediate `0xF301`
+and only ten unmatched MOVW low halves in that numeric interval. However, the mapped MMIO rows
+`0xF3015A00..0xF3015BA4` are `+0xA00..+0xBA4` from the formed `0xF3015000` base, within a
+Thumb-2 `[rB, #imm12]` offset. Base-plus-offset MMIO writes therefore remain an unsearched
+addressing path; the literal/MOVW/MOVT result does not establish that these MMIO accesses are
+absent. MMIO values have no firmware file offset and test18 persistence is N/A.
 
 `0x63BB2E74` (file `0x5ECE74`; CODE/restored) selects a callback by mode. Its mode-1 caller
 `0x63BB41F4` (file `0x5EE1F4`; CODE/restored) passes the table base to
@@ -294,9 +315,54 @@ address field in reverse byte order. Width therefore controls formatting and ser
 count. It does not select a 1-, 2-, or 4-byte MMIO store. There is no descriptor-ID search, no
 binary search, no `id - 0x0FD9` index, and no payload mask or saturation in this consumer.
 
-The common callback at `0x63ACD120` (file `0x507120`; CODE/restored) is a virtual dispatch
-wrapper. The `DevYcSetter` vtable entry resolves to `0x63CE0540` (file `0x71A540`;
-CODE/restored), whose body returns zero. Neither function is the table's register writer.
+**Wave 31b corrects the callback attribution.** `0x63ACD120` (file `0x507120`; CODE/restored)
+tests `r0` and, when nonzero, tail-calls `0x635E3778` (file `0x1D778`; CODE/restored). That
+helper loads the global allocator path through `GOT+0x6964 = 0x6475A218` (file `0x1194218`;
+`.got`, DATA/persistent), dereferences the global object's `+0x14` field, then calls that
+object's vtable slot `+0x1B0` with the original pointer still in `r0`. This is the
+`operator delete`/free wrapper; its dispatch is not through `param_1`'s vptr.
+
+The earlier `DevYcSetter` association came from adding `+0x1B0` to its vtable address point:
+`0x646BA068` (file `0x10F4068`; DATA/persistent) + `0x1B0` = `0x646BA218` (file `0x10F4218`; `.rodata`, DATA/persistent). That word is
+the third function slot in the unrelated `FunctionCam` vtable whose prefix is
+`0x646BA208..0x646BA20C` (file `0x10F4208..0x10F420C`; `.rodata`, DATA/persistent), RTTI is
+`0x646EE468` (file `0x1128468`; DATA/persistent), and class name is
+`N6Camera2FC11FunctionCamE` at `0x63EF5F29` (file `0x92FF29`; `.rodata`, DATA/persistent).
+The slot holds Thumb pointer `0x63CE0541`, i.e. function `0x63CE0540` (file `0x71A540`;
+CODE/restored), whose body returns zero. It is not a `DevYcSetter` method.
+
+The following words are little-endian `u32`s. Each vtable prefix is `{u32 offset_to_top,
+u32 RTTI_pointer}` followed by Thumb function pointers; each RTTI record is
+`{u32 typeinfo_vptr, u32 name_pointer}`. Raw words at the listed file ranges establish the
+slot counts and targets:
+
+| Class | Vtable prefix / address point | RTTI record / class-name string | Function slots at the address point |
+|---|---|---|---|
+| `DevYcSetter` | `0x646BA060` (file `0x10F4060`; DATA/persistent) / `0x646BA068` (file `0x10F4068`; DATA/persistent) | `0x646EDF1C` (file `0x1127F1C`; DATA/persistent) / `N6Camera7CamCore11DevYcSetterE` at `0x63EF5BED` (file `0x92FBED`; DATA/persistent) | complete destructor `0x6378197C` (file `0x1BB97C`; CODE/restored); deleting destructor `0x63CDDBC0` (file `0x717BC0`; CODE/restored) |
+| `DevYcpSetter` | `0x646BA070` (file `0x10F4070`; DATA/persistent) / `0x646BA078` (file `0x10F4078`; DATA/persistent) | `0x646EDF28` (file `0x1127F28`; DATA/persistent) / `N6Camera7CamCore12DevYcpSetterE` at `0x63EF5C0C` (file `0x92FC0C`; DATA/persistent) | complete destructor `0x6378199C` (file `0x1BB99C`; CODE/restored); deleting destructor `0x63CDDBD2` (file `0x717BD2`; CODE/restored) |
+| `FunctionCam` | `0x646BA208` (file `0x10F4208`; DATA/persistent) / `0x646BA210` (file `0x10F4210`; DATA/persistent) | `0x646EE468` (file `0x1128468`; DATA/persistent) / `N6Camera2FC11FunctionCamE` at `0x63EF5F29` (file `0x92FF29`; DATA/persistent) | raw slots at `0x646BA210/214/218` (files `0x10F4210/214/218`; DATA/persistent) are `0x63787F39`, `0x63CE04BB`, `0x63CE0541`; Thumb targets are `0x63787F38` (file `0x1C1F38`; CODE/restored), `0x63CE04BA` (file `0x71A4BA`; CODE/restored), and `0x63CE0540` (file `0x71A540`; CODE/restored) |
+
+Thus the two setter vtables each have only their two destructor slots. Wave 30/31's former
+labels of `0x6378197C` and `0x6378199C` as constructor wrappers were also wrong: these are the
+complete destructors. The actual constructors are `0x637820C0` (file `0x1BC0C0`; CODE/restored)
+and `0x637820E0` (file `0x1BC0E0`; CODE/restored). `gotxref.py slot 0x6475C0E4` (file
+`0x11960E4`; `.got`, DATA/persistent) finds two loads of `0x646BA060`, at
+`0x63781986` (file `0x1BB986`; CODE/restored) and `0x637820D0` (file `0x1BC0D0`;
+CODE/restored); `gotxref.py slot 0x64759A10` (file `0x1193A10`; `.got`, DATA/persistent)
+finds two loads of `0x646BA070`, at `0x637819A6` (file `0x1BB9A6`; CODE/restored) and
+`0x637820F0` (file `0x1BC0F0`; CODE/restored). Each constructor calls base constructor
+`0x63781BDC` (file `0x1BBBDC`; CODE/restored), then installs its own vptr by adding eight to
+the corresponding GOT-loaded vtable prefix.
+
+The base path calls `0x6377F508` (file `0x1B9508`; CODE/restored), which installs vtable
+address point `0x646B9A68` (file `0x10F3A68`; DATA/persistent). Its prefix at
+`0x646B9A60..0x646B9A64` (file `0x10F3A60..0x10F3A64`; DATA/persistent) likewise has only
+two destructor entries: `0x63781108` (file `0x1BB108`; CODE/restored) and `0x63CD86FC` (file `0x7136FC`; CODE/restored). The base constructor passes zero to
+`0x63CCCE0C` (file `0x706E0C`; CODE/restored), which stores a zero `u32` at `this+4`, and
+stores a zero byte at `this+8`; the vptr is at `this+0`. Caller `0x63CDDD56` (file
+`0x717D56`; CODE/restored) constructs these 12-byte descriptor handles at offsets `+0`,
+`+0x0C`, `+0x18`, and onward. This is the measured `{vptr, +4=0, +8=0}` handle setup; it
+does not associate the separate DEV table with runtime register payloads.
 
 #### Row layout and descriptor-shaped constant callers
 
@@ -337,44 +403,85 @@ constant-ID caller was found that pairs one of these IDs with a value near 226, 
 
 #### Counted `Y = 226` candidate search
 
-For one nominal Q7 model, `Y = 8 + floor((C >> 2) * 136 / 128)` reaches 226 for
-`C = 820..827`. If scaling is done before the shift as
-`Y = 8 + floor(C * 136 / 512)`, the integer preimage is `C = 821..824`. These are search
-models only: the mapped YC setup stores offset 8/gain 136 as parameters and does not prove that
-either expression is the final pixel transform. The scan therefore includes the union
-`820..827`, plus the required 8-bit values 226/227/235/240, the legal-range 10-bit codes
-902..908, S-Log3 ceiling 887, and 9-bit markers 450/511.
+For `Y = 8 + floor((C >> 2) * 136 / 128)`, `C=820..823` maps to `Y=225` and
+`C=824..827` maps to `Y=226`. With `+64` rounding before division, `C=820..823` maps to
+`226` and `C=824..827` maps to `227`. Therefore `820..827` is scanned to cover both floor
+and rounded Q7 variants. The alternate form `8 + floor(C * 136 / 512)` has floor preimage
+`821..824`. These are search models; the mapped YC setup stores offset 8 and gain 136 but does
+not prove the final pixel equation.
 
-The Thumb scan decoded 2,868,087 instructions from 112,059 known function extents. It counted
-MOVW, Thumb MOV/MOVS imm8, CMP imm8, MVN operand immediates, and 32-bit MOV.W modified-immediate
-forms separately. For MVN it also counted the complemented result truncated to 8, 9, and 10 bits.
-Every MVN operand-equals-candidate count below is zero; the result columns preserve the
-complement-encoding check.
+The corrected CFG-aware Thumb scan used all 112,059 entries from `picxref.funcs_index()` and
+`structural_map.trace_cfg_lite` code spans, deduplicating visited instruction addresses per
+function. It decoded 2,891,039 instructions, including code after inline literal pools and jump
+tables; the old raw-extent scan decoded 2,868,087. It counted 32-bit `MOVW`, `MOV`/`MOVS`
+imm8 (2-byte), `CMP` imm8 (2-byte), `CMP.W` (4-byte), `MOV.W`/`MOVS.W` (4-byte), `MVN`
+operand plus complemented low 8/9/10 bits, and `litmap.json` 32-bit little-endian literal-pool
+values. This removes inline-data false hits (E2 `CMP` imm8 is 3, not 5) and restores omitted
+`CMP.W` candidates.
 
-| Candidate | MOVW | MOV/MOVS imm8 | CMP imm8 | MVN operand | MOV.W | MVN result low 8/9/10 |
-|---|---:|---:|---:|---:|---:|---|
-| `0xE2` (226) | 0 | 27 | 5 | 0 | 0 | 15 / 0 / 0 |
-| `0xE3` (227) | 0 | 31 | 4 | 0 | 0 | 8 / 0 / 0 |
-| `0xEB` (235) | 0 | 23 | 3 | 0 | 0 | 35 / 0 / 0 |
-| `0xF0` (240) | 0 | 232 | 83 | 0 | 6 | 15 / 0 / 0 |
-| `0x386` (902) | 11 | 0 | 0 | 0 | 0 | 0 / 0 / 1 |
-| `0x387` (903) | 7 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x388` (904) | 0 | 0 | 0 | 0 | 4 | 0 / 0 / 2 |
-| `0x389` (905) | 6 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x38A` (906) | 9 | 0 | 0 | 0 | 0 | 0 / 0 / 2 |
-| `0x38B` (907) | 12 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x38C` (908) | 0 | 0 | 0 | 0 | 6 | 0 / 0 / 0 |
-| `0x377` (887) | 3 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x1C2` (450) | 0 | 0 | 0 | 0 | 15 | 0 / 0 / 0 |
-| `0x1FF` (511) | 80 | 0 | 0 | 0 | 0 | 0 / 258 / 1 |
-| `0x334` (820) | 0 | 0 | 0 | 0 | 8 | 0 / 0 / 0 |
-| `0x335` (821) | 8 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x336` (822) | 4 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x337` (823) | 7 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x338` (824) | 0 | 0 | 0 | 0 | 12 | 0 / 0 / 4 |
-| `0x339` (825) | 12 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x33A` (826) | 6 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
-| `0x33B` (827) | 5 | 0 | 0 | 0 | 0 | 0 / 0 / 0 |
+| Candidate | MOVW | MOV/MOVS imm8 (2 B) | CMP imm8 (2 B) | CMP.W (4 B) | MOV.W/MOVS.W (4 B) | MVN operand | MVN result low 8/9/10 | litmap u32 LE |
+|---|---:|---:|---:|---:|---:|---:|---|---:|
+| `0xE2` | 0 | 27 | 3 | 0 | 0 | 0 | 15 / 0 / 0 | 0 |
+| `0xE3` | 0 | 32 | 4 | 0 | 0 | 0 | 8 / 0 / 0 | 0 |
+| `0xEB` | 0 | 26 | 4 | 0 | 0 | 0 | 35 / 0 / 0 | 0 |
+| `0xF0` | 0 | 233 | 84 | 2 | 6 | 0 | 16 / 0 / 0 | 3 |
+| `0x386` | 12 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 1 | 0 |
+| `0x387` | 8 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x388` | 0 | 0 | 0 | 1 | 4 | 0 | 0 / 0 / 2 | 1 |
+| `0x389` | 6 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x38A` | 10 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 2 | 0 |
+| `0x38B` | 12 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x38C` | 0 | 0 | 0 | 1 | 7 | 0 | 0 / 0 / 0 | 1 |
+| `0x377` | 3 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x1C2` | 0 | 0 | 0 | 0 | 15 | 0 | 0 / 0 / 0 | 0 |
+| `0x1FF` | 81 | 0 | 0 | 0 | 0 | 0 | 0 / 268 / 1 | 0 |
+| `0x334` | 0 | 0 | 0 | 1 | 8 | 0 | 0 / 0 / 0 | 2 |
+| `0x335` | 8 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x336` | 4 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x337` | 7 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x338` | 0 | 0 | 0 | 1 | 12 | 0 | 0 / 0 / 4 | 1 |
+| `0x339` | 12 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x33A` | 6 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+| `0x33B` | 5 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 0 |
+
+The `CMP.W` hits were disassembled at their CFG addresses. Function `0x639284F8` (file
+`0x3624F8`; CODE/restored) compares loaded command IDs at `0x639286BC` (file `0x3626BC`;
+`cmp.w r3,#0x334`) and `0x639286CE` (file `0x3626CE`; `cmp.w r3,#0x338`), both
+CODE/restored. Function `0x63BB531C` (file `0x5EF31C`; CODE/restored) compares descriptor
+`0x38C` at `0x63BB53C0` (file `0x5EF3C0`; `cmp.w r3,#0x38c`; CODE/restored), then sets an
+object flag byte at +0x23. Function `0x63DC0CA8` (file `0x7FACA8`; CODE/restored) compares
+identifier `0x388` at `0x63DC0CFA` (file `0x7FACFA`; `cmp.w r1,#0x388`; CODE/restored) in
+a category classifier. Function `0x637E4FBC` (file `0x21EFBC`; CODE/restored) compares
+`0xF0` at `0x637E5166` (file `0x21F166`; switch on object value +0xD8; CODE/restored).
+Function `0x63AF4BB0` (file `0x52EBB0`; CODE/restored) compares `0xF0` at `0x63AF4C26`
+(file `0x52EC26`; after masking a packet/type nibble; CODE/restored). These are command,
+descriptor, category, or packet dispatches, not luma clamps.
+
+CFG traversal recovered more candidates after inline data. Function `0x639E09B0` (file
+`0x41A9B0`; CODE/restored) places schema IDs `0xE2`/`0xE3`/`0xEB`/`0xF0` at sites
+`0x639E1BFE/0x639E1C26/0x639E1D66/0x639E1E34` (files
+`0x41BBFE/0x41BC26/0x41BD66/0x41BE34`; CODE/restored) in stack argument slots while values
+come from runtime record fields. Function `0x63BB6554` (file `0x5F0554`; CODE/restored) emits
+status selector IDs `0x38A`/`0x38B`/`0x38C`/`0x386`/`0x387` at sites
+`0x63BB6D26/0x63BB6D4A/0x63BB6D5C/0x63BB6D64/0x63BB6D6E` (files
+`0x5F0D26/`0x5F0D4A/`0x5F0D5C/`0x5F0D64/`0x5F0D6E`; CODE/restored), selected from status
+bytes and routed to shared return/dispatch code. Neither function contains a pixel clamp use.
+
+The `litmap.json` u32 little-endian pool hits were checked against the load sites and raw
+`av-cam.bin` words. Each site and pool is in Thumb text, CODE/restored:
+
+| Value | Load site VA (file offset; test18) | Pool word VA (file offset; test18) | Disassembled use |
+|---|---|---|---|
+| `0xF0` | `0x635F9B36` (file `0x33B36`) | `0x635F9B6C` (file `0x33B6C`) | `[r5,r3]`/PIC pointer-table displacement |
+| `0xF0` | `0x635F9CD0` (file `0x33CD0`) | `0x635F9D64` (file `0x33D64`) | `[r5,r3]`/PIC pointer-table displacement |
+| `0xF0` | `0x635F9E52` (file `0x33E52`) | `0x635F9EC0` (file `0x33EC0`) | `[r5,r3]`/PIC pointer-table displacement |
+| `0x388` | `0x638EC168` (file `0x326168`) | `0x638EC178` (file `0x326178`) | GOT displacement while installing a vptr |
+| `0x38C` | `0x63A88FEC` (file `0x4C2FEC`) | `0x63A89004` (file `0x4C3004`) | pointer lookup then settings-field write |
+| `0x334` | `0x63A8B16A` (file `0x4C516A`) | `0x63A8B3AC` (file `0x4C53AC`) | pointer-table displacement/helper argument |
+| `0x334` | `0x63A8B4E2` (file `0x4C54E2`) | `0x63A8B69C` (file `0x4C569C`) | pointer-table displacement/helper argument |
+| `0x338` | `0x637E2066` (file `0x21C066`) | `0x637E246C` (file `0x21C46C`) | pointer displacement/dereference; reads byte and stores state +0xE |
+
+No listed literal-pool use compares or clamps pixel luma.
 
 Data counts use raw bytes and little-endian halfwords aligned to even file offsets. The gate at
 `0x63E45868..0x63E458E7` (file `0x87F868..0x87F8E7`; `.rodata`, DATA/persistent; 32
@@ -382,8 +489,7 @@ Data counts use raw bytes and little-endian halfwords aligned to even file offse
 `0x63E7D90C..0x63E7D9E5` (file `0x8B790C..0x8B79E5`; `.rodata`, DATA/persistent; 109
 `u16` entries) each had zero direct candidate hits. The DEV map at
 `0x63E4656C..0x63E4696B` (file `0x88056C..0x88096B`; `.rodata`, DATA/persistent) and the
-mapped EC parameter tables had the following counts. EC-parameter totals include the explicit
-tables listed immediately after the count table; byte counts are not applicable for values above
+mapped EC parameter tables had the following counts. EC-parameter totals include the explicitly mapped tables and 14 BlackGamma curves, but exclude the 36 pointer-dereferenced master gamma curves reported separately below; byte counts are not applicable for values above
 `0xFF`. Whole-image counts are the denominator over all 18,449,784 file bytes.
 
 | Candidate | DEV byte/u16 | EC parameter byte/u16 | Whole image byte/u16 | S-Log3 Q6 halfwords in record / whole image |
@@ -436,6 +542,85 @@ DATA/persistent):
 | `0x63E83442..0x63E83C43` | `0x8BD442..0x8BDC43` | 1025 `u16` LE; DATA/persistent |
 | `0x63E83DF8..0x63E845F9` | `0x8BDDF8..0x8BE5F9` | 1025 `u16` LE; DATA/persistent |
 | `0x63E845FA..0x63E84DFB` | `0x8BE5FA..0x8BEDFB` | 1025 `u16` LE; DATA/persistent |
+
+The 72-pointer master vector at `0x647293A0..0x647294BF` (file
+`0x11633A0..0x11634BF`; `.data`, DATA/persistent; little-endian `u32` entries in
+`gamma_no*2+subindex` order) has 36 null entries and these 36 unique non-null targets. Each
+target is `.rodata`, DATA/persistent, and contains 109 little-endian `u16` entries (`0xDA`
+bytes); the VA and file ranges align entry-for-entry. The vector is loaded from GOT slot
+`0x6475A6D8` (file `0x11946D8`; `.got`, DATA/persistent). Builder `0x63BAE268` (file
+`0x5E8268`; CODE/restored) consumes these as Q6 curve data.
+
+| gamma_no.subindex | Curve VA range | File-offset range |
+|---|---|---|
+| `g00.s0` | `0x63E7F708..0x63E7F7E1` | `0x8B9708..0x8B97E1` |
+| `g00.s1` | `0x63E84DFC..0x63E84ED5` | `0x8BEDFC..0x8BEED5` |
+| `g01.s0` | `0x63E827FE..0x63E828D7` | `0x8BC7FE..0x8BC8D7` |
+| `g01.s1` | `0x63E829B2..0x63E82A8B` | `0x8BC9B2..0x8BCA8B` |
+| `g03.s0` | `0x63E8034C..0x63E80425` | `0x8BA34C..0x8BA425` |
+| `g03.s1` | `0x63E83D1E..0x63E83DF7` | `0x8BDD1E..0x8BDDF7` |
+| `g04.s0` | `0x63E81852..0x63E8192B` | `0x8BB852..0x8BB92B` |
+| `g04.s1` | `0x63E83C44..0x63E83D1D` | `0x8BDC44..0x8BDD1D` |
+| `g05.s0` | `0x63E82A8C..0x63E82B65` | `0x8BCA8C..0x8BCB65` |
+| `g05.s1` | `0x63E7EC78..0x63E7ED51` | `0x8B8C78..0x8B8D51` |
+| `g06.s0` | `0x63E7F996..0x63E7FA6F` | `0x8B9996..0x8B9A6F` |
+| `g06.s1` | `0x63E7F554..0x63E7F62D` | `0x8B9554..0x8B962D` |
+| `g07.s0` | `0x63E828D8..0x63E829B1` | `0x8BC8D8..0x8BC9B1` |
+| `g07.s1` | `0x63E82B66..0x63E82C3F` | `0x8BCB66..0x8BCC3F` |
+| `g08.s0` | `0x63E7C754..0x63E7C82D` | `0x8B6754..0x8B682D` |
+| `g08.s1` | `0x63E81778..0x63E81851` | `0x8BB778..0x8BB851` |
+| `g0A.s1` | `0x63E8192C..0x63E81A05` | `0x8BB92C..0x8BBA05` |
+| `g0B.s1` | `0x63E7F8BC..0x63E7F995` | `0x8B98BC..0x8B9995` |
+| `g0D.s1` | `0x63E7D030..0x63E7D109` | `0x8B7030..0x8B7109` |
+| `g0E.s1` | `0x63E7F62E..0x63E7F707` | `0x8B962E..0x8B9707` |
+| `g0F.s1` | `0x63E80DC2..0x63E80E9B` | `0x8BADC2..0x8BAE9B` |
+| `g10.s1` | `0x63E80272..0x63E8034B` | `0x8BA272..0x8BA34B` |
+| `g11.s1` | `0x63E823BC..0x63E82495` | `0x8BC3BC..0x8BC495` |
+| `g12.s1` | `0x63E82724..0x63E827FD` | `0x8BC724..0x8BC7FD` |
+| `g16.s1` | `0x63E82496..0x63E8256F` | `0x8BC496..0x8BC56F` |
+| `g18.s1` | `0x63E7E2C2..0x63E7E39B` | `0x8B82C2..0x8B839B` |
+| `g19.s1` | `0x63E82208..0x63E822E1` | `0x8BC208..0x8BC2E1` |
+| `g1A.s1` | `0x63E7EB9E..0x63E7EC77` | `0x8B8B9E..0x8B8C77` |
+| `g1B.s1` | `0x63E8264A..0x63E82723` | `0x8BC64A..0x8BC723` |
+| `g1C.s1` | `0x63E7F7E2..0x63E7F8BB` | `0x8B97E2..0x8B98BB` |
+| `g1D.s1` | `0x63E822E2..0x63E823BB` | `0x8BC2E2..0x8BC3BB` |
+| `g1F.s1` | `0x63E7D90C..0x63E7D9E5` | `0x8B790C..0x8B79E5` |
+| `g20.s1` | `0x63E80CE8..0x63E80DC1` | `0x8BACE8..0x8BADC1` |
+| `g21.s1` | `0x63E7E1E8..0x63E7E2C1` | `0x8B81E8..0x8B82C1` |
+| `g22.s1` | `0x63E8169E..0x63E81777` | `0x8BB69E..0x8BB777` |
+| `g23.s1` | `0x63E82570..0x63E82649` | `0x8BC570..0x8BC649` |
+
+Hit counts scanned each curve as raw bytes, even-offset little-endian `u16` entries, and Q6
+matches where `u16 == candidate*64`. Count order is `byte/u16/Q6`. The separate BlackGamma
+side is the 14 unique `1025 x u16-LE` curves above; values over `0xFF` have no byte count.
+These master-curve counts are additional and are not included in the earlier EC aggregate.
+S-Log3 target `g1F.s1` is included among all 36 and has zero direct-byte, direct-u16, and Q6
+hits for every candidate.
+
+| Candidate | 36 master curves: byte/u16/Q6 | 14 BlackGamma curves: byte/u16/Q6 |
+|---|---:|---:|
+| `0xE2` | 18 / 0 / 2 | 87 / 0 / 2 |
+| `0xE3` | 15 / 0 / 1 | 81 / 1 / 2 |
+| `0xEB` | 28 / 0 / 2 | 91 / 0 / 2 |
+| `0xF0` | 15 / 0 / 1 | 93 / 0 / 3 |
+| `0x386` | — / 0 / 2 | — / 0 / 2 |
+| `0x387` | — / 0 / 0 | — / 0 / 2 |
+| `0x388` | — / 0 / 0 | — / 1 / 3 |
+| `0x389` | — / 0 / 1 | — / 0 / 3 |
+| `0x38A` | — / 0 / 1 | — / 0 / 2 |
+| `0x38B` | — / 0 / 0 | — / 0 / 3 |
+| `0x38C` | — / 0 / 3 | — / 1 / 4 |
+| `0x377` | — / 0 / 0 | — / 0 / 2 |
+| `0x1C2` | — / 0 / 1 | — / 0 / 2 |
+| `0x1FF` | — / 0 / 1 | — / 0 / 2 |
+| `0x334` | — / 1 / 0 | — / 1 / 2 |
+| `0x335` | — / 1 / 0 | — / 0 / 2 |
+| `0x336` | — / 0 / 0 | — / 0 / 2 |
+| `0x337` | — / 0 / 1 | — / 0 / 2 |
+| `0x338` | — / 0 / 2 | — / 0 / 3 |
+| `0x339` | — / 0 / 2 | — / 0 / 2 |
+| `0x33A` | — / 0 / 1 | — / 0 / 2 |
+| `0x33B` | — / 0 / 1 | — / 0 / 2 |
 
 The other EC parameter clusters included in the count are the `PP_GammaType` map at
 `0x63F8A8D0..0x63F8A917` (file `0x9C48D0..0x9C4917`; `.rodata`, DATA/persistent; 36
