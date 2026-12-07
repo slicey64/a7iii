@@ -6410,13 +6410,14 @@ finding that `0x637b2dc0` installs these tables once and the runtime reads from 
 
 `research/deep_analysis/scripts/wave51.py`, **22 gates, all passing.**
 
-#### One loose end, and it is cheap to close
+#### The loose end, closed by the operator
 
-Whether a mode change was needed is **not determined by this run.** The drive followed somewhere in
-those 92 seconds, and the operator's actions in that window are not recorded. `enc_state_yc` shows
-38 of 128 bytes differing from stock, which is the 24p signature and is consistent with either a
-mode cycle ending in 4K or no cycle at all. One run settles it: write, wait, dump, touching
-nothing. Worth knowing, because "does this need a mode change?" decides how usable the lever is.
+The operator confirms they cycled 4K 24p → HD 120p → 4K 24p **and recorded a clip in each mode**
+in the 92 s between the write and the dump. So a mode change was **sufficient** to make the drive
+pick up the new table value. Whether it is **necessary** is still open — the step's own result
+proves the drive had not moved at write time, so something between the two made it follow, and a
+mode cycle was present. One run would settle necessity: write, wait, dump, touching nothing.
+That decides how usable the lever is in practice, not whether it works.
 
 #### What this does and does not achieve
 
@@ -6436,3 +6437,80 @@ Two concrete leads, both already in the dumps and needing no camera:
 The headroom question is also now measurable rather than theoretical: V can be raised and the
 camera keeps running (`lost sync seen: no`), so the next experiment can ask how far — and whether
 the active window can be opened into the room VTOTAL has just made.
+
+### Wave 52 (2026-12-07): the rt_t14 entry map, and the active geometry is already in the table
+
+Static, from the dumps already taken. The operator confirms the 4K → 120p → 4K cycle with a clip
+recorded in each mode preceded the Wave 51 dump, so a mode change was **sufficient** for the drive
+to pick up the new table value; necessity is still open.
+
+#### The entry map
+
+`rt_t14` is 47 entries of `0x78` = 30 words. Reading entries whose geometry is known and different
+pins the fields without any guesswork:
+
+| entry | w0 id | w2 H | w3 V | w12 width | w20 height |
+|---|---|---|---|---|---|
+| 21 | 50 | 455 | 2640 | 1920 | 1080 |
+| 24 | 76 | 455 | 2640 | 3840 | 2160 |
+| **25** | **77** | **455** | **3300 → 3620** | **3840** | **2160** |
+| 26 | 19 | 440 | 2730 | 5012 | 2820 |
+| 27 | 137 | 1 | 1 | 6000 | 3376 |
+| 28 | 31 | 525 | 2860 | 6000 | 3376 |
+
+**`e24` and `e25` are identical in all 30 words but two** — the mode id and `w3`. Two entries for
+the same `3840 x 2160` output differing only in frame length is independent evidence that `w3` is
+V, arrived at without touching the camera. And Wave 51's write moved `w3` and **nothing else** in
+the entry.
+
+**`e28` already describes `6000 x 3376`.** Open gate does not need a geometry this firmware has
+never seen — it needs the 4K entry pointed at a taller window. `2560`, the 3:2 height for a 3840
+width, is also already present, in `pin_param_table +0x26` and `+0x2e`.
+
+#### sgc1_param carries two row copies of rt_t18/rt_t40 — and they are stale
+
+`sgc1_param +0xa8` and `+0xfc` are each a 52-byte row in **rt_t18's exact column layout**, taken
+from row 25 of `rt_t18` and `rt_t40` respectively:
+
+- columns 0, 2, 4, 14, 15, 16 copied **verbatim** (4502, 3236, 128, 2566, 4096, 4096);
+- columns 12, 13, 18, 19 copied at **half** value (3300→1650, 3300→1650, 60502→30251, 162→81);
+- **c8 is the halved V minus 1, recomputed** — 1649, not 3299/2 = 1649.5. So this is a
+  recomputation, not a memcpy with a shift. The gate that checks this caught my first attempt at
+  stating the relation, which had c8 simply halved.
+
+So `rt_t18` is not inert — its row feeds a parameter block. But **the copies are stale**: in the
+two sessions where `rt_t18` row 25 held 3620, the copy still held 1650, half of the *old* 3300; and
+in the Wave 51 session the drive is at 3620 while the copy is still 1650. A mode cycle with three
+recordings did not refresh them. So they were built once, and `rt_t18`'s role remains unsettled —
+this wave makes the question sharper without answering it.
+
+`research/deep_analysis/scripts/wave52.py`, **29 gates, all passing.**
+
+#### The next experiment, and the thing to be careful about
+
+The obvious move is `e25 w20`: raise the height from 2160, with a matching rise in `w3` so the
+frame has room for the extra lines. Wave 51 already showed V can be raised and the camera keeps
+running (`lost sync seen: no`), so the headroom is real rather than theoretical. For a 3:2 frame at
+3840 wide the target is 2560, which needs V ≈ 3300 × 2560/2160 ≈ 3911.
+
+What to be careful about: **the output geometry is asserted in at least six more places**, and the
+encoder chain has to agree or the frame is produced and then mis-encoded. The census, all from
+ranges already dumped:
+
+| where | holds |
+|---|---|
+| `rt_t14` e24/e25 w12/w20 | 3840 x 2160 |
+| `enc_state_yc` +0x18/+0x1a, +0x20/+0x22, +0x28/+0x2a | 3840 x 2160, three times |
+| `yc_mode_table` +0x8c/+0x8e, +0x96/+0x98 | 3840 x 2160 |
+| `avc_row4` +0x4/+0x6 | 3840 x 2160 |
+| `create_ch_23976` +0x18/+0x1a | 3840 x 2160 |
+| `size_rt_ntsc`, `size_rom_ntsc`, `dfe_drv`, `fe_rec_0a`, `fe_rec_19` | 3376 (the sensor side) |
+| `pin_param_table` +0x26, +0x2e | **2560** |
+
+So the honest expectation for a `w20` write alone is *not* a taller recording: it is a readout and
+an encoder that disagree. That is still worth measuring — it would show whether `w20` is live at
+all, which is the same question `w3` faced — but the experiment should be framed as "is `w20`
+live", not "does this give open gate", and the undo must be exact.
+
+A cheaper first question, needing no write: whether raising V alone changed anything downstream in
+those encoder ranges. The Wave 51 dump can answer it, and the next wave should start there.
