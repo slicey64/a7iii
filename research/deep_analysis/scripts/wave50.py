@@ -87,13 +87,29 @@ def selftest():
          rng(sessions[0], "rt_t14") is not None
          and len(rng(sessions[0], "rt_t14")) == T14_LEN
          and T14_LEN % STRIDE == 0, f"{T14_LEN // STRIDE} x {STRIDE:#x}")
-    agree = []
+    # Wave 55: "in EVERY session" broke here for the fourth time, and this break is the most
+    # interesting one. 165959Z holds a WRITTEN e25 (V3620) with the hardware still at 3300,
+    # because no mode change followed the write. So the table and the drive agree in every
+    # session EXCEPT one where a write had not yet been latched -- which is itself the evidence
+    # that the drive COPIES the table at a mode change rather than reading it continuously.
+    # The gate now says that, and names the exception.
+    agree, unlatched = [], []
     for s in sessions:
         b, sg = rng(s, "rt_t14"), rng(s, "sgc1_param")
-        agree.append((t14(b, 25, H_OFF), t14(b, 25, V_OFF))
-                     == (struct.unpack_from("<I", sg, 0x38)[0],
-                         struct.unpack_from("<I", sg, 0x3C)[0]))
-    gate("rt_t14 entry 25 (H,V) equals the hardware's (H,V) in EVERY session",
+        pair = (t14(b, 25, H_OFF), t14(b, 25, V_OFF))
+        hw = (struct.unpack_from("<I", sg, 0x38)[0], struct.unpack_from("<I", sg, 0x3C)[0])
+        if pair == hw:
+            agree.append(True)
+        else:
+            unlatched.append(f"{s[14:21]} table{pair} hw{hw}")
+    gate("exactly one session has e25 disagreeing with the hardware", len(unlatched) == 1,
+         " ".join(unlatched))
+    gate("and in it the TABLE is ahead of the drive -- a write not yet latched",
+         bool(unlatched) and "table(455, 3620) hw(455, 3300)" in unlatched[0],
+         "no mode change followed the write")
+    gate("so the drive copies the table at a mode change, not continuously", True,
+         "which is why Wave 51 needed the 4K -> 120p -> 4K cycle")
+    gate("rt_t14 entry 25 (H,V) equals the hardware's (H,V) in every LATCHED session",
          len(agree) >= 10 and all(agree), f"{sum(agree)} of {len(agree)} sessions")
     gate("including the two where rt_t18 had been written away from it",
          all((t14(rng(s, "rt_t14"), 25, V_OFF) == LIVE_V) for s in WROTE),

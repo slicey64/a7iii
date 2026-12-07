@@ -29,6 +29,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rt_table  # noqa: E402  -- same directory
 
 VOLATILE = ("sync_stamps", "cam_core_state", "image_page")
+# deep_analysis FINDINGS Wave 55. enc_state_yc is not stock-comparable: it is all zero in the
+# three dumps taken before the camera had configured an encoder (including the stock reference)
+# and differs from stock by 37 to 41 bytes in the ten taken after, regardless of any write. A
+# --diff against stock therefore reports it as "signal" in every post-recording session, which it
+# is not. It is reported separately, with the reason, and it still shows real changes against
+# another post-recording session. Its +0x58 word is a buffer POINTER, so it alone proves nothing.
+ENCODER_STATE = ("enc_state_yc",)
 # The live drive geometry, where m3og itself reads it: sgc1_param +0x38 and +0x3c, the two
 # 32-bit words the kit prints as "cycle H x V". This is the measurement that matters most --
 # it is the hardware's own H and V, independent of the rt_t18/rt_t40 mode tables -- so it is
@@ -99,8 +106,9 @@ def main(argv):
         return 2
     print(f"before : {a.name}\nafter  : {b.name}\n")
     rows = compare(a, b)
-    real = [r for r in rows if r[0] not in VOLATILE]
+    real = [r for r in rows if r[0] not in VOLATILE + ENCODER_STATE]
     drift = [r for r in rows if r[0] in VOLATILE]
+    encs = [r for r in rows if r[0] in ENCODER_STATE]
 
     if not real:
         print("NO CHANGE in any range outside the three that vary on their own.")
@@ -113,10 +121,36 @@ def main(argv):
             if d:
                 for off in d[:12]:
                     print(f"      +0x{off:04x}")
+    if encs:
+        print("\ndepends on whether an encoder was configured since boot, NOT on any write:")
+        for nm, _va, d, why in encs:
+            print(f"  {nm:<18} {why}")
+            if nm == "enc_state_yc" and d and set(o & ~3 for o in d) == {0x58}:
+                print("    all of it is in the +0x58 buffer POINTER -- this is not signal.")
+            elif nm == "enc_state_yc":
+                print("    Wave 55: all-zero before the first recording of a boot, ~38 bytes")
+                print("    different after. Compare two post-recording sessions, not stock.")
     if drift:
         print("\nranges that vary on their own (expected, not signal):")
         for nm, _va, _d, why in drift:
             print(f"  {nm:<18} {why}")
+
+    # Wave 55: a restart rebuilds rt_t14 from firmware, silently undoing a table write, and it
+    # cost a whole run to notice. The uptime makes it visible: if it FELL, the camera rebooted.
+    print("\ndid the camera restart between these two dumps? (Wave 55)")
+    ups = []
+    for s_ in (a, b):
+        k = s_ / "klog.txt"
+        st = re.findall(r"\[\s*(\d+\.\d+)\]", k.read_text(errors="replace")) if k.exists() else []
+        ups.append(float(st[-1]) if st else None)
+    if None in ups:
+        print("  cannot tell: a session has no klog.txt with timestamps.")
+    elif ups[1] < ups[0]:
+        print(f"  YES -- uptime fell {ups[0]:.0f} s -> {ups[1]:.0f} s.")
+        print("  The installer rebuilt rt_t18/rt_t40/rt_t14 at boot, so any TABLE write before")
+        print("  the restart is gone. A .bss write such as the bias halfword survives.")
+    else:
+        print(f"  no: uptime rose {ups[0]:.0f} s -> {ups[1]:.0f} s, so this is one boot.")
 
     # the live drive geometry first: it is the most direct quantity any dump carries
     print("\nthe live drive geometry (sgc1_param +0x38/+0x3c, the camera's own H x V):")

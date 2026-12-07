@@ -133,6 +133,13 @@
 #     ./vtotal_bias_stage2.sh --after ; --diff
 #     ./vtotal_bias_stage2.sh --vheight-off     the ONLY undo
 #
+#   DO NOT RESTART THE CAMERA BETWEEN THE WRITE AND THE MODE CYCLE. Wave 55 cost a whole run to
+#   this: a restart re-runs the installer, which REBUILDS rt_t14/rt_t18/rt_t40 from firmware, so
+#   the table write is silently gone. (A .bss write such as the bias halfword does survive -- two
+#   different persistence classes.) The mode cycle is what makes the drive pick the table up, so
+#   write, then cycle, then dump, all in one power-on. --diff now prints whether the uptime fell
+#   between two dumps, which is how to tell.
+#
 #   DO NOT EXPECT A TALLER RECORDING. 3840x2160 is asserted in six other places this does not
 #   write. The readout and the encoder will disagree. The question is whether the drive follows
 #   the height at all -- the same question V faced, and the answer decides whether open gate is a

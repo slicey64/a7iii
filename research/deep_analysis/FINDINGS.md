@@ -6648,3 +6648,77 @@ question is whether anything reflects 2560: a changed byte in `dfe_img0`/`dfe_im
 `enc_state_yc`, or a new value in `sgc1_param`'s untouched fields. Wave 53 established that a V
 change alone moves **nothing** in 23 ranges, so any downstream movement at all is attributable to
 the height.
+
+### Wave 55 (2026-12-07): the height write landed; the run cannot answer liveness
+
+Three things happened in the `165959Z` session and only the first was intended.
+
+**1. The write landed exactly as designed.** `rt_t14` differs from stock in **four bytes** —
+e25's V and height, nothing else — and the siblings are at stock, so one entry changed:
+
+| | e19 V | e22 V | e25 V | e25 height | drive V |
+|---|---|---|---|---|---|
+| `163533Z` (Wave 51) | 3620 | 3620 | 3620 | 2160 | **3620** |
+| `165959Z` (this run) | 3300 | 3300 | **3620** | **2560** | 3300 |
+
+**2. The camera restarted** between the two runs — uptime fell **941 s → 118 s** — and the
+installer rebuilt `rt_t14` from firmware. That is why `--vrow14-off` reported `NOTHING TO DO` and
+why the drive was back at 3300 *before* the write. Proof independent of timestamps: level 64
+refuses unless e19/e22 read stock, and it reported `DONE`.
+
+**3. No mode change followed the write** (67 s, no cycling), so the drive was never re-latched.
+**Liveness is untested. This is not a negative result.**
+
+`2560` appears **nowhere** it did not already appear, in the camera's entire dumped memory.
+
+#### Two things the `--diff` against stock got wrong
+
+- **`enc_state_yc`'s "38 of 128 bytes differ" is not signal.** It differs from stock by 37–41
+  bytes in **ten** sessions, including ones recorded before any write existed. **Stock is the
+  outlier**: it is one of only three dumps taken before the camera had configured an encoder
+  (`041816Z`, `043521Z`, `153655Z` are all-zero).
+- Against the Wave 51 session only **3** bytes differ, and all three lie in one word at `+0x58`
+  which holds a **pointer** — `0x60a5da00`, `0x60a5dd00`, `0x65d5fd00`, `0x68ea3a00` across
+  sessions. A buffer address, not geometry.
+
+Both are now fixed in the tool rather than left as lore. `diff_dump.py` reports `enc_state_yc`
+in its own category with the reason, and **prints whether the uptime fell between the two dumps** —
+the check that would have caught the restart immediately. `vtotal_bias_stage2.sh` now says, in
+the recipe itself, not to restart between the write and the mode cycle.
+
+#### Two persistence classes — Wave 47 refined, not contradicted
+
+| object | across the `16:58:01` restart |
+|---|---|
+| `vt_bias_obj +0xb0` (`.bss`) | **survived**: 320 before and after |
+| `rt_t14` e25 V (a table) | **lost**: 3620 → stock 3300 |
+
+"A restart clears it" is **true of the tables and false of `.bss`**. The installer re-runs at boot
+and rebuilds `rt_t18`/`rt_t40`/`rt_t14`; `.bss` is carried through. Both earlier findings were
+right about different objects.
+
+#### The most interesting gate failure yet
+
+"In EVERY session" broke for the **fourth** time, and this break earned its keep. `165959Z` holds
+a **written** e25 (V3620) with the hardware still at 3300. So the table and the drive agree in
+every session *except* one where a write had not yet been latched — which is itself the evidence
+that **the drive copies the table at a mode change rather than reading it continuously**, and
+explains why Wave 51 needed the 4K → 120p → 4K cycle. `wave50` now states that and names the
+exception; `wave48`'s dissociation gate became existential; `wave49`'s exclusion counts rather
+than assumes one.
+
+`research/deep_analysis/scripts/wave55.py`, **21 gates, all passing.** All green: `wave40` 47/0,
+`wave45` 25/0, `wave47` 16/0, `wave48` 33/0, `wave49` 34/0, `wave50` 31/0, `wave51` 22/0,
+`wave52` 29/0, `wave53` 15/0, `wave54` 35/0, `wave55` 21/0, `m3og.py` 0 failed, plus `rt_table`,
+`diff_dump`, `extract_result`, `test_partial_answer`.
+
+#### The re-run, which now answers two questions at once
+
+Because only e25 was written this time, the cycle tests **both** open questions together:
+
+- **Is e25 the live entry?** Wave 51 wrote e19, e22 *and* e25, so its attribution was never
+  airtight (Wave 54 said so). If the drive reaches 3620 from e25 alone, it is settled.
+- **Is the height live?** The same run shows whether anything reflects 2560.
+
+If the drive stays at 3300 after a real mode cycle, the live entry is e19 or e22 and Wave 51's
+attribution needs correcting.

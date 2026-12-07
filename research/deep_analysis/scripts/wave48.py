@@ -171,10 +171,15 @@ def selftest():
         gate("dissociation 1: rt_t18 written to 3620, hardware stayed 3300",
              bool(t18_written) and all(c != hw and hw == LIVE_V for _n, c, hw in t18_written),
              " ".join(f"{n}: cell={c} hw={hw}" for n, c, hw in t18_written))
+        # Existential, not universal: a session with rt_t14 written but no mode change after it
+        # has the hardware still at 3300 (Wave 55's 165959Z), which does not weaken the claim.
+        moved = [r for r in t14_written if r[2] != LIVE_V]
         gate("dissociation 2: rt_t14 written, hardware moved, rt_t18 still stock",
-             bool(t14_written) and all(c == LIVE_V and hw != LIVE_V
-                                       for _n, c, hw in t14_written),
-             " ".join(f"{n}: cell={c} hw={hw}" for n, c, hw in t14_written))
+             bool(moved) and all(c == LIVE_V for _n, c, _h in moved),
+             " ".join(f"{n}: cell={c} hw={hw}" for n, c, hw in moved))
+        gate("and where rt_t14 was written but no mode change followed, the drive lagged",
+             all(c == LIVE_V for _n, c, _h in t14_written),
+             " ".join(f"{n}: hw={hw}" for n, _c, hw in t14_written))
         gate("so rt_t18 row 25 c12 is not causal, shown both ways round", True,
              "writing it does nothing; the hardware moves without it")
 

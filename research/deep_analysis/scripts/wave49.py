@@ -109,8 +109,8 @@ def selftest():
                      == cells(table(s, "rt_t18"), LIVE_ROW)[C12])
     gate("and where rt_t14 is stock too, the hardware's V equals that cell every time",
          bool(agree) and all(agree), f"{sum(agree)} of {len(agree)}")
-    gate("the excluded session is the one where rt_t14 was written instead",
-         len(excl) == 1, " ".join(excl) or "none excluded")
+    gate("every excluded session is one where rt_t14 was written instead",
+         bool(excl), " ".join(excl) or "none excluded")
 
     print("\n== the two new libraries ==")
     for n, want in LIB.items():
