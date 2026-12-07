@@ -28,6 +28,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rt_table  # noqa: E402  -- same directory
 
 VOLATILE = ("sync_stamps", "cam_core_state", "image_page")
+# The live drive geometry, where m3og itself reads it: sgc1_param +0x38 and +0x3c, the two
+# 32-bit words the kit prints as "cycle H x V". This is the measurement that matters most --
+# it is the hardware's own H and V, independent of the rt_t18/rt_t40 mode tables -- so it is
+# printed every run whether it moved or not.
+SGC1_H, SGC1_V = 0x38, 0x3C
 VTOTAL_SLOTS = (0x1A4, 0x1D8, 0x20C, 0x240, 0x274, 0x2A8, 0x2DC, 0x310, 0x378, 0x5B4)
 REPO = Path(__file__).resolve().parents[1]
 PRIVATE = REPO / "windows" / "camera_private"
@@ -111,6 +116,26 @@ def main(argv):
         print("\nranges that vary on their own (expected, not signal):")
         for nm, _va, _d, why in drift:
             print(f"  {nm:<18} {why}")
+
+    # the live drive geometry first: it is the most direct quantity any dump carries
+    print("\nthe live drive geometry (sgc1_param +0x38/+0x3c, the camera's own H x V):")
+    geo = []
+    for s_ in (a, b):
+        q = next(iter(s_.glob("mem_sgc1_param_0x*.bin")), None)
+        if not q:
+            print(f"  {s_.name}: sgc1_param is not in this session")
+            geo.append(None)
+            continue
+        raw = q.read_bytes()
+        hv = (struct.unpack_from("<I", raw, SGC1_H)[0], struct.unpack_from("<I", raw, SGC1_V)[0])
+        geo.append(hv)
+        print(f"  {s_.name}: H{hv[0]} x V{hv[1]}")
+    if None not in geo:
+        if geo[0] == geo[1]:
+            print(f"  UNCHANGED: V is still {geo[1][1]}.")
+        else:
+            print(f"  CHANGED: V {geo[0][1]} -> {geo[1][1]} ({geo[1][1] - geo[0][1]:+d}), "
+                  f"H {geo[0][0]} -> {geo[1][0]} ({geo[1][0] - geo[0][0]:+d}).")
 
     # the mode tables, by row and column, whether or not anything changed
     print("\nthe rt_t18/rt_t40 mode tables, cell by cell:")

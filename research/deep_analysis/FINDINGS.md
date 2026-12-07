@@ -5769,3 +5769,70 @@ not, and that a salvaged partial is status-stripped. `m3og.py --selftest`: 0 fai
 The bias is already set, so no `--write` is needed. Record a clip without unplugging or powering
 off, then `--after` and `--diff`. If the camera does get restarted first, the bias goes with it
 and the sequence starts again from `--write`.
+
+### Wave 44 (2026-12-07): the first real measurement of the lever — and it reads inert
+
+`152137Z_dump` **completed**: 352245 bytes, a full 52-range dump taken with the bias at 320. This
+is the measurement the last six waves were building towards.
+
+**The write is confirmed in place by the diff itself:** `vt_bias_obj` differs from the stock
+baseline in exactly two bytes, `+0xb0` and `+0xb1`, and the bias halfword reads `0 -> 320`.
+
+**Four ranges changed outside the three known-volatile ones:**
+
+| Range | Bytes differing | Reading |
+|---|---|---|
+| `vt_bias_obj` (`0x643450f8`) | 2 of 256, at `+0xb0`/`+0xb1` | **the write itself** |
+| `enc_state_yc` (`0x64134f20`) | 38 of 128 | movie-mode encoder state |
+| `refresh_state` (`0x64354780`) | 9 of 384 | movie-mode refresh state |
+| `staging` (`0x64745700`) | 9 of 1856 | movie-mode staging |
+
+The three non-bias ranges are the camera being in 4K24 XAVC S where the baseline was not: this
+dump's `sfmc_enc_timing` reports `sig_pass 1` with a live descriptor at `0x11769ce8` —
+`fileformat=0x05 -> stream_type=4 (XAVCS_MP4), 3840x2160 @ 24fps, xcheck=PASS` — while
+`043521Z`'s reported `sig_pass 0, sig_fail 3`, no descriptor at all. So the camera did configure a
+movie drive in the interval.
+
+**And nothing about the drive moved.**
+
+- **`sgc1_param` is byte-identical** — the same SHA-256 as `041816Z`, `043521Z` and
+  `20261204T160423Z`. This is the strongest instrument in the kit and it had not been named as
+  one: `sgc1_param +0x38`/`+0x3c` is where `m3og` itself reads the `cycle H x V` it prints, so it
+  is the hardware's own drive geometry, **independent of `rt_t18`/`rt_t40` entirely**. It reads
+  **H455 x V3300** in every dump ever taken, bias or no bias.
+- `rt_t18` and `rt_t40`: **zero cells changed**, across all 47 rows x 26 columns of each.
+- Every `timing_*`, `size_*`, `readout_*`, `dfe_*` range and `pin_param_table`: byte-identical.
+
+`linux/diff_dump.py` now prints the live drive geometry from `sgc1_param` every run, before the
+mode tables, whether it moved or not.
+
+#### What this does and does not establish
+
+**Established.** A 320 bias sat in `0x643451a8` while the camera configured a 4K24 movie drive,
+and afterwards the live drive geometry and every table that describes it were byte-identical to
+stock. The lever, as written, does not move VTOTAL by any route this dump can see.
+
+**Two gaps remain, and they are not small.**
+
+1. **We cannot show that `0x63b652d0` ran.** Its only call site, `0x63b7086c`, sits on the third
+   of at least three guarded branches: `cbz r6` at `0x63b7084e` goes to `0x63b6ed18` instead,
+   `ldr r3,[r5,#0x6b4]` then `cbnz r3` goes on to `cmp r3,#1` and `0x63b69920` at `0x63b70886`.
+   So the movie-format apply path has siblings, and which one runs for 4K24 XAVC S is unknown. A
+   bias on a generator that never ran would produce exactly this result.
+2. **Its output goes somewhere no dump range covers.** Wave 41: the computed VTOTAL is stored into
+   the fourth argument at `+0x72`/`+0x74`/`+0x76`/`+0x78` of a descriptor at least `0x1b2` bytes
+   long, and `+0x4e` holds the bias-fed addend raw. If the bias reached that descriptor and
+   something downstream clamped or ignored it, every range we dump would look exactly as it does.
+
+**So the next work is static, and it is well defined:** find the descriptor's runtime address —
+`+0x4e` would show the bias arriving and `+0x72` what VTOTAL was computed to be, which separates
+"the generator never ran", "it ran and the bias did not reach it" and "it ran, the bias reached it,
+and something downstream discarded the result". Those three are indistinguishable from today's
+dump and call for completely different responses. Tracing `0x63b70xxx` for the descriptor and for
+which branch 4K24 takes is one wave's work and needs no camera.
+
+**One confound to close first, which only the operator can answer:** whether the movie drive was
+configured *after* the bias went in at `045611Z` (≈04:56 UTC) or before it. `043521Z` is the last
+dump with no encoder descriptor and it predates the write; a clip was recorded around `044710`,
+which also predates it. If no movie-mode entry has happened since `045611`, the drive was never
+reconfigured with the bias in place and this dump proves nothing about the lever.
