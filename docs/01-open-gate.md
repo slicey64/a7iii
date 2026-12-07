@@ -103,10 +103,12 @@ current K2 RAM-patch route and has not been pursued.
 
 ### The strongest unresolved candidate: format aspect to sensor mode
 
-> **SUPERSEDED — see §Wave 33 below (2026-12-06, later pass).** The `0x2044` half of this
-> section is withdrawn: `0x2044` is a property-change *notification* ID, and its handler
-> registry is a reporting pump (`0x63bdf3ac`), not an event consumer on the way to geometry.
-> The `SET_MOVIE_FORMAT` field layout below is confirmed.
+> **ANSWERED IN THE NEGATIVE — see §Wave 33 and §Wave 35 below (2026-12-06, later passes).**
+> Two separate withdrawals. `0x2044` is a property-change *notification* ID, and its handler
+> registry is a reporting pump (`0x63bdf3ac`), not an event consumer on the way to geometry
+> (Wave 33). And the aspect field itself has **no consumer that reads its value** anywhere in
+> this image (Wave 35), so setting `asp` to a 3:2 code cannot change the readout. The
+> `SET_MOVIE_FORMAT` field layout below is confirmed; the route is not.
 
 `SET_MOVIE_FORMAT` (`0x63be4c70`) stores requested size, frame-rate, aspect, proxy, and raw-format fields
 under `0x645ff774+0x20..+0x44`; `CheckSetMovieFormat` (`0x63be6120`) checks size, frame-rate, aspect, and
@@ -398,3 +400,36 @@ the other.
 
 The completion machinery (`0x63be4c10` poster, `0x645ff614`, `0x64600154`, and the `_COMP`
 predicates `0x63be40d8` / `0x63be4074`) is command acknowledgement only; it applies nothing.
+
+---
+
+## Wave 35 — the aspect field has no consumer
+
+Driver: `research/deep_analysis/scripts/wave35.py` (`selftest`, 16 gates, `PASS`). Full record in
+[`research/deep_analysis/FINDINGS.md`](../research/deep_analysis/FINDINGS.md) §Wave 35.
+
+Wave 34 left the aspect question open because no tool resolved the `desc[slot] + offset` channel.
+This wave builds that tool — a forward descriptor-slot tracker — and answers it.
+
+The descriptor layout recovers to **46 slots, 30 of them `state_base + K`**, with
+`desc+0x00 = state_base + 0`, the movie-format record. Each of VD_Pre's eight appliers `memcpy`s
+`0xbc` bytes (47 slots) of the descriptor into its own cache (`0x645f38a8`, `0x6420e0ec`,
+`0x645ff048`, `0x643b1658`, `0x64360508`, `0x64607ab0`, `0x6460188c`, `0x64346dcc`), so the
+consumer set is those eight plus every function that forms one of the caches — **29 frames**.
+
+Across those 29 frames the tracker resolves 27 field accesses at 13 distinct state offsets, and
+**zero** at `+0x20` (size), `+0x24` (fr), `+0x2c` (asp), `+0x30` (sizeh), `+0x34`, `+0x38` or
+`+0x3c`. The positive control is built in: `+0x4` and `+0x544` are inside the format record and
+are read through slot 0 six times, so slot 0 is genuinely dereferenced and the zero counts are a
+property of the code, not a dead channel.
+
+**Every read of `asp` in the image** is now accounted for: three in the command module
+(`0x63be4ca6`, `0x63be4b3e`, `0x63be615e` — change-compare and checker), and one in VD_Pre
+(`0x63952f50`) that marshals it into a `0x5c` query record whose two consumers ignore it.
+Nothing acts on its value. `sizeh`, `proxy`, `proxyfr` and `raw` are in the same position;
+`size` and `fr` are the only format fields with a real consumer.
+
+**So the aspect route is closed.** It is accepted, stored, compared, published in notification
+`0x2044`, snapshotted and marshalled — and never acted on. Of the four candidates this document
+ranked, the `0x2044` event route and the aspect route are both now withdrawn on evidence, Path A
+is blocked on camera, and Path B remains untested.

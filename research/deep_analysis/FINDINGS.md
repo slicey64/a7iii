@@ -4670,3 +4670,123 @@ imaging-side copy of the format fields was found.
    accepted format after validation.
 4. The eight appliers are unnamed. `0x637cabfc` sits in the `0x637cxxxx` range next to the
    Path B SGC addresses, so naming them is worth a pass.
+
+## Wave 35 — a forward descriptor-slot tracker, and the aspect field has no consumer
+
+Driver: `research/deep_analysis/scripts/wave35.py` (`selftest` / `slots` / `track` / `asp`).
+`SELFTEST PASS` (16 gates). Image hash rechecked.
+
+Wave 34 identified a sixth addressing channel — subsystems reach the movie-format record as
+`desc[slot] + offset` — and left the field-liveness question open because no tool resolved it.
+This wave builds the tool and answers the question.
+
+### Q1 — the tracker
+
+Two stages, both gated:
+
+1. **Slot recovery.** `0x63d432a6`'s seven sub-builders are straight-line code, so a small
+   symbolic evaluator (`r0` = composite state base, `r1` = descriptor) recovers the layout.
+   **46 slots are assigned: 30 resolve to `state_base + K`, 16 are pointers loaded out of the
+   state** (`*(state+0x4540..0x4558)`) and so are not resolvable from the image at rest.
+   `desc+0x00 = state_base + 0` — the movie-format record. Four slot values are pinned to
+   hand-decoded answers in the selftest (`+0x00`, `+0x04` = `+0x9dc`, `+0x08` = `+0xa2c`,
+   `+0x0c` = `+0x2708`), plus a negative control at an unassigned offset.
+2. **Forward dataflow.** Enter a consumer with a register holding the descriptor, propagate
+   `desc[slot]` loads into `state_base + K`, record every offset then applied, and invalidate
+   registers on write and across calls so no stale base can be carried.
+
+### Q2 — eight descriptor caches, not one
+
+Each of VD_Pre's eight appliers conditionally `memcpy`s `0xbc` bytes — 47 slots — of the
+descriptor into its own buffer, then works through that copy:
+
+| Applier | Cache |
+|---|---|
+| `0x63bd4b4c` | `0x645f38a8` |
+| `0x637cabfc` | `0x6420e0ec` |
+| `0x63bd7da8` | `0x645ff048` |
+| `0x63ae8c58` | `0x643b1658` |
+| `0x639ce21c` | `0x64360508` |
+| `0x63c02350` | `0x64607ab0` |
+| `0x63becef8` | `0x6460188c` |
+| `0x6392f644` | `0x64346dcc` |
+
+Each cache is PIC-formed inside its own applier, which the selftest gates for all eight. The
+consumer set is therefore the eight appliers plus every function that PIC-forms one of the
+caches: **29 frames**.
+
+### Q3 — the result, with its positive control
+
+Across those 29 frames the tracker resolves **27 field accesses at 13 distinct state offsets**:
+
+| State offset | Accesses |
+|---|---|
+| `+0x0004` | 5 (halfword) |
+| `+0x0544` | 1 |
+| `+0x09e4`, `+0x09e8` | 1, 6 |
+| `+0x0a30`, `+0x0a3c`, `+0x0abc`, `+0x0acf`, `+0x0adc` | 1, 1, 1, 6, 1 |
+| `+0x0f54`, `+0x0f69`, `+0x279a`, `+0x3918` | 1 each |
+
+And for the movie-format fields:
+
+| Field | Offset | Accesses |
+|---|---|---|
+| size | `+0x20` | **0** |
+| fr | `+0x24` | **0** |
+| asp | `+0x2c` | **0** |
+| sizeh | `+0x30` | **0** |
+| proxy / proxyfr / raw | `+0x34` / `+0x38` / `+0x3c` | **0** |
+
+**The positive control is built in.** `+0x0004` and `+0x0544` are inside the movie-format
+record and are reached through slot 0, six times. Slot 0 is therefore dereferenced and read by
+these consumers, so a zero count for the format fields is a property of the code, not a dead
+channel or a broken tracker.
+
+### Q4 — the complete consumer set for the aspect field
+
+Collecting Wave 33, Wave 34 and this wave, every read of `asp` in the image is:
+
+| Base | Site | What it is |
+|---|---|---|
+| `0x645ff774+0x2c` | `0x63be4ca6` | `SET_MOVIE_FORMAT`'s change-compare, to decide whether to notify |
+| `0x645ff774+0x2c` | `0x63be4b3e` | the sibling setter `0x63be4afc`, same purpose |
+| `0x645ff774+0x2c` | `0x63be615e` | `CheckSetMovieFormat` |
+| `0x640e0998+0x2c` | `0x63952f50` | VD_Pre marshalling it into the `0x5c` query record |
+| query record `+0x1c` | — | read by neither `0x63d4300c` nor `0x6394cc48` |
+| descriptor slot 0 `+0x2c` | — | 0 of 29 tracked frames |
+| `0x640e50b8`, `0x6432f40c` | — | no field access / state `+0xd0` only |
+
+**Nothing in this image acts on the value of `asp`.** It is accepted, range-checked by no table
+at all, stored, compared for change detection, published as part of notification `0x2044`,
+snapshotted once per vertical drive, and marshalled into a query record that ignores it. The
+same holds for `sizeh`, `proxy`, `proxyfr` and `raw` on the apply side; `size` and `fr` are the
+only two fields with a consumer that reads them (`0x6394cc48` and `0x63d4300c`).
+
+**Consequence for open gate: the aspect field is not a lever.** docs/01's "strongest unresolved
+candidate — format aspect to sensor mode" is now answered in the negative, on the apply side,
+for this firmware build. Setting `asp` to a 3:2 code cannot change the readout because no code
+reads `asp` to select anything.
+
+### Bounds
+
+- The tracker resolves one frame per consumer. It follows a descriptor handed to a callee in
+  `r0`-`r3`, but the only such hand-offs in the appliers are to `memcpy` (`0x63ad2a58`), which
+  is how the eight caches are filled, so there is nothing further to follow in this channel.
+- Each applier also stores *derived* values into its cache at `+0xbc` and beyond. Those
+  per-subsystem layouts are a separate analysis; a format field could in principle be
+  transformed into one of them by an applier, but no applier reads a format field to begin with,
+  which is the point.
+- The `+0x144`..`+0x164` "accepted format shadow" group in `0x645ff774` is a different
+  representation, written by `0x63be4138`, `0x63be4178`, `0x63be45dc`, `0x63be467c`,
+  `0x63be46e0` and read by `0x63be86dc`, `0x63be8710`, `0x63be8744`, `0x63be88b0`,
+  `0x63be8d9c`. Those writers belong to **other** AV commands, not to `0x4000`, and none of
+  them reads `0x645ff774+0x2c`. It is not an `asp` representation, but it has not been mapped.
+
+### Next trace
+
+1. Map the `+0x144`..`+0x164` shadow group and name the commands that own it, to close the last
+   representation of movie-format-like state.
+2. `size` and `fr` are the live fields. `0x6394cc48`'s `tbb` selects on
+   `byte[0x640e1a4c] >> 4`; identify that object and what its nibble means, since that is what
+   decides whether the per-frame path treats a given `size`/`fr` as allowed.
+3. The forced-format override at `0x63be4e02` still has no identified gate object.

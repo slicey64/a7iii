@@ -88,3 +88,12 @@ All VAs for `av-cam.bin` at flat base `0x635C6000`.
 | Per-frame appliers (`f(descriptor, out, index)`) | `0x63bd4b4c`, `0x637cabfc`, `0x63bd7da8`, `0x63ae8c58`, `0x639ce21c`, `0x63c02350`, `0x6392f644`, `0x63becef8` |
 | Descriptor cache of applier `0x637cabfc` | `0x6420e0ec` |
 | In-flight completion record / `_COMP` predicates | `0x64600154` / `0x63be40d8`, `0x63be4074` |
+
+## Descriptor channel (Wave 35)
+| What | VA |
+|---|---|
+| Descriptor sub-builders (slot map; 46 slots, 30 resolvable) | `0x63d43122`, `0x63d43220`, `0x63d43238`, `0x63d43250`, `0x63d4326a`, `0x63d4327a`, `0x63d43292` |
+| `desc+0x00` = the movie-format record | `state_base + 0` |
+| Per-applier descriptor caches (`0xbc` = 47 slots each) | `0x645f38a8`, `0x6420e0ec`, `0x645ff048`, `0x643b1658`, `0x64360508`, `0x64607ab0`, `0x6460188c`, `0x64346dcc` |
+| Accepted-format shadow group (other AV commands; unmapped) | `0x645ff774+0x144`…`+0x164` |
+| Its writers / readers | `0x63be4138`, `0x63be4178`, `0x63be45dc`, `0x63be467c`, `0x63be46e0` / `0x63be86dc`, `0x63be8710`, `0x63be8744`, `0x63be88b0`, `0x63be8d9c` |
