@@ -5408,3 +5408,56 @@ hazard was avoided this time: no committed library that fails to reproduce was t
 **One bug of mine, found by its own crash:** the new negative-control gate bound its result to
 `off`, shadowing the `vtbias_off` library bytes, so the later FP scan was handed a list of
 integers. Renamed.
+
+### Wave 40 run 2 (2026-12-07): the data write PERSISTS — and VTOTAL did not move
+
+Three completed sessions, in order:
+
+| Session | Step | Bias before | Outcome | VTOTAL (ten slots, both tables) |
+|---|---|---|---|---|
+| `044710Z_vtbias` | vtbias | `0000…` | **DONE**, after `4001` | `0x0e96` before **and** after |
+| `044754Z_vtbias` | vtbias | **`4001…`** | NOT DONE (refused) | `0x0e96` |
+| `044823Z_vtbias_off` | vtbias_off | `4001…` | **DONE**, after `0000` | `0x0e96` |
+
+**Result 1 — the data write persists across a session boundary.** `044754` found `4001` still in
+place 44 seconds later, after the camera had left service mode, returned as mass storage, and
+been taken into service mode again. **This is the thing test18 could not do.** test18's *code*
+patch was restored by the camera; this *data* write is not. docs/01's decisive comparison — data
+persists, code reverts — now holds for the bias object specifically, which was the entire reason
+Wave 38 went looking for a data-resident lever.
+
+**Result 2 — the undo works.** `044823` took `4001` back to `0000` and read it back.
+
+**Result 3 — VTOTAL did not move.** All ten slots of both `rt_t18` and `rt_t40` read `0x0e96`
+(3734) in every session, before and after every write.
+
+**Result 3 is not yet interpretable, and it is important not to over-read it.** The bias is only
+consumed when the generator `0x63b652d0` runs, and those tables are only rewritten then. Nothing
+in these three sessions shows the generator having run while the bias was set: the camera was in
+service mode or mass-storage mode throughout, and the three runs are 44 s and 29 s apart, which
+is too tight for an exit to movie mode and a recording. So the honest reading is:
+
+- **Established:** the write lands, reads back, survives a service-mode round trip, and undoes.
+- **Not established:** whether a bias in place *while the drive is reconfigured* reaches VTOTAL.
+  An unchanged table is the expected output either way until the generator re-runs.
+
+This is the same trap Wave 33 and Wave 37 fell into from the other side — reading a quantity that
+reports a computation rather than the computation itself. An unchanged `rt_t18` here is evidence
+about the *table*, not yet about the *lever*.
+
+**The structural tension to solve next.** The write can only be made in service mode; the
+generator only runs in normal camera operation; and returning to service mode afterwards may need
+a re-plug, which clears RAM (Wave 40 run 1). The window that run 2 proves exists —
+service → mass storage → service, with RAM intact — is the window a recording has to fit inside.
+Whether a clip can be recorded without a re-plug is a question about camera handling, not
+firmware, and it decides whether this route is testable at all by this method.
+
+Two further notes:
+
+- The `vtbias` result does **not** carry the camera log or the "last frame" line; those belong to
+  the dump level's reporting. So the result file itself cannot confirm whether a recording
+  happened. If the levels should answer that question themselves, they need the dump's frame
+  readout added.
+- `044629Z_vtbias` failed with "the camera did not come back as a service device", the same mode
+  I had logged on 4 December. It is a third intermittent failure mode, distinct from the
+  read-back stall.
