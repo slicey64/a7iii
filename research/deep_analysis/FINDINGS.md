@@ -5689,3 +5689,83 @@ camera has not been restarted since. With the pre-flight fix, the next step of a
 it, save it as `old_result_0.txt` and delete it — recovering `150015`'s measurement, including
 whether the bias write landed. If the camera has been power-cycled since, the file is gone and so
 is the write, and the sequence starts again from `--write`.
+
+### Wave 43 (2026-12-07): the salvage worked, the write is 10 hours old, and the slowness was ours
+
+`151128Z_vtbias` **completed** — the first clean finish since `044823` — and it answered three
+things at once.
+
+**1. The Wave 42 salvage recovered `150015`'s lost result.** The pre-flight read of the stale file
+stalled again, 30281 of 32329 bytes arrived, and this time they were saved as `old_result_0.txt`
+and the file was deleted, so the step went on and sent its library. The hole is 2048 bytes at file
+offset 4092, holding page hashes, the `tv system` line and three `block` lines. **The bias lines
+survived it**, at recovered offset 16105.
+
+**2. `150015` did not write the bias — it refused, because the bias was already set.** The
+recovered text reads:
+
+```
+== write level 0x2c
+bias fields before: 0x643451a8 4001000000000000
+vtotal rt_t18 before: 0x0e96 x10
+vtotal rt_t40 before: 0x0e96 x10
+NOT DONE: the bias fields are not all zero, so something live owns them; nothing is written
+```
+
+and `151128` says exactly the same. `4001` little-endian is **320**, the value stage 2 writes. So
+the write that is in place now was made by **`045611Z_vtbias`** — the run that was interrupted
+before its result reached disk — since `044823Z_vtbias_off` had zeroed the pair and nothing else
+ran in between. **The bias has therefore been live since about 04:56 UTC, roughly ten hours, and
+the camera has not been power-cycled or re-plugged in that time** (the write is RAM-only, and the
+result file's survival in `tmp_network` says the same). What is *not* known is whether the
+generator has run in those ten hours — that needs a recording, and no full dump has completed
+since the bias went in.
+
+**3. The "45 seconds to a minute a run" was never the mass-storage round trip.** Phase timings
+across the last twelve sessions:
+
+| phase | time |
+|---|---|
+| let go of the Linux mass-storage driver | 0.11 – 0.24 s |
+| mass storage → service mode | **1.14 – 1.26 s**, every run |
+| the actual work, clean | **0.55 s** |
+| tail sleep after the stop request | a flat **3.00 s** |
+| **a clean run, end to end** | **4.7 s** (`044710`: 4.79 s, `044823`: 4.72 s) |
+
+Every slow run is explained by the 15-second read timeout alone: one stall = 19.7 s (`044754`),
+two = 34.4 s (`043943`), four = 72.5 s (`043801`), six = 94.6 s (`150015`, `150233`, `151128`).
+The mass-storage phase is also not optional — the camera exposes the service interface
+(`054c:0336`) only after `START_SENSER` goes over the mass-storage interface, so a session has to
+begin there. The two 28.8 s and 34.2 s "let go" outliers were `045532`/`045611`, where the camera
+had actually been disconnected.
+
+#### What changed
+
+- **The read timeout is now measured, not guessed.** Across every session — 545 parts, 935 reads
+  after the first in a part — the slowest gap between consecutive successful reads inside a part
+  is **8.8 ms**, the median 0.2 ms, and the slowest first read of a part 33 ms. The flat 15 s was
+  about 1700x the worst healthy gap. It is now 15 s for the **first attempt** of a part and 2 s
+  for retries (still ~230x the worst healthy gap), so a broken part costs 25 s instead of 90.
+- **The 3 s tail sleep is a poll**, same cap, returns as soon as the camera is back as
+  `054c:0C02` — in practice milliseconds.
+- **A salvaged partial is now status-stripped.** `.partial` is the raw answer and `command()`
+  strips the 4-byte status word; the first salvage did not, so `old_result_0.txt` in
+  `151128Z_vtbias` carries a 4-byte prefix of its own status word. Later ones will not.
+
+**One fix deliberately not made.** "A non-zero short read ends the transfer" would have cut the
+dead waiting to nothing, and it is **wrong on this device**: three archived sessions
+(`041416Z_dump`, `043801Z_dump`, `043943Z_vtbias`) contain a non-zero short read followed by more
+data in the same part. All three had already stalled, so the rule may hold for healthy transfers,
+but the evidence does not support acting on it. Zero-length reads are different and already
+handled — successful 352 KB dumps contain exactly ten of them, one every 32 KB.
+
+`linux/test_partial_answer.py` is now 13 gates, all passing, including that the first attempt asks
+for the long timeout and no later one does, that the six waits of a broken part total 25 s, that
+the tail poll returns immediately when the camera is back and still honours its cap when it is
+not, and that a salvaged partial is status-stripped. `m3og.py --selftest`: 0 failed.
+
+#### The run that is still outstanding
+
+The bias is already set, so no `--write` is needed. Record a clip without unplugging or powering
+off, then `--after` and `--diff`. If the camera does get restarted first, the bias goes with it
+and the sequence starts again from `--write`.

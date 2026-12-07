@@ -156,8 +156,7 @@ def live(session, probes):
     try:
         phase_b(session, inner, probes, pred)
     finally:
-        time.sleep(3)
-        c.print_pnp(session, "after the stop request")
+        c.wait_for_mass_storage(session, "after the stop request")
 
 
 def connect(session):

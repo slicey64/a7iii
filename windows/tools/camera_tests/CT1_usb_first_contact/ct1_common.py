@@ -356,8 +356,25 @@ def unmount_sony_disks(session):
             session.say("Unmounted the camera's memory card (%s)" % disk)
 
 
-def print_pnp(session, label):
-    rows = pnp_sony_devices()
+def wait_for_mass_storage(session, label, cap=3.0, poll=0.1):
+    """Report the camera's state once it is back as mass storage, or after `cap` seconds.
+
+    This replaces a flat time.sleep(cap) whose only purpose was to let the listing settle. A
+    clean run is about 4.7 s end to end and 3.0 s of that was this sleep, so on a tool that is
+    run dozens of times by hand it was most of the wait. The cap is unchanged, so the worst case
+    is what it always was.
+    """
+    deadline = time.monotonic() + cap
+    while True:
+        rows = pnp_sony_devices()
+        back = any("0C02" in (r.get("instance_id") or "").upper() for r in rows)
+        if back or time.monotonic() >= deadline:
+            return print_pnp(session, label, rows)
+        time.sleep(poll)
+
+
+def print_pnp(session, label, rows=None):
+    rows = pnp_sony_devices() if rows is None else rows
     session.log("pnp", label=label, devices=rows)
     print("Sony USB devices %s shows (%s):" % (OS_NAME, label))
     for r in rows:
@@ -419,6 +436,16 @@ def classify_service_packet(pfunc, data, rules=None):
 SENSER_HEADER = "<IHHBBBB"          # size, packet type, sequence, version, micon type, offset type, response
 SENSER_HEADER_SIZE = struct.calcsize(SENSER_HEADER)
 SENSER_PART_MAX = 0x100000
+
+# How long to wait for data on a part, measured rather than guessed. Across every session in
+# windows/camera_private -- 545 parts, 935 reads after the first one in a part -- the slowest gap
+# between consecutive successful reads inside a part is 8.8 ms, the median 0.2 ms, and the slowest
+# first read of a part 33 ms. The old flat 15 s was about 1700x the worst healthy gap, so a part
+# that broke cost 6 x 15 s = 90 s of dead waiting: on 2026-12-07 that was 75 of one run's 95
+# seconds, and three runs in a row paid it. One generous wait to let the part get going, then
+# short retries, which are still ~230x the worst healthy gap.
+SENSER_FIRST_READ_MS = 15000
+SENSER_RETRY_READ_MS = 2000
 USB_PACKET = 512
 
 
@@ -470,9 +497,12 @@ def read_service_answer(driver, sequence, log=None):
         got = 0
         empty = 0
         read_cap = 0x1000 if sys.platform.startswith("linux") else 0x8000
-        read_timeout_ms = 15000
         while got < part:
             want = min(part - got, read_cap)
+            # The first attempt of a part waits generously; once anything has arrived, or an
+            # attempt has already failed, a 15 s wait buys nothing the measurements support.
+            read_timeout_ms = (SENSER_FIRST_READ_MS if got == 0 and empty == 0
+                               else SENSER_RETRY_READ_MS)
             try:
                 chunk = driver.read((want + USB_PACKET - 1) // USB_PACKET * USB_PACKET, timeout=read_timeout_ms)
             except Exception as exc:

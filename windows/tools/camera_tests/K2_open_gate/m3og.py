@@ -471,7 +471,12 @@ def steps(session, camera, step, lib, out):
         except c.StopTest as exc:
             if getattr(exc, "partial", None) is None:
                 raise
-            there, old = True, exc.partial
+            # `.partial` is the RAW answer; command() strips the 4-byte status word, and a
+            # salvaged partial has to be stripped the same way or the saved file is offset by
+            # four bytes. The first salvage, old_result_0.txt in M3K2_20261207T151128Z_vtbias,
+            # was written before this and carries a 4-byte prefix of its own status word.
+            old = exc.partial[4:] if len(exc.partial) >= 4 else b""
+            there = bool(old)
             session.say("Reading the earlier result file stalled; %d bytes of it arrived and the "
                         "file is deleted anyway so the step can go on" % len(old))
         if there:
@@ -1304,9 +1309,7 @@ def main():
         try:
             service_session(session, inner, lambda cam: body(session, cam, args.step, lib), lib)
         finally:
-            import time
-            time.sleep(3)
-            c.print_pnp(session, "after the stop request")
+            c.wait_for_mass_storage(session, "after the stop request")
 
 
 if __name__ == "__main__":
