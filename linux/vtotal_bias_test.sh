@@ -20,8 +20,17 @@
 # Before --go: camera in the service/Jiritsu state the kit expects, firmware 4.04,
 # as for any other K2 step. The kit asks for --firmware-shown 4.04 itself.
 set -u
+CALLER_PWD="$PWD"                      # keep it: relative paths the user typed are theirs, not ours
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"
+
+# Resolve a user-supplied path against the directory they ran us from.
+resolve() {
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *)  printf '%s\n' "$CALLER_PWD/$1" ;;
+  esac
+}
 KIT="$HERE/../windows/tools/camera_tests/K2_open_gate/m3og.py"
 
 decode() {
@@ -102,8 +111,21 @@ PY
 
 case "${1:-}" in
   --decode)
-    [ $# -ge 2 ] || { echo "usage: $0 --decode <result.txt>" >&2; exit 2; }
-    decode "$2"; exit $? ;;
+    [ $# -ge 2 ] || { echo "usage: $0 --decode <session-dir, or m3og_result.txt>" >&2; exit 2; }
+    TARGET="$(resolve "$2")"
+    # The kit also extracts every DUMP range to its own .bin in the session folder,
+    # which is far more robust than re-parsing the text. Prefer it when present.
+    DIR="$TARGET"; [ -f "$TARGET" ] && DIR="$(dirname "$TARGET")"
+    BIN="$DIR/mem_vt_bias_obj_0x643450f8.bin"
+    if [ -f "$BIN" ]; then
+      python3 -I -B "$HERE/decode_vt_bias.py" "$DIR"; exit $?
+    fi
+    if [ ! -f "$TARGET" ]; then
+      echo "not found: $TARGET" >&2
+      echo "pass either the session folder (windows/camera_private/M3K2_*_dump) or its m3og_result.txt" >&2
+      exit 2
+    fi
+    decode "$TARGET"; exit $? ;;
   --build)
     H="$HERE/../windows/tools/camera_tests/K2_open_gate/helper"
     PY="${ZIG_PYTHON:-/home/brennan/.venv-a7iii/bin/python}"

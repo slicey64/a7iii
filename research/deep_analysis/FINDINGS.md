@@ -5185,3 +5185,79 @@ Two practical notes for the next run:
   stalled run may sit for over a minute before it gives up.
 
 No conclusion about `vt_bias_obj` yet: the dump never returned. The experiment is unchanged.
+
+### Wave 39 run 2 (2026-12-07): stage 1 SUCCEEDED — the bias pair is dormant live
+
+Session `windows/camera_private/M3K2_20261207T041816Z_dump`, `Stage dump: completed`, result
+352408 bytes, `VERDICT READY (stock)`, identity 3 same / 0 differ. The retry worked, as the
+4 December precedent predicted.
+
+**The answer, read from `mem_vt_bias_obj_0x643450f8.bin` (256 bytes, live):**
+
+| Field | Live value |
+|---|---|
+| `+0xb0` | **0** |
+| `+0xb2` | **0** |
+| `+0xb4` | **0** |
+| `+0xb6` | **0** |
+
+All four zero, live exactly as in ROM. So `0x63b74e18` takes its `cbnz`-guarded skip and never
+stores: **the pair is dormant on a running camera.**
+
+**And the object is not empty: 52 of its 256 bytes are non-zero.** That matters more than the
+zeros do. It means the subsystem owning `0x643450f8` is live and populated at runtime — these
+four fields are *dormant*, not dead memory in an unused structure. It also settles the `.bss`
+question Wave 38 left open: something does fill this object (so "written by nothing on any
+channel" was a bound on the analysis, not on the firmware), yet it leaves `+0xb0`..`+0xb6` at
+zero.
+
+Live layout, for the record:
+
+```
++0x00: 00000000 00000000 56003020 30202030      +0x80: 00000000 00000000 00000000 00000000
++0x10: 00000000 00020002 001000ff 00020100      +0x90: 01010201 00000000 00000000 00000000
++0x20: 0300000e 00008403 7805a219 00000000      +0xa0: 002a0000 00010000 00000000 00000000
++0x30: 00040004 00040004 00040004 00000000      +0xb0: 00000000 00000000 00000000 00000000
++0x40: 40201008 20083010 3d000000 00000000      +0xc0..+0xd0: all zero
++0x50: 00021000 00000000 00000000 00000101      +0xe0: 01000000 00000000 00340038 00000000
++0x60..+0x70: all zero                          +0xf0: 00000000 00000000 00070000 00200060
+```
+
+**Supporting reads from the same session:**
+
+- `rt_t18` and `rt_t40` each hold **3734 at ten offsets** (`+0x1a4`, `+0x1d8`, `+0x20c`, `+0x240`,
+  `+0x274`, `+0x2a8`, `+0x2dc`, `+0x310`, `+0x378`, `+0x5b4`) — the stock receiver VTOTAL, where
+  the project has always said it is.
+- The live code at the test18 site is **stock**: `mem_vtotal_bias_0x63b65f48.bin` begins
+  `01f58051` = `add.w r1, r1, #0x1000`. No leftover patch is confounding the reading.
+- Worth noting for later: the dump's own line "Last frame before USB: frame 41.708 ms
+  (cycle 455 x 3300)" gives the live drive as **H455 × V3300**, not 3734. The 3734 in
+  `rt_t18`/`rt_t40` is a table entry for a mode, not the V count of the frame running at dump
+  time. Any stage-2 comparison must read the same quantity before and after.
+
+**Verdict: stage 1 gives stage 2 a green light** — on the dormancy question. Nothing in the
+firmware is maintaining the pair, so a RAM write to `+0xb0` should not be overwritten.
+
+### Two bugs in `linux/vtotal_bias_test.sh`, fixed
+
+Both cost a run of failed commands and were mine:
+
+1. **Path resolution.** The script `cd`s to its own directory, so a relative path typed by the
+   user resolved against `linux/` instead of their shell's cwd. It now saves `$PWD` first and
+   resolves user paths against it, so `--decode` works from anywhere.
+2. **Wrong source of truth.** The decoder re-parsed the dump *text*, when the kit also extracts
+   every `DUMP` range to its own `.bin` in the session folder. It now prefers
+   `mem_vt_bias_obj_0x643450f8.bin` (new `linux/decode_vt_bias.py`) and falls back to the text
+   only if that file is absent. `--decode` now accepts either the session folder or the
+   `m3og_result.txt` inside it.
+
+Tested on the real session in all four forms: file path and folder path, from `linux/` and from
+the repo root, plus the pre-Wave-39 fallback branch.
+
+### Stage 2's safety interlock, now that the live values are known
+
+The kit verifies a block's stock bytes before writing. A stage-2 block should therefore be
+**narrow**: 8 bytes at `0x643451a8` (`+0xb0`..`+0xb7`) with stock = eight zero bytes. That turns
+the kit's own verification into the interlock — if those fields are ever non-zero on a future
+boot, the write refuses by itself rather than clobbering live state. A wide block over the whole
+object would be wrong: 52 of its bytes are live and will vary.
