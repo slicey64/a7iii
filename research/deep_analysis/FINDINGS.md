@@ -6357,3 +6357,82 @@ If `sgc1_param +0x3c` reads 3620, the open-gate lever is found. If `rt_t14` reve
 mode change, the table is rebuilt from something further upstream and that something is the next
 target — `rt_t10`, `rt_t1c`, `rt_t44`, `timing_rt_ntsc`, `size_rt_ntsc` and `timing_derived_ntsc`
 are all already in the dump, so the next wave can be read out of a session we already have.
+
+### Wave 51 (2026-12-07): **the lever works — rt_t14 drives the hardware's VTOTAL**
+
+```
+sgc1_param +0x38/+0x3c    H455 x V3300   ->   H455 x V3620
+last frame before USB      41.708 ms     ->    45.753 ms
+```
+
+Writing `V = 3620` into `rt_t14` entries 19, 22 and 25 moved the camera's own sensor drive. After
+thirteen waves and four nulls on the wrong lever, **VTOTAL is changeable from RAM.**
+
+#### Why this is the real thing and not a coincidence
+
+The arithmetic closes exactly:
+
+| | H × V clocks | frame | implied clock | fps |
+|---|---|---|---|---|
+| before | 455 × 3300 = 1,501,500 | 41.708 ms | **36.000 MHz** | 23.976 |
+| after | 455 × 3620 = 1,647,100 | 45.753 ms | **36.000 MHz** | 21.856 |
+
+The implied pixel clock is **unchanged, and it is a round 36.000 MHz** — so the frame lengthened in
+exact proportion to V and nothing else moved. The frame time predicted from V alone is 45.752 ms
+against a measured 45.753 ms. A spurious correlation does not land on a round clock twice.
+
+**It is single-variable.** `rt_t18`/`rt_t40` were put back to stock first — level 48 refuses
+otherwise — and both are now **byte-identical** to the stock baseline. Exactly **six bytes** of
+`rt_t14` differ from stock, and they are precisely the V words of entries 19, 22 and 25. H is
+untouched at 455, as the level promised.
+
+The camera also logged a drive event it had never logged before — `DrvSGC0:Last frame is not
+started` — and the camera log grew from 77 to 811 bytes. The output sync moved from 1.638 ms to
+7.325 ms after frame start. The drive noticed.
+
+#### The salvage paid for itself again
+
+The `vrow14` step stalled at 31457 of 32481 bytes. Its result was recovered on the next run as
+`old_result_0.txt` (32477 bytes), and it answers a question the dump alone could not:
+
+```
+t14[0x13] before: H0x000001c7 V0x00000ce4     ... after: V0x00000e24
+t14[0x16] before: ...                          ... after: V0x00000e24
+t14[0x19] before: ...                          ... after: V0x00000e24
+drive before: H0x000001c7 V0x00000ce4
+drive after:  H0x000001c7 V0x00000ce4          <-- still 3300 at write time
+DONE: 0x0000000c bytes written in 0x00000003 runs, each read back
+```
+
+**The drive had not moved at write time.** It followed later, in the 92 s before the dump. So the
+table is consulted when the drive is next set up, not continuously — consistent with Wave 48's
+finding that `0x637b2dc0` installs these tables once and the runtime reads from them.
+
+`research/deep_analysis/scripts/wave51.py`, **22 gates, all passing.**
+
+#### One loose end, and it is cheap to close
+
+Whether a mode change was needed is **not determined by this run.** The drive followed somewhere in
+those 92 seconds, and the operator's actions in that window are not recorded. `enc_state_yc` shows
+38 of 128 bytes differing from stock, which is the 24p signature and is consistent with either a
+mode cycle ending in 4K or no cycle at all. One run settles it: write, wait, dump, touching
+nothing. Worth knowing, because "does this need a mode change?" decides how usable the lever is.
+
+#### What this does and does not achieve
+
+It achieves the stated Wave-1 goal: the receiver's VTOTAL is changeable, so the frame can be made
+taller. It does **not** yet give open gate, because the extra 320 lines went into *blanking* — the
+encoder is still configured for 3840x2160 and the recorded picture is unchanged. VTOTAL is the
+frame period; what open gate needs is the **active readout height**, and that lives somewhere else.
+
+Two concrete leads, both already in the dumps and needing no camera:
+
+- `rt_t18` row 25 `c2 = 3236` and `c14 = 2566`, in the table that carries V but **not** H. That is
+  now a positive reading of Wave 50's negative result: `rt_t18` describes the *active* geometry,
+  which is why writing its VTOTAL copy changed nothing while `rt_t14`'s changed the drive.
+- `size_rt_ntsc`, `size_rows_27_28`, `size_rom_ntsc`, `timing_rt_ntsc`, `timing_derived_ntsc`,
+  `readout_a_ntsc`/`readout_b_ntsc`, `dfe_img0`/`dfe_img1` and `avc_row4` are all dumped already.
+
+The headroom question is also now measurable rather than theoretical: V can be raised and the
+camera keeps running (`lost sync seen: no`), so the next experiment can ask how far — and whether
+the active window can be opened into the room VTOTAL has just made.
