@@ -6514,3 +6514,60 @@ live", not "does this give open gate", and the undo must be exact.
 
 A cheaper first question, needing no write: whether raising V alone changed anything downstream in
 those encoder ranges. The Wave 51 dump can answer it, and the next wave should start there.
+
+### Wave 53 (2026-12-07): the VTOTAL lever is isolated — good news and bad news
+
+Asked of the Wave 51 dump with no camera time: **did raising V alone move anything downstream?**
+
+**No.** All **23** encoder and readout ranges are byte-identical to the previous session —
+`enc_state_yc`, `yc_mode_table`, `avc_row4`, `create_ch_23976`, `mov_mode_info`,
+`pin_param_table`, `dfe_img0`/`dfe_img1`, `dfe_drv`, `size_rt_ntsc`, `size_rom_ntsc`,
+`size_rows_27_28`, `timing_rt_ntsc`, `timing_derived_ntsc`, `timing_ntsc_27_28`,
+`readout_a_ntsc`/`readout_b_ntsc`, `rt_t10`, `rt_t1c`, `rt_t44`, `reglist`, `fe_rec_0a`,
+`fe_rec_19`. Not one byte.
+
+The whole causal chain for VTOTAL is **three links**:
+
+```
+rt_t14 e25 w3   ->   sgc1_param +0x3c   ->   the sensor drive
+```
+
+`rt_t14` changed by exactly six bytes, `sgc1_param` by exactly two (at `+0x3c`), and nothing else
+outside the volatile set moved. The comparison is not vacuous: the volatile ranges did move, so
+these are genuinely two different sessions.
+
+**Good news.** The lever perturbs nothing. The camera simply runs a longer frame; no downstream
+state has to agree. That is precisely why it worked where the Wave 38 bias did not — and it means
+V is a safe knob to explore, including how far it can go.
+
+**Bad news for open gate.** The active height is **not** derived from V. `e24` and `e25` carry the
+same `w20 = 2160` with different `w3` (2640 and 3300), and `rt_t18` rows 24 and 25 likewise share
+`c2 = 3236` while their VTOTAL differs. Height and frame length are independent fields. **More
+frame time does not buy more picture** — the height fields must be written too, and the six places
+that assert `3840 x 2160` will not follow on their own.
+
+`research/deep_analysis/scripts/wave53.py`, **15 gates, all passing.**
+
+#### Two gates I had to correct, both my own sloppiness
+
+1. "The new value appears nowhere else" **failed on `dfe_lnk0+0x1b8`.** That reads 7240 = `0x1c48`
+   — the low half of the address word `0xfc0a1c48` in a table of 4-byte (address, value) pairs. It
+   is a scanning artifact of reading u16 at every 2-byte offset, and the **stock** dump holds it
+   too. Asking "does 3620 appear anywhere else" was the wrong question; the gate now asks whether
+   the write made a trace value appear somewhere it was **not already**, which is the real one.
+2. Then "and none lost one either" failed, correctly: six sites *did* lose a trace value, and they
+   are exactly the `rt_t18`/`rt_t40` row-25 cells that `--vrow-off` reverted before the `rt_t14`
+   write. That is the documented single-variable preparation, so the gate now names those six.
+
+#### Where this leaves open gate
+
+The lever is real but it is a *timing* lever. Getting a taller picture needs the height side, and
+Wave 52's census says that means agreeing changes in `rt_t14 w20` plus the encoder's own
+assertions. Two orders of business, in this order:
+
+1. **Is `w20` live at all?** The same question `w3` faced, answered the same way: write it, force a
+   mode change, dump. Expect a readout and an encoder that disagree rather than a taller
+   recording — the point is liveness, not a usable frame. `rt_t14 e25 w20` and a matching `w3`
+   rise, with an exact inverse as the undo.
+2. **How far can V go?** Free to ask alongside, and it bounds what any height change can cost in
+   frame time. `lost sync seen: no` at 3620 says there is headroom; nobody has measured the edge.
