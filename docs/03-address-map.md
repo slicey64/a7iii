@@ -39,3 +39,33 @@ All VAs for `av-cam.bin` at flat base `0x635C6000`.
 | Patch source / block struct | `.../K2_open_gate/helper/m3og.c`, `m3og_design.h` |
 | Per-step helpers | `.../K2_open_gate/helper/libJit_m3og_<step>.so` |
 | Block struct | `{name, va, len, *stock, u16 poff[15], u8 npatch[15]}` |
+
+## Movie-format command path (Wave 33)
+| What | VA |
+|---|---|
+| `SET_MOVIE_FORMAT` handler (av command `0x4000`) | `0x63be4c70` |
+| `CheckSetMovieFormat` (companion checker) | `0x63be6120` |
+| Format state struct (`+0x20` size, `+0x24` fr, `+0x2c` asp, `+0x30` sizeh, `+0x34` proxy, `+0x38` proxyfr, `+0x3c` raw) | `0x645ff774` |
+| Forced-format override (`size=4, fr=2, asp=0, sizeh=6`) | `0x63be4e02`…`0x63be4e2c` |
+| Deferred-completion record `{flag, u16, u32, fnptr}` | `0x645ff614` |
+| Completion-queue poster / drainer | `0x63be4c10` / `0x63be5770` |
+| Completion predicate (`SET_MOVIE_FORMAT_COMP`) | `0x63be40d8` |
+| Legality: size × fr (7×6 bytes) / validator | `0x63f939a0` / `0x63bdf914` |
+| Legality: size × sizeh (7×8 words) / validator | `0x63e48f94` / `0x63bdf944` |
+| Legality: proxysize × raw (7×6 bytes) | `0x63f93268` |
+| Legality: fr × raw (6×6 bytes) | `0x63f93244` |
+| `av_command_table` (322 × 16 bytes, Wave 6) | `0x64739ca0` |
+
+## Property-notification subsystem (Wave 33) — report path, not a control path
+| What | VA |
+|---|---|
+| Notification pump (walks both tables) | `0x63bdf3ac` |
+| Init-dump table (70 rows × 8, bound `0x230`) | `0x647395c8` |
+| Dirty-pump table (149 rows × 8, bound `0x4a8`) | `0x647397f8` |
+| Per-ID dirty byte array (`+ id`) | `0x646924aa` |
+| Mark / read / clear dirty | `0x63bdf320` / `0x63bdf398` / `0x63bdf384` |
+| Per-property value caches (142 packed blobs) | `0x64694408`…`0x64694bf6` |
+| `0x2044` handler / its 9-byte cache | `0x63bda810` / `0x646944e7` |
+| Pump context getter / context | `0x6394d760` / `0x64356128` |
+| Packet emitter | `0x63d3e670` |
+| Generic publish primitive (223 callers) | `0x6396a2dc` |

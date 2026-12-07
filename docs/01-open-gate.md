@@ -103,6 +103,11 @@ current K2 RAM-patch route and has not been pursued.
 
 ### The strongest unresolved candidate: format aspect to sensor mode
 
+> **SUPERSEDED — see §Wave 33 below (2026-12-06, later pass).** The `0x2044` half of this
+> section is withdrawn: `0x2044` is a property-change *notification* ID, and its handler
+> registry is a reporting pump (`0x63bdf3ac`), not an event consumer on the way to geometry.
+> The `SET_MOVIE_FORMAT` field layout below is confirmed.
+
 `SET_MOVIE_FORMAT` (`0x63be4c70`) stores requested size, frame-rate, aspect, proxy, and raw-format fields
 under `0x645ff774+0x20..+0x44`; `CheckSetMovieFormat` (`0x63be6120`) checks size, frame-rate, aspect, and
 sizeh. The stronger saved trace shows the aspect byte (`[0xa]`) packed with size, frame-rate, and sizeh
@@ -125,10 +130,11 @@ addresses do not port to the A7 III.
 
 ### Feasibility ranking and next trace
 
-1. **Aspect request → event `0x2044` → candidate handler registry → mode/readout → MPR canvas:**
-   best remaining static lead. `SET_MOVIE_FORMAT` posts ID `0x2044`, and an expanded ID/pointer
-   registry maps that ID to `0x63bda810`. The registry's runtime dispatcher and any route from this
-   handler to mode selection remain unresolved; no usable 3:2 A7 III mode is established.
+1. ~~**Aspect request → event `0x2044` → candidate handler registry → mode/readout → MPR canvas**~~
+   **— WITHDRAWN (Wave 33).** The registry owner is `0x63bdf3ac`, a property-change notification
+   pump; the `0x2044` row only serialises a cached byte for subscribers, and `0x6396a2dc` is a
+   223-caller publish primitive gated on a subscriber bit. This is the report path, not a control
+   path. Replaced by the completion-queue drainer `0x63be5770`; see §Wave 33.
 2. **`INT SYS HS` mode-state path near `0x636fcfbc`:** a new mode-control lead that writes key `0x2044`
    and posts `0xc2`; no relation to movie-format event or sensor geometry is established.
 3. **K2 patch to VTOTAL generator or SGC code:** blocked by test18 code restoration; Path B is also
@@ -301,3 +307,52 @@ the expanded surrounding bytes are `ev_087fec99d2bf416d77ceea3f1a998b58206b4c2be
 the absent literal reference to the table start is `ev_fe9d31023efc042493ffc62636f2718265cd96c9b89ef3721abf2644d5e39171`,
 the handler-pointer scan is `ev_a49b9c8c32d5bc2b0aca4eba2d9f25737c9746ea77bdb303423267d352c501ee`,
 and the row-address scan is `ev_cf82de21fb8d3de59f4d013ab1a6eee71714f0db82b27f200979a60147963127`.
+
+---
+
+## Wave 33 — the `0x2044` route is the report path, not a control path (2026-12-06, later pass)
+
+Driver: `research/deep_analysis/scripts/wave33.py` (`selftest`, 11 gates, `PASS`). Full record in
+[`research/deep_analysis/FINDINGS.md`](../research/deep_analysis/FINDINGS.md) §Wave 33.
+
+**What the earlier REA pass could not see, and why.** It imported `av-cam.bin` with a Cortex-M
+(`armv7-m`) profile to force Thumb decoding — a wrong cross-reference model for this mixed ARM/Thumb
+image, as the REA notes themselves warned — and it looked for a *stored pointer* to the registry
+base. This firmware is position independent and materialises no absolute data address anywhere, so
+that search returns zero for every table in the image, `av_command_table` included. Both "no xref"
+results were method artefacts. `picmap.py` (Wave 9) resolves the channel that is actually used.
+
+**The registry owner.** `0x647397f8` is referenced from `0x63bdf44c`, and its 70-row sibling
+`0x647395c8` from `0x63bdf3da`. Both sites are in **`0x63bdf3ac`**, a property-change notification
+pump with one caller:
+
+- **init branch** — 70 rows (bound `cmp.w r4,#0x230`), every handler forced, payloads concatenated
+  into one `{type=6, id=0x204e}` packet of `0x59a` bytes, with the assertion log
+  `NotifyInitSizeError current[%d] expected[%d]`;
+- **steady branch** — 149 rows (bound `cmp.w r4,#0x4a8`), driven by a per-ID dirty byte at
+  `0x646924aa + id` (set by `0x63bdf320`, read by `0x63bdf398`, cleared by `0x63bdf384`), emitting
+  one `{type=6, id, payload}` packet per changed property.
+
+**The `0x2044` row.** `0x63bda810` reads `live = byte[*(ctx+0x30)+0x40]`, compares it with the cached
+byte at `0x646944ef`, returns `0` when unchanged, and otherwise updates the cache, copies 9 bytes
+from `0x646944e7` and returns `9`. It reports a value; it cannot change one. `0x6396a2dc`, the
+"event post", has **223 callers** and returns early unless a subscriber bit for the category is set.
+
+So `0x2044` is a property-change notification ID. **The route is withdrawn as an open-gate lead.**
+
+**What replaces it.** `SET_MOVIE_FORMAT` (`0x63be4c70`) validates the request against four legality
+tables, writes the fields to `0x645ff774+0x20..+0x3c`, and then — instead of calling into imaging —
+posts a deferred-completion record `{flag, u16, u32, fnptr}` into `0x645ff614`, logging
+`receive[%d,%d] before comp[%d,%d] (QUEUEING)`. The stored callback `0x63be40d8` is only a
+completion predicate (`SET_MOVIE_FORMAT_COMP[0x%x]`). `0x645ff614` has exactly two touchers: that
+poster and the **drainer `0x63be5770`**, which is the next thing to trace.
+
+A bounded negative supports this: across the whole `0x645ff774` struct (739 offsets touched), the
+format field group `+0x20..+0x3c` sees 41 accesses in exactly five functions, all inside the
+AV-command module. No other module reads size, fr, asp or sizeh. That negative covers four of the
+five known addressing channels; the fifth is excluded separately, because none of these objects ever
+appears as a stored word in the image (positive control: the GOT does, once).
+
+**Also newly mapped, and worth its own trace:** a forced-format override at
+`0x63be4e02`..`0x63be4e2c` overwrites the accepted state with `size=4, fr=2, asp=0, sizeh=6` when
+`byte[obj+0x10]` is set — the only site that rewrites the format after validation.

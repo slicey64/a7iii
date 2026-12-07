@@ -4358,3 +4358,182 @@ The existing sibling-project live-picker source is a separate A6400/A6100 implem
 finds mapped OSD_A/OSD_B buffers and draws a banner, while its build profiles and hook addresses
 are target-specific. Do not treat that code as the reported A7 III `fb0` implementation or reuse
 its addresses as A7 III evidence.
+
+## Wave 33 — audit of the 2026-12-06 REA traces; the `0x2044` registry is a notification pump
+
+Driver: `research/deep_analysis/scripts/wave33.py` (`selftest` / `audit` / `registry` / `controls`).
+`SELFTEST PASS` (11 gates). The pinned image hash was rechecked:
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`.
+
+This wave audits the five REA trace bundles of 2026-12-06 (159 + 289 + 330 + 347 records) and
+closes the question they ended on — "the registry owner and runtime dispatch are still unresolved".
+
+### Why REA hit a wall, and why the wall was not in the image
+
+Two method causes, both independent of the firmware:
+
+1. **The import profile.** To get Thumb decoding, REA imported the image with a Cortex-M
+   (`armv7-m`) language profile and seeded selected entries. REA said so itself, and correctly
+   warned that this "must not be treated as a correct mixed-mode cross-reference database". Every
+   "no resolved xref" and "no direct caller" result in those bundles therefore carries no weight —
+   including the two that drove the handoff's conclusions.
+2. **Searching for a stored pointer.** REA looked for a literal word equal to the table base. Wave
+   9 established that this image is position independent and materialises **no** absolute data
+   address anywhere; the identical search returns zero for `av_command_table`, whose consumer has
+   been known since Wave 9. A zero result from that search is a property of the compiler, not
+   evidence about the table.
+
+The project already had the tool for this. One `picmap.py` query answers it.
+
+### N8 — the owner of both `0x2000`-series tables
+
+`picmap.py` resolves the PC-relative (`ldr` literal + `add pc`) channel. Querying the two bases:
+
+| Table | Base | Resolved reference |
+|---|---|---|
+| init dump | `0x647395c8` | `0x63bdf3da` |
+| dirty pump | `0x647397f8` | `0x63bdf44c` |
+| `av_command_table` (Wave 9 control) | `0x64739ca0` | `0x63bdf984`, `0x63be4aec`, `0x63be5868`, `0x63be58e2` |
+
+Both sites are in **`0x63bdf3ac`**, which has one caller (`0x63d3e624`). It is a **property-change
+notification pump**, and it decides between two tables on a state-epoch comparison
+(`[*(0x64356128)+0x998]` against a cached word at `0x645ff4ac`):
+
+- **Init branch** — walks `0x647395c8` with stride 8 and bound `cmp.w r4,#0x230` = **70 rows**.
+  Calls every handler with `force=1`, concatenates the payloads at `sp+8`, stamps an 8-byte header
+  (`type=6`, `id=0x204e`) and sends `0x59a` bytes through `0x63d3e670`. It asserts the concatenated
+  payload is exactly `0x592` bytes and otherwise logs
+  `NotifyInitSizeError current[%d] expected[%d]`.
+- **Steady branch** — walks `0x647397f8` with stride 8 and bound `cmp.w r4,#0x4a8` = **149 rows**.
+  Per row it reads a per-ID dirty byte, calls `handler(ctx, buf, force)`, emits
+  `{type=6, id, payload}` through `0x63d3e670` only if the handler returned a non-zero length, then
+  clears the dirty byte.
+
+The two loop bounds are the ground truth for both extents, and the selftest pins both `cmp.w`
+encodings to bytes. The init table's 70 IDs are a strict subset of the dirty table's 149.
+
+Supporting structure, all newly mapped:
+
+| What | Address | Role |
+|---|---|---|
+| per-ID dirty byte array | `0x646924aa + id` | one byte per property ID |
+| `0x63bdf320` | — | mark dirty (`= 1`); callers `0x63bdf334`, `0x63be4724`, `0x63be477c`, `0x63be4f8c`, `0x63be5040`, `0x63d3fcac` |
+| `0x63bdf384` | — | clear dirty (`= 0`), called by the pump after emitting |
+| `0x63bdf398` | — | read dirty → the pump's third handler argument |
+| per-property value caches | `0x64694408`..`0x64694bf6` | 142 packed blobs, each referenced only by its own handler, twice |
+| `0x6394d760` | — | getter returning the pump context `0x64356128` |
+| `0x63d3e670` | — | the emitter (tail-calls `0x63926718` with `r2 = 0x20002`) |
+
+### N8b — what the `0x2044` row actually does
+
+`0x63bda810(ctx, dest, force)` is nine instructions:
+
+```
+live   = byte[*(ctx + 0x30) + 0x40]
+cached = byte[0x646944ef]                  ; = 0x646944e7 + 8
+if force == 0 and live == cached:  return 0        ; unchanged -> nothing is sent
+cached = live
+memcpy(dest, 0x646944e7, 9);       return 9
+```
+
+So the row **reports** a value and caches it for change detection. It cannot change one. This also
+corrects the REA reading "an input byte at `param1 + 0x30 + 0x40`": the instructions are
+`ldr r4,[r3,#0x30]` then `ldrb.w r4,[r4,#0x40]` — a pointer load and then a byte load, so the
+address is `*(ctx+0x30) + 0x40`, not a flat `ctx+0x70`.
+
+`0x6396a2dc`, which `SET_MOVIE_FORMAT` calls as `(4, 0x2044, packed, packed)` **only when the
+compared format fields changed**, has **223 callers** across the image and returns early unless a
+subscriber bit for the category is set. It is a generic publish primitive.
+
+**Conclusion.** `0x2044` is a property-change notification ID. The producer announces that the
+movie format changed; the registry row serialises the new value for whoever subscribed. The whole
+chain is the report path. It is therefore not a route to sensor geometry, and the handoff's ranking
+of it as "the best remaining static lead" is withdrawn. Five trace bundles were spent on the
+notification channel.
+
+### N9 — corrections to specific REA claims
+
+| REA claim | Verdict |
+|---|---|
+| command row at `0x64739ca4` is `0x4000, 0x63be4c71, 0, 0x63be6121` | **Fields right, base off by one word.** The row starts at `0x64739ca0`; `0x64739ca4` is its handler field. It is record 0 of `av_command_table`, mapped in Wave 6, with 16-byte rows `{id, handler, flag, checker}` — so the `0` REA read as a bare separator is the Wave 6 flag word, and it is `1` in 46 of 322 records. |
+| 149 rows, ids `0x2000`..`0x20b2`, **17** missing, all pointers odd | Row count, span, ascending order and odd pointers **confirmed**; the gap count is **30**, not 17. |
+| aligned `0x2044` words only at `0x637e2398` and `0x64739968` | **Confirmed** (exhaustive, any alignment). |
+| `0x64739940` is an interior row (`0x203f`), not the start | **Confirmed.** `0x647397f8` is also not the start of the *structure*: a 70-row sibling table runs `0x647395c8`..`0x647397f8` immediately before it, and `av_command_table` begins immediately after at `0x64739ca0`. REA did not see either neighbour. |
+| no stored pointer to the table base or the row | **Confirmed and uninformative**, for the reason above. |
+| the size/sizeh lookup is a sparse 7×8 table with the quoted rows | **Confirmed.** Its base is `0x63e48f94` (32-bit words), read by validator `0x63bdf944`, which is called from the **handler**, not the checker. |
+| "the registry owner and runtime dispatch are still unresolved" | **Resolved**: `0x63bdf3ac`, see N8. |
+
+### N10 — the movie-format command path, mapped
+
+`SET_MOVIE_FORMAT` (`0x63be4c70`, av command `0x4000`) names its own fields through the log string
+`SET_MOVIE_FORMAT[size:%d fr:%d asp:%d sizeh:%d proxy:%d proxysize:%d proxyfr:%d raw:%d rawsize:%d]`.
+Request bytes map to state struct `0x645ff774` as `+0x20` size, `+0x24` fr, `+0x2c` asp, `+0x30`
+sizeh, `+0x34` proxy, `+0x38` proxyfr, `+0x3c` raw.
+
+Four legality tables gate the request; three of them were not previously mapped:
+
+| Table | Base | Shape | Index | Reached by |
+|---|---|---|---|---|
+| size × fr | `0x63f939a0` | 7×6 bytes | `6*size + fr` | validator `0x63bdf914` |
+| size × sizeh | `0x63e48f94` | 7×8 words | `8*size + sizeh` | validator `0x63bdf944` |
+| proxysize × raw | `0x63f93268` | 7×6 bytes | `6*proxysize + raw` | inline at `0x63be4d8a` |
+| fr × raw | `0x63f93244` | 6×6 bytes | `6*fr + raw` | inline at `0x63be4daa` |
+
+`0x63bdf944` also **normalises** a zero `sizeh` to the row's default (column 0) and writes it back
+through the caller's pointer.
+
+On accept, the handler does not call into imaging. It packs request bytes `[2..7]` and calls
+`0x63be4c10(packed, packed, 0x63be40d8)`, a **single-slot deferred-completion poster**: it writes
+`{byte flag, u16, u32, fnptr}` into `0x645ff614` and logs
+`receive[%d,%d] before comp[%d,%d] (QUEUEING)`. `0x645ff614` has exactly two touchers — that poster
+and the drainer `0x63be5770`. The stored callback `0x63be40d8` is a **completion predicate**: it
+compares three field pairs between two objects, and on a match writes `0xf000` to a result word and
+logs `SET_MOVIE_FORMAT_COMP[0x%x]`. It applies nothing.
+
+There is also a **forced-format override** at `0x63be4e02`..`0x63be4e2c`: when `byte[obj+0x10]` is
+set, the handler overwrites the state with `size=4`, `fr=2`, `asp=0`, `sizeh=6` regardless of the
+request. That is a lever worth its own trace, since it is the one site that rewrites the accepted
+format after validation.
+
+### N10b — a bounded negative on the format fields
+
+From `picxref.py base 0x645ff774` (its own `SELFTEST PASS`, 13 gates): the whole field group
+`+0x20..+0x3c` sees **41 accesses in exactly five functions** — `0x63be4afc`, `0x63be4c70`,
+`0x63be50bc`, `0x63be6120`, `0x63bea53c`. **No function outside the AV-command module reads any of
+them.** Of 739 offsets touched in this struct, only 26 are shared with other modules, and none of
+those 26 is a format field.
+
+Bounds on that negative, stated explicitly:
+
+- `picxref` covers inline PIC, getter thunks and argument thunks — four of the five known
+  addressing channels.
+- Channel 5 (GOT-slot pointer load, Wave 23) is checked separately: `0x645ff774`, `0x645ff614`,
+  `0x64356128`, `0x646924aa` and `0x646944e7` each occur **zero** times as a stored word anywhere in
+  the image, with the GOT itself as a positive control (one stored word, at `0x64756d60`). So none
+  of these objects is reachable through a statically initialised slot. This does not exclude a slot
+  filled at runtime by code that computes the address arithmetically.
+
+So the requested geometry does not travel to the front end by any module reading these fields. The
+hand-off is the deferred-completion queue and whatever the drainer `0x63be5770` runs, which is where
+the next trace belongs.
+
+### N11 — a control that does NOT pass
+
+The per-property caches are packed, so the gap from one blob to the next should equal that
+property's payload length, and the init table's 70 lengths should sum to the `0x592` the pump
+asserts. **The control is inconclusive:** 61 of 70 rows map to a PIC-resolved blob, 3 touch more
+than one, and the summed gaps reach `0x3b7`, not `0x592`. Nine rows have no resolved blob, so the
+sum is over a subset. **`0x592` must not be cited as reproduced.** The row counts do not depend on
+it — they come from the pump's own loop bounds, which the selftest pins to bytes.
+
+### Next trace
+
+1. **`0x63be5770`, the completion-queue drainer.** It is the only other toucher of `0x645ff614` and
+   it runs the stored callback. Follow what it calls between dequeue and completion; that is where
+   the accepted format becomes hardware state.
+2. **The forced-format override at `0x63be4e02`.** Identify the object whose `+0x10` byte gates it
+   and what `size=4, fr=2, asp=0, sizeh=6` corresponds to.
+3. **`asp` downstream.** `asp` is validated by no table (unlike size/fr/sizeh/raw) and is read only
+   inside the command module. Determine whether any accepted `asp` value reaches the front end at
+   all, which decides whether a 3:2 request is even expressible.
+4. Do **not** re-open `0x2044`, the registry at `0x647397f8`, or `0x6396a2dc` as geometry leads.

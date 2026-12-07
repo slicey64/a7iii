@@ -40,10 +40,13 @@ do not yet reveal a callable aspect override.
 There is also a possible front door in A7III's `SET_MOVIE_FORMAT` (`0x63be4c70`): it stores an aspect
 request alongside size and frame-rate, and `CheckSetMovieFormat` (`0x63be6120`) checks those fields. The
 aspect byte is packed with size, frame-rate, and sizeh into event `0x2044` through helper `0x6396a2dc`.
-The saved trace has not identified that event's consumer or connected the aspect state to ExlHelper, an
-A7III sensor drive mode, front-end geometry, or `libmpr.so::EncOpen`. This event consumer is the strongest
-remaining static lead. A native 3:2 mode could avoid the receiver timing issue, but no usable A7III 3:2
-mode or path from this command is established.
+The command and its field layout are confirmed. The `0x2044` event, however, is **not** a route to
+geometry: Wave 33 identified its handler registry's owner as `0x63bdf3ac`, a property-change
+notification pump, and `0x6396a2dc` as a 223-caller publish primitive that returns early unless a
+subscriber bit is set. `SET_MOVIE_FORMAT` posts `0x2044` only to *announce* a format change. The
+live lead from this command is instead its deferred-completion queue `0x645ff614` and that queue's
+drainer `0x63be5770`. A native 3:2 mode could still avoid the receiver timing issue, but no usable
+A7III 3:2 mode or path from this command is established. See FINDINGS §Wave 33.
 
 ## 4. The tested VTOTAL lever hit a wall
 

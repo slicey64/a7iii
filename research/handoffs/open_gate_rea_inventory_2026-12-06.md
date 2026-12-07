@@ -1,4 +1,29 @@
 # Open-gate REA workspace inventory and handoff — 2026-12-06
+
+> **AUDITED AND PARTLY CORRECTED — see `research/deep_analysis/FINDINGS.md` §Wave 33 and
+> `docs/01-open-gate.md` §Wave 33 (same day, later pass).** Read those before acting on this file.
+> In short:
+>
+> - The open question this handoff ends on — "the registry owner and runtime dispatch are still
+>   unresolved" — is **resolved**. Both `0x2000`-series tables are walked by `0x63bdf3ac`, a
+>   property-change **notification pump**. `picmap.py` (Wave 9) resolves the references; the
+>   Cortex-M diagnostic import could not, and neither could a stored-pointer search, because this
+>   image is position independent and materialises no absolute data address.
+> - **`0x2044` is a property-change notification ID, not a control event.** Its handler serialises a
+>   cached byte for subscribers, and `0x6396a2dc` is a 223-caller publish primitive gated on a
+>   subscriber bit. The route named here as "the strongest untraced route" is **withdrawn**; the
+>   live lead is the deferred-completion queue `0x645ff614` and its drainer `0x63be5770`.
+> - Three specific corrections: the command row starts at **`0x64739ca0`**, not `0x64739ca4` (it is
+>   record 0 of `av_command_table`, mapped in Wave 6, with 16-byte rows — the `0` is Wave 6's flag
+>   field); the registry has **30** missing IDs, not 17; and the handler's compare address is
+>   `*(ctx+0x30) + 0x40`, a pointer load then a byte load, not a flat `ctx+0x70`.
+> - Confirmed as written: the image hash, the 149-row span and ordering, the odd pointers, the
+>   `0x2044` row and handler, the two aligned `0x2044` words, that `0x64739940` is an interior row,
+>   and the size/sizeh table contents (its base is `0x63e48f94`, read from the handler's validator
+>   `0x63bdf944`, not from the checker).
+> - The REA startup-variable change requested at the end of this file is **not needed** for this
+>   question; it was answered from the raw image with the repo's own tooling.
+
 ## Current result
 
 The saved work is present under `/home/brennan/a7iii`; this pass found no saved `.gpr` project or REA Evidence JSON under `/tmp`. The most complete open-gate Ghidra project is already a combined project: it contains the original `av-cam.bin`, the image imported at base `0x635c6000`, and `libmpr.so`. Two smaller copies live under the unpacked firmware tree. Keep all copies until their databases can be compared in Ghidra; do not overwrite or delete them based on directory size alone.
