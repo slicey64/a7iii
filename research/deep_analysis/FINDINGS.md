@@ -4500,8 +4500,9 @@ format after validation.
 From `picxref.py base 0x645ff774` (its own `SELFTEST PASS`, 13 gates): the whole field group
 `+0x20..+0x3c` sees **41 accesses in exactly five functions** — `0x63be4afc`, `0x63be4c70`,
 `0x63be50bc`, `0x63be6120`, `0x63bea53c`. **No function outside the AV-command module reads any of
-them.** Of 739 offsets touched in this struct, only 26 are shared with other modules, and none of
-those 26 is a format field.
+them.** Of 739 offsets touched in this struct, only 22 are shared with other modules, and none of
+those 22 is a format field. (Counts corrected in Wave 36 after a picxref defect fix; the
+field-group figure of 41 accesses in five functions is unchanged.)
 
 Bounds on that negative, stated explicitly:
 
@@ -4624,8 +4625,8 @@ The applier chain, each `f(descriptor, stack_out, index)`:
 
 | Base | picxref coverage | `asp` |
 |---|---|---|
-| `0x645ff774` | 674 instances / 2032 accesses / 739 offsets | read 3× — `0x63be4b3e`, `0x63be4ca6`, `0x63be615e`, all in the command module |
-| `0x640e0998` | 254 instances / 756 accesses / 234 offsets | read 1× — `0x63952f50`, the marshalling read |
+| `0x645ff774` | 674 instances / 1986 accesses / 739 offsets | read 3× — `0x63be4b3e`, `0x63be4ca6`, `0x63be615e`, all in the command module |
+| `0x640e0998` | 254 instances / 747 accesses / 233 offsets | read 1× — `0x63952f50`, the marshalling read |
 | `0x640e50b8` | 2 instances / 0 field accesses | never field-accessed |
 | `0x6432f40c` | GOT-only, invisible to picxref | accessors read state `+0xd0` only |
 
@@ -4790,3 +4791,63 @@ reads `asp` to select anything.
    `byte[0x640e1a4c] >> 4`; identify that object and what its nibble means, since that is what
    decides whether the per-frame path treats a given `size`/`fr` as allowed.
 3. The forced-format override at `0x63be4e02` still has no identified gate object.
+
+
+## Wave 36 — a `picxref` defect: `push`/`pop` modelled as memory accesses
+
+Found while chasing a write to snapshot `+0x10b4` that turned out not to exist. Fix and gate in
+`research/deep_analysis/scripts/picxref.py`; `SELFTEST PASS` (15 gates, two new).
+
+### The defect
+
+`picxref.analyse` handled multi-register transfers with one branch:
+
+```python
+elif st in ("ldm","ldmia","ldmdb","stm","stmia","stmdb","push","pop") and ops[0].type == ARM_OP_REG:
+    b = md.reg_name(ops[0].reg)          # assumed to be the base
+```
+
+For `ldm`/`stm` that is right: capstone puts the base in `ops[0]`, then the register list. But
+`push` and `pop` are **sp-implicit** and capstone emits **no base operand** for them, so `ops[0]`
+is the first *listed* register. Whenever a tracked base happened to be restored by an epilogue,
+the branch invented one phantom access per remaining register in the list.
+
+Concrete instance: `pop.w {r4, r5, r6, r7, r8, sb, sl, fp, pc}` at `0x6394e0cc`, the epilogue of
+`0x6394db1e`, which held `0x640e0998 + 0x10b0` in `r4`. It produced **8 phantom word writes** at
+`+0x10b0`, `+0x10b4`, … that no instruction performs.
+
+### The fix and its gate
+
+`push` and `pop` are removed from the branch, with the reason recorded in a comment. Two gates
+were added next to the existing `ldm` gate:
+
+- negative: the `pop.w` at `0x6394e0cc` must contribute **no** rows;
+- control: the same function must still report its genuine accesses.
+
+**The gate was verified to catch the bug.** With the defect restored it reports 8 rows and
+`SELFTEST FAIL`; with the fix, 0 rows and `PASS`, while the function's genuine access count goes
+from 184 to 176 — the 8 phantoms, and nothing else.
+
+### Corrected counts
+
+Phantoms were false positives, never false negatives, so **no negative result in any earlier wave
+is weakened** — including Wave 34's and Wave 35's `asp` results, which stand unchanged
+(`0x645ff774+0x2c`: 7 accesses, 3 of them reads, at `0x63be4b3e`, `0x63be4ca6`, `0x63be615e`;
+`0x640e0998+0x2c`: 1, the marshalling read at `0x63952f50`).
+
+| Query | Was | Now |
+|---|---|---|
+| `0x645ff774` accesses | 2032 | **1986** |
+| `0x645ff774` offsets | 739 | 739 |
+| `0x645ff774` offsets shared with other modules (Wave 33 N10b) | 26 | **22** |
+| `0x640e0998` accesses | 756 | **747** |
+| `0x640e0998` offsets | 234 | **233** |
+| `0x63bea53c` seeded-path accesses (picxref's own gate) | 583 | **578** |
+
+Wave 33's N10b field-group figure — 41 accesses in exactly five functions, no format field shared
+with any other module — is unchanged, as is Wave 34's copy graph and Wave 35's tracker output
+(the tracker is independent of picxref).
+
+Every wave that quoted a `picxref base` access or offset count before this fix overstates it by
+the number of epilogues that happened to restore a tracked base. The affected numbers above are
+the ones this project's documents cite; others should be re-run rather than trusted.

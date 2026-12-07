@@ -267,9 +267,9 @@ def liveness(img: Img) -> None:
     print("  Measured with `picxref.py base <addr>` (its own SELFTEST PASS, 13 gates), which")
     print("  covers inline PIC, getter thunks and argument thunks.\n")
     rows = [
-        (hx(AV_STATE),     "674 instances / 2032 accesses / 739 offsets",
+        (hx(AV_STATE),     "674 instances / 1986 accesses / 739 offsets",
          "asp read 3x: 0x63be4b3e, 0x63be4ca6, 0x63be615e -- all inside the AV command module"),
-        (hx(VD_SNAPSHOT),  "254 instances / 756 accesses / 234 offsets",
+        (hx(VD_SNAPSHOT),  "254 instances / 747 accesses / 233 offsets",
          "asp read 1x: 0x63952f50, the marshalling read into the 0x5c query record"),
         (hx(VD_COMMITTED), "2 instances / 0 field accesses",
          "never field-accessed; only a wholesale copy source/dest and the descriptor base"),

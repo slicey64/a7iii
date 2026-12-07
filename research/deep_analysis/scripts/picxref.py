@@ -298,8 +298,15 @@ def analyse(img, f, md, want=None, getters=None, md_lite=None, all_anchors=None,
                     if st in ("ldrd", "strd"):
                         record(rec, disp, m, 4,
                                None if idx else ops[1].mem.disp + 4, x.address)
-            elif st in ("ldm", "ldmia", "ldmdb", "stm", "stmia", "stmdb", "push", "pop") \
+            elif st in ("ldm", "ldmia", "ldmdb", "stm", "stmia", "stmdb") \
                     and ops and ops[0].type == ARM_OP_REG:
+                # `ldm`/`stm` carry an explicit base in ops[0], then the register list.
+                # `push`/`pop` are deliberately NOT handled here: they are sp-implicit and
+                # capstone emits no base operand for them, so ops[0] is the first *listed*
+                # register. Treating it as a base invented phantom accesses whenever a
+                # tracked base happened to be restored by an epilogue -- e.g. `pop.w
+                # {r4,...,pc}` at 0x6394e0cc, with r4 holding 0x640e0998+0x10b0, produced
+                # writes at +0x10b0, +0x10b4, ... that no instruction performs.
                 b = md.reg_name(ops[0].reg)
                 if b in holds and b not in ("sp",):
                     rec, disp = holds[b]
@@ -537,6 +544,15 @@ def cmd_selftest():
     # 6. ldm: 0x63be450a add.w r1,r4,#0x228 ; 0x63be4514 ldm r1,{r1,r2,r3}
     a6 = accesses(0x63be44c8)
     o6 = sorted(o for s, o, _, _, _ in a6 if s == 0x63be4514)
+    # 6b. negative control for the push/pop defect: the epilogue `pop.w {r4,...,pc}` at
+    # 0x6394e0cc restores r4, which held 0x640e0998+0x10b0. It must contribute no rows.
+    a6b = accesses(0x6394db1e, target=0x640e0998)
+    pop_rows = [a for a in a6b if a[0] == 0x6394e0cc]
+    gate("negative: pop.w at 0x6394e0cc yields no phantom accesses",
+         pop_rows == [], f"{len(pop_rows)} row(s) at that site")
+    # and the real accesses in the same function must survive the fix
+    gate("control: that function still reports its genuine accesses",
+         len(a6b) > 20, f"{len(a6b)} accesses")
     gate("0x63be4514 ldm reads +0x228/+0x22c/+0x230",
          o6 == [0x228, 0x22c, 0x230], str([hex(x) for x in o6]))
     # 7. no overlapping +2/+4/+6 duplicate entries (late push anchors collapsed cleanly)
