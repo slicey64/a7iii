@@ -107,3 +107,103 @@ boot -- that would retire the handoff's worst pitfall. If they are restored from
 flash on resume, patching the source is no more durable than patching the table.
 The selector is still unidentified, so which row the 4K24 path actually uses
 remains the open question; nothing here changes that.
+
+---
+
+## Addendum 2 (Claude): cross-read with bionz-x-research, and a field we had missed
+
+The local clone at `~/bionz-x-research` analyses **the same image** — its pinned
+SHA-256 `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`
+equals ours — and uses the same load base `0x635C6000`. So its addresses are
+directly comparable. Everything below was verified against our own firmware and
+dumps; five new gates in `scripts/trace_rt_t14_selector.py` (33/33) hold it.
+
+### It independently found the timing table, and independently fingered row 19
+
+Its `SENSOR_WINDOWS_AND_EE_RATE_404.md` §6 documents a "Mode timing A" record at
+**`0x63e20f58 + n * 0x18`** with `u32 hmax, u32 vmax` — the table this project
+located today by stride search. Two methods, same address. It also singles out
+**mode 19 at `0x63e21120`, H455/V3300**, as the mode in the open-gate freeze log
+`DrvSgc0Start … H455,V3300`. Wave 56 proved e19 live on the camera. Converging.
+
+### `rt_t14` has a readout line count, and we had never written it
+
+The record carries two more fields than the installer trace recovered, and the
+builder copies both into `rt_t14`, verified for **46 of 47 rows** (row 27 is the
+H1/V1 sentinel, where the builder writes 1 instead of 0):
+
+```
+timing +0x0c -> rt_t14 w26     (e19 = 910)
+timing +0x10 -> rt_t14 w27     (e19 = 1154)   the per-mode READOUT LINE COUNT
+```
+
+`w27` is the field we have been missing. For the 2000- and 1920-wide rows it is
+the geometry height plus a small blanking margin (e19 1154 vs 1124; e22 1120 vs
+1080), and **row 30's `w27` is 4064 for its 4000-line window** — exactly the
+figure bionz-x quotes when it says a taller readout "needs a larger VMAX".
+
+**This gives Wave 55 a mechanism.** Level 64 raised e25's `w20` 2160 → 2560 and
+left `w27` at 1109. If `w27` is the line count the readout actually uses, that
+write moved an output-geometry number and left the readout untouched, which is
+precisely the nothing that was observed.
+
+Addresses for e19: `w27` at **`0x64200954`** in `rt_t14`, sourced from
+**`0x63e21130`** in the timing record.
+
+### Our `--vtbias` site is their receiver V-total
+
+All four of their receiver-baseline sites decode in our image as
+`add.w rX, rX, #0x1000` (gated):
+
+```
+0x63b65f48  0x63b65f5e  0x63b66126  0x63b6613c
+```
+
+The first is the range this kit dumps as `vtotal_bias`, and `--vtbias` writes
+these immediates — which is why wave40 prints four values, `[320, 0, 0, 0]`.
+So **Wave 48's "fourth null" was a receiver-side change**, and its failing to
+move the drive's V is expected rather than disappointing. It is not a dead
+lever; it is a lever on the other side of the link.
+
+### Two corrections, one to them and one to us
+
+**To them:** their `E0825` doc proposes "Path A", patching a VTOTAL generator
+`FUN_63b74f28` whose `0x1296` literals yield `4758 − 0x400 = 3734`. We verified
+the function prologue, all three `movw rX,#0x1296` encodings and the arithmetic.
+But their own later §6 **retracts the premise**: 3734 is not a line count, it is
+14.586 µs — the period of two lines at HMAX 525 in 1/256 µs — and the `0x1296`
+match is "a numeric coincidence of value, not a data path". So there is **no
+3734 VTOTAL ceiling**, and a V of 3911 is not blocked by one. Their documents
+disagree across dates; §6 is the newer and the one with a run behind it.
+
+**To us:** the sensor clock is **72 MHz** (Clock C at `0x63e4e79c` reads
+`72, 72, 2173, 2350`, verified), and the descriptor at `0x63e22724 + n*0x24`
+has `u8 +1 = 2`, two lines per stored unit. Mode 19 therefore runs
+`455 × 3300 / 72 MHz` = **47.952 Hz, which is 2 × 23.976**. Our "pixel clock is
+exactly 36.000 MHz" is that half-rate, and it has been giving the right video
+frame rate for the right reason only by accident of the factor 2. The ratio
+arithmetic every height plan rests on is unaffected.
+
+### What this means for levels 72/73, before they are run
+
+Level 72 writes e19's `w3` (V) and `w20` (geometry height) and **not `w27`**.
+On this reading that repeats Wave 55's shape: the readout line count stays at
+1154 while the geometry claims 1332. The level is still a valid liveness probe
+for `w20`, but it is **not** a complete tall-window change, and a null from it
+would not mean the height path is dead. A complete attempt needs three fields
+together — `w3` 3300→3911, `w20` 1124→1332, `w27` 1154→~1362 — and `w27` has
+never been written by any level.
+
+**[Inferred, not proven.]** That `w27` is the line count the readout consumes is
+inference from its values and from bionz-x's §6 reading, not from a traced data
+path. It is also unknown whether a taller window needs agreeing changes in the
+front-end window records their §1 documents. No camera result here.
+
+### What we can give back
+
+Their §6 closes with "whether the sensor registers and the receiver take VMAX
+from this record or from `rt_t18` is not established." **Wave 50 and Wave 56
+establish it.** Writing `rt_t18`/`rt_t40` row 25 moves nothing and the drive
+moves without them; e19's V in `rt_t14` moves the drive one-for-one, e22 and e25
+do not. The drive takes its timing from the `rt_t14` row built from this record,
+and the row is 19.

@@ -64,6 +64,16 @@ AVC_ROW4   = 0x63e341e4   # +0x04 W, +0x06 Ht   (ROM, independent)
 CREATE_CH  = 0x63e38a78   # +0x18 W, +0x1a Ht   (ROM, independent)
 YC_MODE_T  = 0x6433a2ec   # BSS, initializer unresolved
 SGC1_PARAM = 0x64326dc4   # BSS; +0x38 live H, +0x3c live V
+# Cross-read with bionz-x-research (same image, SHA-256 e1b0f84e...): their
+# "Mode timing A" record is this tool's TIM_SRC, and it carries two more fields
+# than the installer trace found. They map into rt_t14 as w26 and w27.
+TIM_OFF_HMAX2 = 0x0C      # -> rt_t14 w26
+TIM_OFF_ROWS  = 0x10      # -> rt_t14 w27, the per-mode readout line count
+SENTINEL_ROW  = 27        # H=1,V=1; the only row where the builder writes 1, not 0
+# The four add.w rX,rX,#0x1000 sites of the receiver V-total baseline, which this
+# project dumps as the range named `vtotal_bias` and writes with --vtbias.
+VTBIAS_SITES = (0x63B65F48, 0x63B65F5E, 0x63B66126, 0x63B6613C)
+SENSOR_CLOCK = 72_000_000  # bionz-x: Clock C at 0x63e4e79c is u16 72,72,2173,2350
 # (row -> H, V) read off the handoff's verified rt_t14 table
 KNOWN_HV   = {19: (455, 3300), 22: (455, 3300), 24: (455, 2640),
               25: (455, 3300), 28: (525, 2860)}
@@ -502,6 +512,48 @@ def g27(img):
 @gate("sgc1_param's live V (+0x3c) lies inside the 0x144 block the writer copies")
 def g28(img):
     return 0x3C < 0x144 and 0xA8 < 0x144 and 0xFC < 0x144
+
+
+@gate("the timing record carries a readout line count at +0x10 (e19 = 1154)")
+def g29(img):
+    return img.u32(TIM_SRC + 19 * 0x18 + TIM_OFF_ROWS) == 1154
+
+
+@gate("row 30's readout line count is 4064, for its 4000-line window")
+def g30(img):
+    return (img.u32(TIM_SRC + 30 * 0x18 + TIM_OFF_ROWS) == 4064
+            and img.u32(GEO_SRC + 30 * 0x4C + 0x3C) == 4000)
+
+
+@gate("e25's readout count is 1109 while its geometry height is 2160")
+def g31(img):
+    # Wave 54/55 raised e25's w20 2160 -> 2560 and left this at 1109, which is
+    # the mechanical reason that write moved nothing downstream.
+    return (img.u32(TIM_SRC + 25 * 0x18 + TIM_OFF_ROWS) == 1109
+            and img.u32(GEO_SRC + 25 * 0x4C + 0x3C) == 2160)
+
+
+@gate("all four receiver V-total sites decode as add.w rX,rX,#0x1000")
+def g32(img):
+    def imm(va):
+        h1, h2 = img.u16(va), img.u16(va + 2)
+        if (h1 & 0xFBF0) != 0xF100:
+            return None
+        i12 = (((h1 >> 10) & 1) << 11) | (((h2 >> 12) & 7) << 8) | (h2 & 0xFF)
+        if i12 >> 10 == 0:
+            i8, k = i12 & 0xFF, (i12 >> 8) & 3
+            return (i8, i8 * 0x00010001, i8 * 0x01000100, i8 * 0x01010101)[k]
+        un, rot = 0x80 | (i12 & 0x7F), i12 >> 7
+        return ((un >> rot) | (un << (32 - rot))) & 0xFFFFFFFF
+    return all(imm(va) == 0x1000 for va in VTBIAS_SITES)
+
+
+@gate("the sensor clock word is 72 MHz, so mode 19 runs 47.952 Hz = 2 x 23.976")
+def g33(img):
+    c = img.u16(0x63e4e79c)
+    h = img.u32(TIM_SRC + 19 * 0x18)
+    v = img.u32(TIM_SRC + 19 * 0x18 + 4)
+    return c == 72 and abs(SENSOR_CLOCK / (h * v) - 47.952) < 0.01
 
 
 def cmd_selftest(img, args):
