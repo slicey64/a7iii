@@ -5261,3 +5261,95 @@ The kit verifies a block's stock bytes before writing. A stage-2 block should th
 the kit's own verification into the interlock — if those fields are ever non-zero on a future
 boot, the write refuses by itself rather than clobbering live state. A wide block over the whole
 object would be wrong: 52 of its bytes are live and will vary.
+
+## Wave 40: stage 2 built — a two-byte RAM write on the VTOTAL bias, with an interlock
+
+Stage 1 licensed this: the bias pair is dormant on a running camera, in an object that is
+otherwise live. Stage 2 sets the first halfword and re-reads VTOTAL.
+
+**The design.** Two new kit levels, neither touching a design block:
+
+| Level | Step | What it does |
+|---|---|---|
+| 44 | `vtbias` | writes 320 to the halfword at `0x643451a8`, two bytes, read back |
+| 45 | `vtbias_off` | writes zeros back — the undo |
+
+320 is deliberately test18's bias, so the two experiments are comparable.
+
+These follow the `GUARD_ONLY` pattern (`norestart`/`nocheck`/`dfelog`), not the block machinery:
+`m3og_design.h` is generated from a JSON that does not live in this repo, so adding a 25th column
+to every block's `poff[24]`/`npatch[24]` was not an option. A single-purpose level needs no
+design change beyond one `#define`.
+
+**The interlock.** Level 44 refuses unless all eight bytes at `0x643451a8` are still zero. This
+is the safety property stage 1 made available: if a future build or boot ever fills those fields,
+the write declines instead of destroying live state. The write is read back, and rolled back to
+the original bytes if the read-back disagrees. Level 45 has no such check — its job is to restore
+zeros. Only ever **two** bytes are written.
+
+**Undoing it.** RAM only; nothing is flashed. `vtbias_off`, a restart or a battery pull all clear
+it. The kit's `putback` does **not** — it restores design blocks, and this is not one. That is
+stated in the step's own description text, which the kit prints before writing.
+
+**What it can and cannot establish.** The filler **replaces** the addend rather than adding to
+it, and the addend's normal value is a stack slot (`sp+0x114`) no dump can see. So
+
+```
+VTOTAL_after - VTOTAL_before  =  320 - (that unknown normal value)
+```
+
+The delta is the measurement, and it also recovers the hidden stack value. If VTOTAL lands far
+from 3734 the sensor drive may not run; that is recoverable by a battery pull.
+
+### Verification
+
+`research/deep_analysis/scripts/wave40.py` — **37 gates, all PASS**, plus a separate `diffbuild`
+mode (2/2). It re-derives from the firmware that the GOT slot still holds the object, that
+`VTBIAS_VA` is that object + `0xb0`, and that test18's `0x1000` is still at its site; checks the
+source for the interlock, the read-back, the rollback and the two-byte bound; and checks both
+libraries for packet fit, declared hashes, and zero FP/SIMD.
+
+`m3og.py --selftest`: **0 failed**, including the two new steps' simulated sessions. This needed
+a `canned_result` branch mirroring `write_level`'s output, and `vtbias_off`'s expected outcome
+over a stock camera is `NOTHING TO DO` (its fields are already zero), which is what the kit
+reports.
+
+**Controls that earned their place:**
+
+- **Stage 1's dump library is byte-identical after this change** (`8bcb061b…`). The levels are
+  compile-time isolated, so the already-validated level-1 library is untouched.
+- **`diffbuild`**: the committed `vtbias` library rebuilds bit for bit, and moving `VTBIAS_VA` by
+  `0x100` changes it. This is what actually pins the address.
+- **`--compare` tested on synthetic sessions** across all three branches before the user relies
+  on it: VTOTAL moved (it recovered a planted addend of 1200 from a −880 delta), write took but
+  VTOTAL unmoved (reports the lever inert), and write never took (reported distinctly).
+
+**Two of my gates were wrong, not the code, and both were fixed rather than loosened:**
+
+1. *"the library embeds the bias address as a little-endian word"* — **false premise**. This
+   toolchain emits no `movw/movt` at all and no literal-pool entry for it; the constant is
+   assembled arithmetically. The control that showed this was the gate's own fault rather than a
+   missing address: **`libJit_m3og_dfelog.so`, which the camera has already run, likewise contains
+   no literal for its own target address.** Replaced with the inverted gate plus that control, and
+   `diffbuild` added to pin the address properly. Note the contrast with Wave 39's passing
+   "OBJ embedded as LE word" gate — true there because the dump's `struct range` table holds the
+   VA as *data*; a write level materialises it in *code*.
+2. *the FP/SIMD positive control* — two separate mistakes of mine. I disassembled the firmware in
+   `CS_MODE_ARM` (it is Thumb-2; the pinned `vpush {d8}` decoded as `blhi`), and I used a `0x8000`
+   probe window where Wave 39 used `0x80000`, giving 8 hits against an expected 1000+. With Thumb
+   and the right window: 1458. The library scan stays `CS_MODE_ARM`, which is correct — it is
+   built `-marm`.
+
+**A repo hazard worth recording:** running `bash build_m3og.sh` rebuilds *every* level and so
+overwrote 22 committed `.so` files that do not reproduce at zig 0.13.0 (the known integrity
+finding). I restored them with `git checkout`; `libJit_m3og_dump.so` was not among them, having
+reproduced bit for bit. **Rebuild selectively, or restore afterwards.**
+
+### `linux/vtotal_bias_stage2.sh`
+
+Each camera interaction is a separate, explicit subcommand rather than an automated sequence:
+`--dry-run`, `--baseline`, `--write`, `--after`, `--compare`, `--off`, `--build`. Every step that
+touches the camera first runs `wave40.py selftest` and refuses unless it prints `SELFTEST PASS`.
+`--compare` reads the two most recent dump sessions and prints the delta. Both of the stage-1
+runner's bugs are already avoided here: it resolves user paths against `$CALLER_PWD`, and it
+reads the kit's extracted `.bin` files rather than re-parsing dump text.

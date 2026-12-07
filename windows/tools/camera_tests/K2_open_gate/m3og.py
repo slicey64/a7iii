@@ -262,6 +262,15 @@ STEPS = {
                 "NO CHECK: the camera's refresh loop is switched off (1 bit)"),
     "dfelog": ("libJit_m3og_dfelog.so", "24d5ce72d7512698377b8185a1cbee39462e0c0d91b2431bb4f3e792b06d8ad4", True,
                "FRONT-END LOG: the firmware's own status print for its front end is switched on (4 bits of one byte)"),
+    "vtbias": ("libJit_m3og_vtbias.so", "19cc4fc6e023e6c44d5723399eb63851ef040c0cb82a46f548293cd090aa3781", True,
+               "VTOTAL BIAS ON: sets the dormant bias halfword at 0x643451a8 to 320 (2 bytes of .bss, read back). "
+               "0x63b74e18 then REPLACES VTOTAL's first addend with it instead of leaving it alone, so VTOTAL "
+               "changes by 320 minus that addend's normal value, which is unknown until this is run. Refuses "
+               "unless all eight bytes there are still zero. Undo with vtbias_off, a restart or a battery pull; "
+               "putback does NOT undo it (deep_analysis FINDINGS Wave 38/39)"),
+    "vtbias_off": ("libJit_m3og_vtbias_off.so", "68e5dfffc34ecbcf2c78f0f7e0d3009b0f727420e237bc3bc3404d674e36b5fd", True,
+                   "VTOTAL BIAS OFF: puts the bias halfword at 0x643451a8 back to zero (2 bytes, read back), "
+                   "which is what the camera boots with. The undo for vtbias"),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -735,7 +744,18 @@ def canned_result(step, state):
     lines += ["== tv system", "slot 28 hmax 0x0000020d slot 27 hmax 0x00000001  tv system 59.94 (slot 28)"]
     lines += ["VERDICT " + name[state], gline(guard)]
     new = state
-    if step in ("norestart", "nocheck", "dfelog"):
+    if step in ("vtbias", "vtbias_off"):
+        # Levels 44/45 touch no design block, so the verdict is unchanged either side of the write.
+        # These lines mirror write_level() in m3og.c for a camera whose bias fields are still zero.
+        lines.append("== write level " + ("2c" if step == "vtbias" else "2d"))
+        lines.append("bias fields before: 0x643451a8 0000000000000000")
+        if step == "vtbias":
+            lines.append("bias halfword after:  4001")
+            lines.append("DONE: 0x00000002 bytes written in 0x00000001 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: the bias halfword is already zero")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("norestart", "nocheck", "dfelog"):
         bit = {"norestart": 0x40, "nocheck": 0x02, "dfelog": 0x100}[step]
         lines.append("NOTHING TO DO: the switch bit is already set" if guard & bit
                      else "DONE: 0x00000001 bytes written in 0x00000001 runs, each read back (simulated)")
@@ -1001,7 +1021,7 @@ def selftest():
               and [p for n, p in sent(s) if n == "SET_FILE2"][0][3:] == library(step))
         check("%s: result read and deleted; unmount last; stop sent" % step,
               k2.get("result_found") == RESULT_PATHS[0].decode() and "/tmp_network/m3og_result.txt" not in sim.fs and ends_cleanly(s, sim))
-        want = {"dump": None, "putback": "NOTHING TO DO"}.get(step, "DONE")
+        want = {"dump": None, "putback": "NOTHING TO DO", "vtbias_off": "NOTHING TO DO"}.get(step, "DONE")
         check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
     sim = make_sim(files=files, emulate=emulator())

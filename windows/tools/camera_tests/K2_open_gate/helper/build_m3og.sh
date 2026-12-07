@@ -19,7 +19,7 @@ if [ -n "${ZIG_PYTHON:-}" ]; then PY="$ZIG_PYTHON"
 elif [ -x "$H/../../../../a7iv_map/work/venv_zig/Scripts/python.exe" ]; then PY="$H/../../../../a7iv_map/work/venv_zig/Scripts/python.exe"
 else PY="python3"; fi
 cd "$H"
-for pair in 1:dump 11:test1 21:test2 22:test3 23:test4 24:test5 25:test6 26:test7 27:test8 28:test9 29:test10 30:test11 51:test12 52:test13 53:test14 54:test15 55:test16 56:test17 57:test18 58:test19 59:test20 60:test21 61:test22 62:test23 63:test24 31:putback 41:norestart 42:nocheck 43:dfelog; do
+for pair in 1:dump 11:test1 21:test2 22:test3 23:test4 24:test5 25:test6 26:test7 27:test8 28:test9 29:test10 30:test11 51:test12 52:test13 53:test14 54:test15 55:test16 56:test17 57:test18 58:test19 59:test20 60:test21 61:test22 62:test23 63:test24 31:putback 41:norestart 42:nocheck 43:dfelog 44:vtbias 45:vtbias_off; do
   L="${pair%%:*}"; N="${pair##*:}"
   if [ "$L" = 1 ]; then OPT=-Os; else OPT=-O1; fi
   "$PY" -m ziglang cc -target arm-linux-gnueabi -mcpu=cortex_a5-neon-vfp2-vfp3-vfp4 -marm -mno-unaligned-access \
@@ -28,7 +28,7 @@ for pair in 1:dump 11:test1 21:test2 22:test3 23:test4 24:test5 25:test6 26:test
     -Wl,-soname,libJit.so -Wl,--no-undefined -Wl,-z,now -Wl,--build-id=none -Wl,-z,max-page-size=4096 -g0 -s \
     -DLEVEL=$L m3og.c -o "libJit_m3og_$N.so"
 done
-for f in libJit_m3og_dump.so libJit_m3og_test1.so libJit_m3og_test2.so libJit_m3og_test3.so libJit_m3og_test4.so libJit_m3og_test5.so libJit_m3og_test6.so libJit_m3og_test7.so libJit_m3og_test8.so libJit_m3og_test9.so libJit_m3og_test10.so libJit_m3og_test11.so libJit_m3og_test12.so libJit_m3og_test13.so libJit_m3og_test14.so libJit_m3og_test15.so libJit_m3og_test16.so libJit_m3og_test17.so libJit_m3og_test18.so libJit_m3og_test19.so libJit_m3og_test20.so libJit_m3og_test21.so libJit_m3og_test22.so libJit_m3og_test23.so libJit_m3og_test24.so libJit_m3og_putback.so libJit_m3og_norestart.so libJit_m3og_nocheck.so libJit_m3og_dfelog.so; do
+for f in libJit_m3og_dump.so libJit_m3og_test1.so libJit_m3og_test2.so libJit_m3og_test3.so libJit_m3og_test4.so libJit_m3og_test5.so libJit_m3og_test6.so libJit_m3og_test7.so libJit_m3og_test8.so libJit_m3og_test9.so libJit_m3og_test10.so libJit_m3og_test11.so libJit_m3og_test12.so libJit_m3og_test13.so libJit_m3og_test14.so libJit_m3og_test15.so libJit_m3og_test16.so libJit_m3og_test17.so libJit_m3og_test18.so libJit_m3og_test19.so libJit_m3og_test20.so libJit_m3og_test21.so libJit_m3og_test22.so libJit_m3og_test23.so libJit_m3og_test24.so libJit_m3og_putback.so libJit_m3og_norestart.so libJit_m3og_nocheck.so libJit_m3og_dfelog.so libJit_m3og_vtbias.so libJit_m3og_vtbias_off.so; do
   if command -v sha256sum >/dev/null 2>&1; then s=$(sha256sum "$f" | cut -d' ' -f1); else s=$(shasum -a 256 "$f" | cut -d' ' -f1); fi
   echo "$s $(wc -c < "$f" | tr -d ' ') $f"
 done

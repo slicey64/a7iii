@@ -113,10 +113,16 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && LEVEL != 41 && LEVEL != 42 && LEVEL != 43 && !(LEVEL >= 51 && LEVEL <= 63)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41, 42, 43 or 51 to 63"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && LEVEL != 41 && LEVEL != 42 && LEVEL != 43 && LEVEL != 44 && LEVEL != 45 && !(LEVEL >= 51 && LEVEL <= 63)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41, 42, 43, 44, 45 or 51 to 63"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
+/* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
+ * design block, so `putback` does not undo them; level 45, a restart or a battery pull does. */
+#define VTBIAS_ONLY (LEVEL == 44 || LEVEL == 45)
+#ifndef VTBIAS_VALUE
+#define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
+#endif
 /* v10: tests 9 to 17 also set the no-restart bit and the status-print bits themselves (one session instead of three) */
 #define TEST_SETS_FLAGS (LEVEL == 28 || LEVEL == 29 || LEVEL == 30 || (LEVEL >= 51 && LEVEL <= 63))
 /* the test a level writes: test1 = 0, test2..test11 = 1..10 (levels 21..30), test12..test24 = 11..23 (levels 51..63) */
@@ -823,6 +829,56 @@ static void write_level(int idok, const int st[N_BLOCKS])
     else if (!w) ps("NOTHING TO DO: the switch bit is already set\n");
     else ps("DONE: 0x00000001 bytes written in 0x00000001 runs, each read back\n");
 }
+#elif VTBIAS_ONLY
+/* Stage 2 of the Wave 38/39 experiment.
+ *
+ * 0x63b74e18 stores h[VTBIAS_VA] + h[VTBIAS_VA+4] into VTOTAL's first addend, and ONLY if one of
+ * them is non-zero; otherwise it leaves the addend alone. Wave 39 stage 1 read all four halfwords
+ * of that object as zero on a running camera while 52 of its 256 bytes were live, so the pair is a
+ * dormant hook in an active structure.
+ *
+ * The interlock: level 44 refuses unless all eight bytes at VTBIAS_VA are still zero. If a future
+ * build or boot ever fills them, this declines instead of destroying live state. Level 45 has no
+ * such check -- its job is to put zeros back.
+ *
+ * Note it REPLACES the addend, it does not add to it, so the quantity to read afterwards is the
+ * delta in rt_t18/rt_t40: VTOTAL_after - VTOTAL_before = VTBIAS_VALUE - the addend's normal value.
+ */
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    u8 b[8], w[2], back[2];
+    (void)st;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    if (!idok) { ps("NOT DONE: av-cam identity not confirmed; nothing is written\n"); return; }
+    if (!mem_rd(VTBIAS_VA - PHYS_DELTA, b, 8)) {
+        ps("NOT DONE: the bias fields could not be read\n"); return;
+    }
+    ps("bias fields before: "); px(VTBIAS_VA); ps(" "); pbytes(b, 8); nl();
+#if LEVEL == 44
+    for (int i = 0; i < 8; i++) {
+        if (b[i]) {
+            ps("NOT DONE: the bias fields are not all zero, so something live owns them;"
+               " nothing is written\n");
+            return;
+        }
+    }
+    w[0] = (u8)(VTBIAS_VALUE & 0xffu);
+    w[1] = (u8)((VTBIAS_VALUE >> 8) & 0xffu);
+#else
+    if (!b[0] && !b[1]) { ps("NOTHING TO DO: the bias halfword is already zero\n"); return; }
+    w[0] = 0;
+    w[1] = 0;
+#endif
+    if (!mem_wr(VTBIAS_VA - PHYS_DELTA, w, 2) ||
+        !mem_rd(VTBIAS_VA - PHYS_DELTA, back, 2) ||
+        back[0] != w[0] || back[1] != w[1]) {
+        mem_wr(VTBIAS_VA - PHYS_DELTA, b, 2);           /* put the original two bytes back */
+        ps("NOT DONE: the write or its read-back failed; the original bytes were put back\n");
+        return;
+    }
+    ps("bias halfword after:  "); pbytes(back, 2); nl();
+    ps("DONE: 0x00000002 bytes written in 0x00000001 runs, each read back\n");
+}
 #elif WRITES
 /* the target of this level for block i */
 static const u8 *target(int i)
@@ -986,6 +1042,10 @@ static const char *const LEVEL_NAME =
     "nocheck";
 #elif LEVEL == 43
     "dfelog";
+#elif LEVEL == 44
+    "vtbias";
+#elif LEVEL == 45
+    "vtbias_off";
 #else
     "putback";
 #endif
