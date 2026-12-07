@@ -4953,3 +4953,86 @@ correctly refuses to call diagnostic.
   across every capture-side patch.
 - `0x637a8948` has no callers in `functions.json`: these reporters are reached through the
   per-stage vtables, so the call graph above them is not enumerated here.
+
+## Wave 38 — VTOTAL has a RAM-resident additive override, in .bss
+
+Driver: `research/deep_analysis/scripts/wave38.py` (`selftest` / `chain` / `control`).
+`SELFTEST PASS` (28 gates).
+
+Wave 37 left Path A as the only identified mechanism, blocked because test18's lever was an
+*instruction immediate* and the camera restores code after recording — while its **data** patch
+persisted. So: does VTOTAL have any data-resident input?
+
+### Q1 — the three addends, and which one is an out-parameter
+
+The expression test18 patched, at `0x63b65f30`..`0x63b65f50` inside `0x63b652d0`:
+
+```
+VTOTAL = h[sp+0x114] + h[sp+0x10a] + h[sp+0x108] + 0x1000
+                                                   ^^^^^^ test18 patched this (-> 0x1140)
+```
+
+Of the three addends, `sp+0x108` and `sp+0x10a` are written many times in the function.
+**`sp+0x114` is never stored to directly anywhere in its 0x1374 bytes** (gated): its *address*
+is passed to callees as an out-parameter. So do `sp+0x116`, `+0xec`, `+0xee` and `+0xf2`.
+
+### Q2 — the filler, and the override
+
+`0x63b74e18` is the callee that fills it:
+
+```
+obj = *(GOT + 0x53b4) = 0x643450f8            (channel 5, Wave 23)
+r6  = [sp+0x18]                                = the first outgoing stack arg
+if (h[obj+0xb0] || h[obj+0xb4]) *r6 = h[obj+0xb0] + h[obj+0xb4]
+if (h[obj+0xb2] || h[obj+0xb6]) *r7 = h[obj+0xb2] + h[obj+0xb6]
+```
+
+The argument mapping is pinned end to end: the call site at `0x63b65f1e` does
+`add r0,sp,#0x114` then `stm.w sp,{r0,r7}`, and `0x63b74e18` pushes six registers (`0x18`
+bytes), so its `[sp+0x18]` **is** that argument. `0x63b74c5c`, a sibling filler, carries the
+same `0x1000` constant as a `sub.w r3,r3,#0x1000`.
+
+**The store is conditional.** When both halfwords are zero the slot keeps its prior value. They
+are zero in the image — and so is the whole object: the first `0x200` bytes are all zero, so
+`0x643450f8` lives in **.bss** and the ROM holds no initialiser for it.
+
+So `h[0x643451a8] + h[0x643451ac]` is an **additive bias on VTOTAL, held in RAM, zero by
+default** — the same quantity test18 tried to bias, reachable without modifying a single
+instruction.
+
+### Q3 — the object
+
+`gotxref.py slot 0x64758c68` gives 42 loads in ~35 functions, all across the receiver/imaging
+range `0x63b5xxxx`..`0x63bd6xxx`: a widely shared parameter block. `picxref.py base 0x643450f8`
+returns **0** instances — it is reached only through the GOT, which is why no earlier wave saw
+it.
+
+### FAILED CONTROL — do not cite "nothing writes +0xb0"
+
+A scan of all 37 slot-load sites finds the object read 58 times at 45 offsets and **written zero
+times at zero offsets**. That means the write detector never fires anywhere on this object, so it
+has **no positive control**, and its zero for `+0xb0` is worth nothing: a detector that never
+fires cannot establish that a particular field is unwritten. The three pointer hand-offs it found
+are all in `r3`, not the `r0` of a fill routine. **The object is populated through a channel this
+wave does not cover**, and how `+0xb0`/`+0xb4` ever become nonzero is unresolved.
+
+Recorded as a gate so it cannot be forgotten. What *is* established is the read chain, which the
+selftest pins instruction by instruction.
+
+### Why this matters
+
+test18's finding was that code reverts and data persists. This wave locates a **data** input to
+the exact expression test18 biased in code. If the kit can write two halfwords at `0x643451a8`
+and `0x643451ac` at the right moment, VTOTAL gains an arbitrary additive bias with no executable
+change — which is the one thing known to survive a recording on this camera.
+
+### Next trace
+
+1. **Find the writer.** Who populates `0x643450f8`? The GOT channel shows only reads, so look for
+   a bulk fill (`memcpy`/`memset` destination) or a pointer handed in as `r0`. That answers
+   whether `+0xb0`/`+0xb4` is a live override, a service hook, or dead.
+2. Confirm which side of the capture/receiver boundary `sp+0x114` lands on. `rt_t18`/`rt_t40`
+   hold 3734 and were invariant across every *capture-side* patch; this wave does not show that
+   `0x63b652d0`'s output reaches them.
+3. The other out-parameters — `sp+0x116`, `+0xec`, `+0xee`, `+0xf2` — have the same shape and are
+   filled by `0x63b74c5c`, `0x63b75b08`, `0x63dbc474`, `0x63dbc3f8`. Map them too.
