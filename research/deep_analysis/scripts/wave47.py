@@ -99,8 +99,12 @@ def selftest():
     for phrase in STALE:
         hit = subprocess.run(["git", "grep", "-l", "-F", phrase.split("\n")[0]],
                              cwd=REPO, capture_output=True, text=True).stdout.split()
-        # FINDINGS keeps the old sentence under an explicit Wave 47 correction, by design
-        hit = [h for h in hit if "FINDINGS.md" not in h]
+        # Two files hold the old wording on purpose: FINDINGS keeps the original sentence under
+        # an explicit Wave 47 correction, and this gate's own STALE list quotes all four
+        # spellings. Once this file was committed, git grep found it and the gate failed on
+        # itself -- worth keeping as a note, since the obvious fix is the wrong one: deleting
+        # the quotes here would make the gate unable to look for anything.
+        hit = [h for h in hit if "FINDINGS.md" not in h and "wave47.py" not in h]
         gate(f"no live copy of {phrase.split(chr(10))[0][:44]!r}", not hit, " ".join(hit))
     corr = (REPO / "research/deep_analysis/FINDINGS.md").read_text()
     gate("and the old Wave 38 sentence carries the correction beside it",
