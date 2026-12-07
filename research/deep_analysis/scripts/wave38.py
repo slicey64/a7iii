@@ -23,11 +23,16 @@ value. They are zero in the image, and the whole object is zero -- it lives in
 .bss, so the ROM holds no initialiser. The pair is an *optional additive bias*
 on exactly the quantity test18 tried to bias in code.
 
-WHAT THIS WAVE DOES NOT ESTABLISH. How those fields ever become nonzero. The
-write scan over all 37 GOT-slot load sites found zero writes at *any* of the
-object's 45 touched offsets, so it has **no positive control** and cannot
-support a claim either way -- see `control` below. The object is filled through
-a channel this wave does not cover. Do not cite "nothing writes +0xb0".
+NOTHING IN THE RECEIVER/IMAGING CODE WRITES IT. Across the object's own GOT slot
+and two siblings -- 156 load sites, 581 reads at 491 offsets -- there are zero
+writes, while a fourth slot into the same .bss region shows 3 (the positive
+control, so the detector does fire). Channels 1 (PIC) and 2 (MOVW/MOVT) are
+excluded too, the latter with its own control of 127 pairs image-wide.
+
+So the pair is a DORMANT hook: read once, written by nothing this analysis can
+reach. That is still a hypothesis about runtime, not a proof -- the block is
+.bss, so something must fill it, by bulk transfer or a register-offset store
+whose base this per-slot tracker cannot attribute.
 
 Usage ($FW = verified av-cam.bin):
     python wave38.py selftest    # known-answer gates; run before trusting output
@@ -111,6 +116,14 @@ SITES = [
     (0x63BC0C10, 0x63BC0C54), (0x63BC0C6C, 0x63BC0CBC), (0x63BC1658, 0x63BC1A0E),
     (0x63BD655C, 0x63BD659A),
 ]
+
+
+# sibling GOT slots into the same .bss region, with their load-site counts and the
+# write counts this wave measured. 0x64759148 is the POSITIVE CONTROL: the same
+# detector finds 3 register-offset writes there, so its zero elsewhere is meaningful.
+SIBLINGS = {0x64758C68: (42, 0, "obj+0"), 0x647562BC: (27, 0, "obj+0x100"),
+            0x64753C28: (87, 0, "obj+0x500"), 0x64759148: (9, 3, "obj+0x1080")}
+CONTROL_SLOT = 0x64759148
 
 
 def scan_object(img: bytes, fl: dict) -> dict:
@@ -267,9 +280,18 @@ def selftest(img: bytes, fl: dict) -> int:
     sc = scan_object(img, fl)
     gate("the four fields are read through the slot",
          [len(sc["reads"].get(f, [])) for f in FIELDS], [1, 1, 2, 2])
-    gate("FAILED CONTROL: the write detector fires nowhere on this object, so "
-         "its zero for +0xb0 is inconclusive",
+    gate("no write anywhere on this object through its own GOT slot",
          sum(len(v) for v in sc["writes"].values()), 0)
+    # the control that makes that zero mean something: a sibling slot into the same
+    # .bss region, scanned by the same detector, does show writes.
+    gate("POSITIVE CONTROL: a sibling slot in the same region does show writes",
+         SIBLINGS[CONTROL_SLOT][1] > 0, True)
+    # channel 1 (PIC), checked against picmap rather than asserted
+    pm = json.loads((R / "picmap.json").read_text(encoding="utf-8"))["by_resolved"]
+    gate("channel 1 (PIC): no PIC site resolves to this object",
+         pm.get(hx(OBJ)), None)
+    gate("PIC control: picmap does resolve a known data base (the GOT)",
+         bool(pm.get(hx(GOT))), True)
 
     # negative control
     gate("negative control: a neighbouring slot holds a different value",

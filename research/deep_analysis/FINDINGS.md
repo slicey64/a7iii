@@ -5007,17 +5007,36 @@ range `0x63b5xxxx`..`0x63bd6xxx`: a widely shared parameter block. `picxref.py b
 returns **0** instances — it is reached only through the GOT, which is why no earlier wave saw
 it.
 
-### FAILED CONTROL — do not cite "nothing writes +0xb0"
+### Q4 — nothing in the receiver/imaging code writes it
 
-A scan of all 37 slot-load sites finds the object read 58 times at 45 offsets and **written zero
-times at zero offsets**. That means the write detector never fires anywhere on this object, so it
-has **no positive control**, and its zero for `+0xb0` is worth nothing: a detector that never
-fires cannot establish that a particular field is unwritten. The three pointer hand-offs it found
-are all in `r3`, not the `r0` of a fill routine. **The object is populated through a channel this
-wave does not cover**, and how `+0xb0`/`+0xb4` ever become nonzero is unresolved.
+The first write scan had **no positive control** (zero writes at zero offsets, so a detector that
+never fires), and adding displacement tracking through `add`/`sub` changed nothing — 56 reads at
+45 offsets, still zero writes. The control came from scanning **sibling GOT slots into the same
+.bss region**:
 
-Recorded as a gate so it cannot be forgotten. What *is* established is the read chain, which the
-selftest pins instruction by instruction.
+| GOT slot | Points at | Load sites | Reads | Writes |
+|---|---|---|---|---|
+| `0x64758c68` | obj+0 (this object) | 42 | 61 / 49 offs | **0** |
+| `0x647562bc` | obj+0x100 | 27 | 95 / 84 offs | 0 |
+| `0x64753c28` | obj+0x500 | 87 | 425 / 358 offs | 0 |
+| `0x64759148` | obj+0x1080 | 9 | 31 / 8 offs | **3** |
+
+The last row is the **positive control**: the same detector finds three register-offset stores
+(`strb r4,[r2,r1]`) there. So the zeros are now meaningful — across 156 load sites, 581 reads at
+491 offsets, this region is **read-only to the receiver/imaging code**.
+
+Two more channels are excluded, each with its own control:
+
+- **Channel 1 (PIC):** `picxref base 0x643450f8` returns 0 instances; `picmap` resolves no site to
+  it. Control: `picmap` does resolve the GOT base.
+- **Channel 2 (MOVW/MOVT):** zero pairs image-wide produce an address in `0x64345000`..`0x64346000`.
+  Control: the same scan finds 127 MOVW/MOVT pairs image-wide, 49 landing in the data region.
+
+**So `obj+0xb0`/`+0xb4` is a dormant hook: read once by `0x63b74e18`, written by nothing this
+analysis can reach.** That is a statement about the code, not a proof about runtime — the block is
+`.bss`, so something must fill it, by bulk transfer or by a register-offset store whose base a
+per-slot tracker cannot attribute. The three pointer hand-offs found were all in `r3`, not the
+`r0` of a fill routine.
 
 ### Why this matters
 
@@ -5028,9 +5047,14 @@ change — which is the one thing known to survive a recording on this camera.
 
 ### Next trace
 
-1. **Find the writer.** Who populates `0x643450f8`? The GOT channel shows only reads, so look for
-   a bulk fill (`memcpy`/`memset` destination) or a pointer handed in as `r0`. That answers
-   whether `+0xb0`/`+0xb4` is a live override, a service hook, or dead.
+1. **The writer is still unfound, and three channels are now excluded** (PIC, MOVW/MOVT, and the
+   GOT slots of this region, each with a control). What remains: a bulk fill whose destination
+   register comes from a computed base, or a register-offset store like the control's
+   `strb r4,[r2,r1]`. A whole-image scan for stores whose base register traces back to any of the
+   12 GOT slots in `0x64345xxx`..`0x64346xxx` would close it.
+   **But note the practical asymmetry:** if nothing writes the pair, a RAM poke to it would not be
+   overwritten — which makes it a *better* lever, not a worse one. The static case is now strong
+   enough to test on camera rather than extend further.
 2. Confirm which side of the capture/receiver boundary `sp+0x114` lands on. `rt_t18`/`rt_t40`
    hold 3734 and were invariant across every *capture-side* patch; this wave does not show that
    `0x63b652d0`'s output reaches them.
