@@ -5503,3 +5503,126 @@ and will not auto-select that same session as the "after".
 and undoes cleanly — all established. Whether it reaches VTOTAL is **still open**, because the
 only post-recording measurement taken so far covered ten of 1222 halfwords in a row the recorded
 mode need not use. The next run is `--write`, record, `--after` (a full dump), `--diff`.
+
+### Wave 41 (2026-12-07): `rt_t18` is a 47 x 52 mode table, and the live V is not the column we read
+
+Wave 40 run 3 ended with the instrument discredited but not replaced: ten pinned halfword offsets
+held 3734 while the camera's own transcript reported the live drive as `cycle 455 x 3300`, and
+3300 sat somewhere else in the same range. This wave read the structure instead of guessing at
+offsets, and the answer is unambiguous.
+
+**`rt_t18` (`0x641fece8`) and `rt_t40` (`0x641ff674`) are each exactly 2444 bytes, and
+2444 = 47 x 52 with no remainder.** Decoded as 47 rows of 26 little-endian halfwords from byte 0,
+every repeating value in the dump lines up in a column:
+
+| | |
+|---|---|
+| `c1 c3 c5 c17 c20 c23` | zero in all 47 rows |
+| `c15 == c16 == 4096` | in all 47 rows |
+| `c22 == 513` | in all 47 rows |
+| `c12 == c13` | in all 47 rows — the drive V, duplicated |
+| `c2` | the per-mode-group V: 2987, 3734, 3236, 3129, 9245, 7965, 4530, 5689, 6827 |
+| `c0` | the mode base constant — **4758** for 24p/NTSC |
+
+**And the columns reproduce a derivation the project got from the code.** docs/01 records that
+`FUN_63b74f28` selects base `0x1296` (4758) in 24p/NTSC and computes `VTOTAL = 4758 − 0x400 =
+3734`, with a sibling `3478 = 4758 − 0x500`. Eight rows carry 4758 in `c0`, and in every one of
+them `c2 = 3734` and `c21 = 3478`, exactly. Two independent routes — a literal scan of the
+disassembly in 2026-11, and a blind column decode of a live dump now — agree on the same
+arithmetic, which is the strongest confirmation available that the decode is right and that `c2`
+is the quantity the project has always called the receiver VTOTAL.
+
+That the two tables are adjacent is not a coincidence either: `rt_t40 - rt_t18 = 0x98c = 2444`,
+and `rt_t14` (`0x64200000`) sits one further table along at `rt_t40 + 0x98c`. Each has exactly one
+pointer anywhere in the image (`rt_t18` at `0x647594cc` = GOT+`0x5c18`, `rt_t40` at GOT+`0x289c`,
+`rt_t14` at GOT+`0x494c`), and `gotxref` finds the `rt_t18` slot loaded at exactly one site:
+`0x637b2df4`, inside `0x637b2dc0`. The other two slots are loaded in that same function
+(`0x637b2de2` and `0x637b2e2e`), and all three are pushed onto the stack as arguments to one
+registration call at `0x637b2e44` → `0x637b4a2c`. So they are registered together, as a family of
+same-shaped tables.
+
+**The two consequences for the experiment:**
+
+1. **The ten Wave 39 offsets are one column of ten rows** — `c2` of rows 8, 9, 10, 11, 12, 13,
+   14, 15, 17 and 28 — not ten independent VTOTAL slots. Reading them is reading one quantity.
+2. **The live frame's V is a different column of a different row.** V3300 occurs in `rt_t18`
+   **only** at `r25 c12` and `r25 c13`, and nowhere in `c2` at all; row 25's own `c2` is 3236. So
+   `c2` and the drive V are different quantities, and the Wave 39 instrument could not have
+   answered the question whichever way it read. Run 3 called this an error of instrument design;
+   it was worse than that — the instrument was pointed at the wrong column.
+
+`rt_t18` is a genuine runtime product, not a RAM copy of a ROM table: neither the full 2444 bytes
+nor any single row of it appears anywhere in `av-cam.bin`. It is byte-identical across independent
+sessions because the generator is deterministic, which is exactly what makes it a usable
+instrument.
+
+#### But the generator does not write `rt_t18` — it writes its fourth argument
+
+Tracing the store, not the value. In `0x63b652d0`, `r4 = r3` at `0x63b652ea` (the fourth
+argument) and is never reassigned — the one apparent later write, `ldr r4,[r5,r3]` at
+`0x63b65bb4`, is a literal-pool word misdecoded by a linear sweep, not an instruction; it is the
+`0xbee5ca` that `0x63b652d8` loads. The computed VTOTAL goes to that struct:
+
+```
+[r4+0x4e] = h[sp+0x114]                  <-- the bias-fed addend itself, raw
+[r4+0x50] = h[sp+0x116]                  <-- the second one
+[r4+0x56] = [r4+0x58] = 0x1000           <-- the baseline, stored as data
+[r4+0x5a] [r4+0x5c] [r4+0x5e] [r4+0x60]  <-- the other addends
+[r4+0x72] = [r4+0x76] = X1 + A1 + B1 + 0x1000     uxth
+[r4+0x74] = [r4+0x78] = X2 + A2 + B2 + 0x1000     uxth
+```
+
+The second block at `0x63b660f0`..`0x63b661c6` is the same code with the two halves exchanged, and
+the two paths join at `0x63b661bc`, which is where `+0x76`/`+0x78` are written. `0x63b652d0`
+stores through `r4` at 64 distinct offsets up to `+0x1b0`, and its sole caller — `0x63b7086c`,
+inside `0x63b70xxx` — does `add.w r0, r4, #0x1b2` a few instructions later. **So the destination is
+a caller-supplied descriptor of at least `0x1b2` bytes, not a 52-byte row of a mode table.**
+
+This matters for how a null result must be read:
+
+- **A change in `rt_t18`/`rt_t40` after a biased recording is sufficient** evidence the lever
+  works.
+- **No change is not evidence it failed.** `rt_t18` is downstream of the generator by at least one
+  copy, and that copy is unproven. The project has never shown that `0x63b652d0`'s output reaches
+  these tables — Wave 38's own "next trace" item 2 asked exactly this and it is still open.
+
+The direct instrument would be the descriptor itself: `+0x72`/`+0x74` is literally the quantity the
+bias feeds, and `+0x4e` would show the bias arriving. Finding that struct's runtime address is one
+more level of tracing through `0x63b70xxx`, and is the obvious next static wave.
+
+#### New tooling
+
+`linux/rt_table.py`, with a 37-gate selftest, all passing:
+
+- both tables, in both reference stock dumps, are 2444 bytes and decode to 47 rows;
+- the ten Wave 39 offsets map to exactly `(row, c2)` for the ten rows above, and all read 3734;
+- `c12 == c13`, the six zero columns, and `c15/c16/c22` hold in every row of every table of both
+  sessions;
+- `rt_t18` and `rt_t40` differ **only** in `c6, c7, c21, c25` (`c6:c7` is one 32-bit field), which
+  is why both held 3734 at the same ten offsets;
+- the eight rows holding base 4758 in `c0` all satisfy `c2 = c0 − 0x400` and `c21 = c0 − 0x500`;
+- the control that matters: each session's own transcript line is parsed, gives `(455, 3300)`,
+  and V3300 is found at `r25 c12`/`c13` **and nowhere else**, never in `c2`, with `r25 c2 = 3236`;
+- negative controls: shifting the row base by two bytes breaks `c12 == c13`, and a 50- or 54-byte
+  row does not hold the invariants. The alignment and stride are not arbitrary.
+
+`linux/diff_dump.py` now reports `rt_t18`/`rt_t40` differences as `(row, column)` with the column's
+meaning, keeps the ten Wave 39 offsets as a continuity line, prints each session's own last-frame
+geometry, and folds `rt_table.py`'s gates into its `--selftest`. `vtotal_bias_stage2.sh` gains
+`--table`, which prints one session's decoded table or the changed cells of two.
+
+`wave40.py selftest`: 44 passed, 0 failed, unchanged. No library was rebuilt.
+
+#### Two sessions from after run 3, not previously read
+
+- `045532Z_vtbias` — failed at the unmount with `USBError: No such device`. Nothing was sent.
+- `045611Z_vtbias` — the library **was** sent and run (`write_status 0`, `/tmp/jiritsu/libJit.so`
+  confirmed deleted), the 32435-byte result **was** read back in full after one 15 s stall, and the
+  work area was unmounted — and then the run was interrupted (`KeyboardInterrupt`) before the
+  result was written to disk. So the write almost certainly happened, with the bias at `0000`
+  beforehand and the interlock therefore satisfied, but **the result text is lost**: the transcript
+  records only the first twelve bytes of each 4 KB chunk. Nothing from that run is measurable.
+
+So the pending camera run is unchanged, and begins from whatever state the camera is in now: a
+power cycle since then would have cleared the write, and `--write` reports the before-state either
+way.

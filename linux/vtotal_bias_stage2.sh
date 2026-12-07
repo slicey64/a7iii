@@ -41,30 +41,40 @@
 # the intermittent read-back stall -- though note that stall hits small results too, so it is not
 # a size effect; just run the step again.
 #
-# Steps, in order.
+# THE MEASUREMENT, in order. This is the run to do.
 #   ./vtotal_bias_stage2.sh --dry-run        packets only, nothing is sent
-#   sudo ./vtotal_bias_stage2.sh --write     the write; prints VTOTAL before and after
-#        >>> now, WITHOUT re-plugging: put the camera in movie mode and record a few seconds <<<
-#   sudo ./vtotal_bias_stage2.sh --check     runs the same step again: it REFUSES, which proves
-#                                            the bias survived, and prints the current VTOTAL
+#   sudo ./vtotal_bias_stage2.sh --write     the write; prints the bias before and after
+#        >>> now, WITHOUT re-plugging or powering off: put the camera in movie mode and
+#        >>> record a few seconds. The generator only runs when the drive reconfigures.
+#   sudo ./vtotal_bias_stage2.sh --after     a full read-only dump
+#        ./vtotal_bias_stage2.sh --diff      every range against the stock baseline, with
+#                                            rt_t18/rt_t40 reported by row and column
 #   sudo ./vtotal_bias_stage2.sh --off       put the zeros back
 #
-#   The answer is the VTOTAL in --check against the VTOTAL in --write's "before" line.
-#   Stock is 3734 (0x0e96) in all ten slots.
+#   Why a full dump and not the ten slots the --write line prints. Wave 41 decoded what those
+#   offsets are: rt_t18 and rt_t40 are each a 47 x 52-byte mode table (2444 = 47 x 52 exactly,
+#   26 halfword columns a row), and the ten offsets are ONE COLUMN (c2) of ten rows. The live
+#   drive at dump time was 455 x 3300, and 3300 is a DIFFERENT column -- c12/c13 -- of a
+#   different row (r25, whose own c2 is 3236). The ten slots could not have answered the
+#   question whichever way they read.
 #
-# THE STRONGER MEASUREMENT (use this once a clip has been recorded with the bias set)
-#   The ten slots the --check line prints are only ten halfwords. The live drive at dump time was
-#   455 x 3300, while those slots hold 3734 -- so they are a mode table entry that the recorded
-#   mode need not touch. A full dump compares ALL 52 ranges, and the noise floor is near zero:
-#   two independent stock dumps agree byte for byte in 49 of 52, varying only in sync_stamps,
-#   cam_core_state and image_page. Outside those three, any difference at all is signal.
+#   A full dump compares ALL 52 ranges, and the noise floor is near zero: two independent stock
+#   dumps agree byte for byte in 49 of 52, varying only in sync_stamps, cam_core_state and
+#   image_page. Outside those three, any difference at all is signal.
 #
-#   sudo ./vtotal_bias_stage2.sh --write     set the bias
-#        >>> record a clip, without switching the camera off <<<
-#   sudo ./vtotal_bias_stage2.sh --after     a full read-only dump
-#        ./vtotal_bias_stage2.sh --diff      every range, against the stock baseline
+#   HOW TO READ A NULL. A change in rt_t18/rt_t40 is sufficient evidence the lever works. No
+#   change is NOT evidence it failed: 0x63b652d0 stores its computed VTOTAL into its fourth
+#   argument (+0x72/+0x74/+0x76/+0x78 of a descriptor at least 0x1b2 bytes long), not into these
+#   tables, so rt_t18 is downstream by at least one copy that has never been shown to happen.
 #
-#   ./vtotal_bias_stage2.sh --compare        the ten VTOTAL slots of the last two full dumps
+# The shorter check, if you only want to know the bias survived
+#   sudo ./vtotal_bias_stage2.sh --check     the same step again: it REFUSES, which proves the
+#                                            bias is still in place, and prints the ten offsets
+#
+# Other steps
+#   ./vtotal_bias_stage2.sh --table [sess]   print a session's mode table, 47 rows x 26 columns
+#   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
+#   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
 #
 # If a step ends with "service answer stalled", that is the known intermittent read-back flake
@@ -73,6 +83,7 @@
 #
 set -u
 CALLER_PWD="$PWD"
+SELF=$(cd "$(dirname "$0")" && printf '%s/%s\n' "$PWD" "$(basename "$0")")
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"
 FW=${FW:-/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}
@@ -81,7 +92,8 @@ PRIVATE=${PRIVATE:-"$HERE/../windows/camera_private"}   # overridable so --compa
 
 resolve() { case "$1" in /*) printf '%s\n' "$1" ;; *) printf '%s\n' "$CALLER_PWD/$1" ;; esac; }
 
-usage() { awk 'NR>1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$0"; }
+# $0 is relative to the caller's cwd, and we have already cd'd, so read $SELF.
+usage() { awk 'NR>1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$SELF"; }
 
 verify() {
   echo "== verifying the stage-2 design against the firmware (wave40 selftest) =="
@@ -145,6 +157,19 @@ PYEOF
 case "${1-}" in
   ""|-h|--help) usage; exit 0 ;;
   --compare) compare; exit $? ;;
+  --table)
+    # The mode table of one session, decoded; with two sessions, only the cells that changed.
+    python3 -I -B "$HERE/rt_table.py" --selftest | tail -2
+    if [ $# -ge 3 ]; then
+      exec python3 -I -B "$HERE/rt_table.py" "$(resolve "$2")" "$(resolve "$3")"
+    elif [ $# -ge 2 ]; then
+      exec python3 -I -B "$HERE/rt_table.py" "$(resolve "$2")" "${3:-rt_t18}"
+    fi
+    SESS=$(ls -dt "$PRIVATE"/M3K2_*_dump 2>/dev/null | while read -r d; do
+             [ -n "$(echo "$d"/mem_rt_t18_0x*.bin 2>/dev/null | grep -v '\*')" ] \
+               && { printf '%s\n' "$d"; break; }; done)
+    [ -n "$SESS" ] || { echo "no dump session under $PRIVATE holds rt_t18" >&2; exit 1; }
+    exec python3 -I -B "$HERE/rt_table.py" "$SESS" rt_t18 ;;
   --diff)
     # Every range of the newest dump against a stock baseline; the default baseline is the one
     # whose noise floor is measured in diff_dump.py's own selftest.

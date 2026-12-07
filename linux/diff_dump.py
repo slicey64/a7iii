@@ -12,12 +12,20 @@ The point of this tool is the noise floor. Two independent dumps of a stock came
 So outside those three, ANY difference is signal, not drift. In particular rt_t18, rt_t40 and
 vt_bias_obj are perfectly stable between sessions, which is what makes a VTOTAL change readable.
 
+Differences inside rt_t18/rt_t40 are reported by `rt_table.py` as (row, column) of the 47 x 52
+mode table those ranges hold, because a byte offset on its own is not interpretable: the ten
+offsets Wave 39 called "the VTOTAL slots" are one column (c2) of ten rows, and the live drive V
+is a different column (c12/c13) of a different row.
+
     diff_dump.py <before-session> <after-session>
     diff_dump.py --selftest        check the tool against the two known stock dumps
 """
 import struct
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rt_table  # noqa: E402  -- same directory
 
 VOLATILE = ("sync_stamps", "cam_core_state", "image_page")
 VTOTAL_SLOTS = (0x1A4, 0x1D8, 0x20C, 0x240, 0x274, 0x2A8, 0x2DC, 0x310, 0x378, 0x5B4)
@@ -66,8 +74,10 @@ def main(argv):
         ok2 = len(stable) == 3
         print(f"  [{'PASS' if ok2 else 'FAIL'}] rt_t18, rt_t40 and vt_bias_obj are stable "
               f"between stock dumps  {stable}")
-        print("\n" + ("SELFTEST PASS" if ok and ok2 else "SELFTEST FAIL"))
-        return 0 if ok and ok2 else 1
+        ok3 = rt_table.selftest(quiet=True) == 0
+        good = ok and ok2 and ok3
+        print("\n" + ("SELFTEST PASS" if good else "SELFTEST FAIL"))
+        return 0 if good else 1
 
     if len(argv) != 2:
         print(__doc__)
@@ -102,8 +112,13 @@ def main(argv):
         for nm, _va, _d, why in drift:
             print(f"  {nm:<18} {why}")
 
-    # the VTOTAL slots, always, whether or not they changed
-    print("\nVTOTAL slots:")
+    # the mode tables, by row and column, whether or not anything changed
+    print("\nthe rt_t18/rt_t40 mode tables, cell by cell:")
+    rt_table.diff(a, b)
+
+    # the ten Wave 39 offsets as well, since earlier runs are recorded in those terms.
+    # They are column c2 of ten rows; the live drive V is c12/c13. See rt_table.py.
+    print("\nthe ten Wave 39 offsets (c2 of rows 8-15, 17, 28) for continuity with earlier runs:")
     for nm in ("rt_t18", "rt_t40"):
         pa = next(iter(a.glob(f"mem_{nm}_0x*.bin")), None)
         pb = next(iter(b.glob(f"mem_{nm}_0x*.bin")), None)
@@ -117,6 +132,11 @@ def main(argv):
         print(f"  {nm} after  {aft}")
         if bef != aft:
             print(f"  {nm} DELTA  {[q - p for p, q in zip(bef, aft)]}")
+
+    for s in (a, b):
+        hv = rt_table.live_frame(s)
+        print(f"  {s.name}: last frame before USB "
+              + (f"H{hv[0]} x V{hv[1]}" if hv else "not reported in the transcript"))
     for nm, lbl in (("vt_bias_obj", "bias halfword"),):
         pa = next(iter(a.glob(f"mem_{nm}_0x*.bin")), None)
         pb = next(iter(b.glob(f"mem_{nm}_0x*.bin")), None)
