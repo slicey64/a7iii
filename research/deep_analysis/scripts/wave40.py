@@ -124,9 +124,17 @@ def selftest():
 
     gate("the level guard accepts 44 and 45",
          bool(cond) and not rejected(44) and not rejected(45), cond.group(1)[:58] + "..." if cond else "absent")
-    gate("and still rejects levels that do not exist",
-         bool(cond) and all(rejected(x) for x in (2, 12, 48, 100)),
-         "2, 12, 48, 100 all rejected")
+    # The probes must be levels that do not exist. 48 was one when this was written; Wave 50
+    # added it, and the gate failed on a correct guard. These sit outside both accepted
+    # ranges (41-49 and 51-63) and are checked to be so, so the next added level cannot
+    # silently turn a probe into a real level again.
+    probes = (2, 12, 50, 100)
+    gate("the probe levels really are outside the accepted ranges",
+         all(not (41 <= x <= 49 or 51 <= x <= 63 or x in (1, 11, 31)
+                  or 21 <= x <= 30) for x in probes), str(probes))
+    gate("and the guard still rejects every one of them",
+         bool(cond) and all(rejected(x) for x in probes),
+         ", ".join(str(x) for x in probes) + " all rejected")
     gate("VTBIAS_ONLY covers exactly those two levels",
          "#define VTBIAS_ONLY (LEVEL == 44 || LEVEL == 45)" in src)
     gate("the interlock is in the source: level 44 refuses non-zero fields",

@@ -6261,3 +6261,99 @@ being configured rather than before it.
 
 The honest uncertainty remains that these tables may be read only when a mode is entered — which
 is why the mode change is part of the procedure rather than an afterthought.
+
+### Wave 50 (2026-12-07): rt_t18/rt_t40 **disconfirmed**, and rt_t14 carries both of the drive's numbers
+
+The operator wrote row 25, then cycled 4K 24p → HD 120p → 4K 24p **recording in each mode**, then
+dumped. The write was still there — `3619/3620/3620` in both tables, unchanged by three
+reconfigurations — and the drive was still `455 x 3300`.
+
+This is the first result in this project that **disconfirms** a candidate rather than failing to
+confirm one. Wave 48's correlation (row 25 c12 equalled the hardware's V in nine sessions) was
+real but not causal: those tables are a copy, and the copy has now been moved away from the
+hardware while the hardware stayed put.
+
+(An earlier run, `162213Z`, could not say this: it was taken 76 s after the write with no mode
+change, so the drive had had no opportunity to follow. `--diff` now prints each session's encoder
+configuration and says outright when no mode change is evident between two sessions, which is the
+confound that cost that run.)
+
+#### rt_t14 is the better candidate, and the tell was there all along
+
+`rt_t14` is **47 entries of `0x78`**, and it is the only one of the three tables that carries **H as
+well as V**:
+
+```
+rt_t14 entry 25 (0x64200000 + 25*0x78):  +8 = 455 (H)   +0xc = 3300 (V)
+sgc1_param:                              +0x38 = 455    +0x3c = 3300
+rt_t18 row 25:                           c12 = 3300, and 455 occurs NOWHERE in the table
+```
+
+I missed that in Wave 48: `rt_t18` row 25 had V but no H, which should have been a warning that it
+describes something other than the drive. Decoded with the right stride, `rt_t14` reads exactly
+like a drive table — entries 18/21/24 are `(455, 2640)`, 20/23 `(455, 1320)`, 19/22/25
+`(455, 3300)`, 26 `(440, 2730)`, 28 `(525, 2860)`.
+
+The evidence for `rt_t14`:
+
+- entry 25's `(H, V)` equals the hardware's `(H, V)` in **11 of 11** dump sessions;
+- **including the two where `rt_t18` had been written away from it** — `rt_t14` stayed 3300 while
+  `rt_t18` read 3620, and the hardware followed `rt_t14`;
+- exactly three entries in the whole table carry the live V, and they are the three the new level
+  writes.
+
+#### Levels 48/49
+
+| level | step | what it writes |
+|---|---|---|
+| 48 | `vrow14` | V `3300 → 3620` in `rt_t14` entries 19, 22, 25 (one `u32` each, `+0xc`) |
+| 49 | `vrow14_off` | V back to 3300 — the **only** undo |
+
+All three entries are `(455, 3300)`, copies of the same drive, so whichever the runtime selects will
+respond. **H is read as a sanity check and never written** — a gate checks there is no store to the
+H offset in the source.
+
+**The interlock encodes the experimental design.** Level 48 refuses unless each entry is exactly
+`(455, 3300)`, *and* unless `rt_t18`/`rt_t40` row 25 is back at stock — so the run changes one
+thing only, and the refusal names the step to run first:
+
+> `NOT DONE: rt_t18/rt_t40 row 25 still holds 0e24/0e24 and not the stock 0ce4`
+> `Run the vrow_off step first, so this experiment changes one thing only.`
+
+`research/deep_analysis/scripts/wave50.py`, **28 gates, all passing**, including the disconfirmation
+itself as two gates (the write was in place in both tables; the hardware did not follow), that H
+occurs nowhere in `rt_t18` at any offset or alignment, and both libraries pinned, packet-sized and
+audited free of FP/SIMD and imports.
+
+#### Three stale gates, all of them my own errors
+
+The world moving on broke three waves' gates, and each was a real defect in the gate rather than in
+the camera:
+
+1. **`wave40`**: "still rejects levels that do not exist — 2, 12, **48**, 100". Wave 50 *added*
+   level 48, so the probe became a real level. The probes are now 2, 12, 50, 100, and a new gate
+   checks that the probes genuinely lie outside every accepted range, so this cannot recur.
+2. **`wave48`**: "in EVERY session, row 25 c12 equals the hardware's own V". Wave 50 broke that
+   correlation **on purpose**. It now states the durable claim — wherever the cell was still stock
+   it equalled the hardware — plus the dissociation as its own gate, which is the stronger finding.
+3. **`wave49`**: the same "every session" problem, and two gates that matched the level guard's
+   text literally (`LEVEL <= 47`) and failed when Wave 50 widened it to 49. Those now **evaluate**
+   the guard's condition, as `wave40`'s already does.
+
+All green: `wave40` 47/0, `wave45` 25/0, `wave47` 16/0, `wave48` 30/0, `wave49` 33/0, `wave50` 28/0,
+`m3og.py` 0 failed, plus `rt_table`, `diff_dump`, `extract_result`, `test_partial_answer`.
+
+#### The experiment
+
+```
+./linux/vtotal_bias_stage2.sh --vrow-off --firmware-shown 4.04     # single-variable; 48 insists
+./linux/vtotal_bias_stage2.sh --vrow14  --firmware-shown 4.04
+  (then 4K 24p -> HD 120p -> 4K 24p, recording in each)
+./linux/vtotal_bias_stage2.sh --after   --firmware-shown 4.04
+./linux/vtotal_bias_stage2.sh --diff
+```
+
+If `sgc1_param +0x3c` reads 3620, the open-gate lever is found. If `rt_t14` reverts to 3300 on the
+mode change, the table is rebuilt from something further upstream and that something is the next
+target — `rt_t10`, `rt_t1c`, `rt_t44`, `timing_rt_ntsc`, `size_rt_ntsc` and `timing_derived_ntsc`
+are all already in the dump, so the next wave can be read out of a session we already have.

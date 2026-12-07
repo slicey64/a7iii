@@ -137,16 +137,27 @@ def selftest():
              all(cells(t18, r)[C_REG] == 0xFFFF and cells(t18, r)[C_V] == 0 for r in UNUSED),
              "c8 = 0xffff, c12 = 0 in rows 41-46")
 
-        # THE gate: the table cell tracks the hardware in every session that has both
-        agree, seen = [], []
+        # THE gate, as Wave 48 could state it: the cell tracked the hardware in every session.
+        # Wave 50 then WROTE that cell and the hardware did not follow, which broke the
+        # correlation on purpose -- so the durable claim is about the sessions where the cell was
+        # still stock, plus the dissociation itself. Reading "every session" literally made this
+        # gate fail on a correct camera once the experiment had been run.
+        stock, written, seen = [], [], []
         for s in sorted(PRIVATE.glob("M3K2_*_dump")):
             tb, sg = table(s.name, "rt_t18"), table(s.name, "sgc1_param")
             if not (tb and sg):
                 continue
+            c = cells(tb, LIVE_ROW)[C_V]
+            hw = struct.unpack_from("<I", sg, SGC1_V)[0]
             seen.append(s.name[14:21])
-            agree.append(cells(tb, LIVE_ROW)[C_V] == struct.unpack_from("<I", sg, SGC1_V)[0])
-        gate("in EVERY session, row 25 c12 equals the hardware's own V",
-             len(agree) >= 3 and all(agree), f"{sum(agree)} of {len(agree)}: {' '.join(seen)}")
+            (written if c != LIVE_V else stock).append((c, hw))
+        gate("wherever the cell was still stock, it equalled the hardware's own V",
+             len(stock) >= 3 and all(c == hw for c, hw in stock),
+             f"{len(stock)} of {len(seen)} sessions: {' '.join(seen[:len(stock)])}")
+        gate("and where Wave 50 wrote it, the hardware did NOT follow -- the dissociation",
+             all(c != hw and hw == LIVE_V for c, hw in written) if written else True,
+             f"{len(written)} written session(s): "
+             + " ".join(f"cell={c} hw={hw}" for c, hw in written))
 
     if img:
         print("\n== the table is installed by one function, and reached only through it ==")

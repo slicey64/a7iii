@@ -78,25 +78,30 @@ def selftest():
          (define("SGC1_VA"), define("SGC1_H_OFF"), define("SGC1_V_OFF"))
          == (0x64326DC4, 0x38, 0x3C))
 
+    # Level 46 has since been RUN, so the newest sessions hold 3620 and not the stock values it
+    # demands. The durable claim is about the sessions taken before the write: reading "every
+    # session" literally made these gates fail on a correct camera.
     sess = [d.name for d in sorted(PRIVATE.glob("M3K2_*_dump"))
             if (d / "mem_rt_t18_0x641fece8.bin").exists()]
+    stock, written = [], []
+    for s in sess:
+        c18 = cells(table(s, "rt_t18"), LIVE_ROW)
+        c40 = cells(table(s, "rt_t40"), LIVE_ROW)
+        trip = (STOCK_V - 1, STOCK_V, STOCK_V)
+        both = ((c18[C8], c18[C12], c18[C13]), (c40[C8], c40[C12], c40[C13]))
+        (stock if both == (trip, trip) else written).append(s)
+    gate("in every session before the write, both tables read exactly what level 46 demands",
+         len(stock) >= 3 and len(stock) + len(written) == len(sess),
+         f"{len(stock)} stock, {len(written)} written: "
+         + " ".join(w[14:21] for w in written))
     agree = []
-    for s in sess:
-        t18, t40 = table(s, "rt_t18"), table(s, "rt_t40")
-        ok = True
-        for buf in (t18, t40):
-            c = cells(buf, LIVE_ROW)
-            ok &= (c[C8], c[C12], c[C13]) == (STOCK_V - 1, STOCK_V, STOCK_V)
-        agree.append(ok)
-    gate("in every dump session, both tables read exactly what level 46 demands",
-         len(agree) >= 3 and all(agree),
-         f"{sum(agree)} of {len(agree)} sessions hold {STOCK_V-1}/{STOCK_V}/{STOCK_V}")
-    for s in sess:
+    for s in stock:
         sg = table(s, "sgc1_param")
         if sg:
             agree.append(struct.unpack_from("<I", sg, 0x3C)[0]
                          == cells(table(s, "rt_t18"), LIVE_ROW)[C12])
-    gate("and the hardware's own V equals that cell in every one of them", all(agree))
+    gate("and in those, the hardware's own V equals that cell every time",
+         bool(agree) and all(agree), f"{sum(agree)} of {len(agree)}")
 
     print("\n== the two new libraries ==")
     for n, want in LIB.items():
@@ -149,10 +154,19 @@ def selftest():
 
     print("\n== the level guard still guards ==")
     src = SRC.read_text()
-    gate("46 and 47 are inside the accepted range",
-         "!(LEVEL >= 41 && LEVEL <= 47)" in src)
-    gate("and the error text was updated with it",
-         "41 to 47" in src)
+    # Matching the guard's text literally broke when Wave 50 widened 47 to 49. As in wave40,
+    # the gate now EVALUATES the condition, so it survives the next level being added.
+    cond = re.search(r"^#if (LEVEL != 1 &&.*)$", src, re.M)
+
+    def rejected(level):
+        expr = cond.group(1).replace("&&", " and ").replace("||", " or ")
+        expr = re.sub(r"!\(", " not (", expr).replace("LEVEL", str(level))
+        return bool(eval(expr))                                   # noqa: S307 -- our own text
+
+    gate("the level guard accepts 46 and 47",
+         bool(cond) and not rejected(46) and not rejected(47))
+    gate("and still rejects a level outside every accepted range",
+         bool(cond) and rejected(50) and rejected(100), "50 and 100 rejected")
     gate("the new branch is selected only by 46/47",
          "#define VROW_ONLY (LEVEL == 46 || LEVEL == 47)" in src)
 

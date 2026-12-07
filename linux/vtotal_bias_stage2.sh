@@ -106,6 +106,20 @@
 #
 #   It refuses unless all six cells still read exactly 3299/3300/3300, and nothing is written
 #   until all six have been read and checked, so a half-written row is not possible.
+#
+# RT_T14, WHICH SUPERSEDES THE ROW-25 LEVER IN TURN (Wave 50)
+#   --vrow moved nothing: the drive stayed 455 x 3300 across a mode cycle with three recordings
+#   while the cell read 3620. That dissociates rt_t18/rt_t40 from the hardware experimentally.
+#   rt_t14 survived the same test still matching it, and it is the only one of the three tables
+#   that carries H as well as V: entry 25 is (455, 3300), equal to sgc1_param +0x38/+0x3c in all
+#   11 dump sessions, while 455 occurs NOWHERE in rt_t18.
+#
+#     ./vtotal_bias_stage2.sh --vrow-off        put rt_t18/rt_t40 back (level 48 insists on it)
+#     ./vtotal_bias_stage2.sh --vrow14          V 3300 -> 3620 in rt_t14 entries 19, 22, 25
+#     (then 4K 24p -> HD 120p -> 4K 24p, recording in each)
+#     ./vtotal_bias_stage2.sh --after
+#     ./vtotal_bias_stage2.sh --diff
+#     ./vtotal_bias_stage2.sh --vrow14-off      the ONLY undo
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
@@ -256,6 +270,10 @@ case "${1-}" in
   --vrow-dry) verify; STEP=vrow;       MODE=--dry-run ;;
   --vrow)     verify; STEP=vrow;       MODE=--go ;;
   --vrow-off)         STEP=vrow_off;   MODE=--go ;;
+  # Wave 50: rt_t14, the table that carries both of the drive's numbers.
+  --vrow14-dry) verify; STEP=vrow14;     MODE=--dry-run ;;
+  --vrow14)     verify; STEP=vrow14;     MODE=--go ;;
+  --vrow14-off)         STEP=vrow14_off; MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
 shift

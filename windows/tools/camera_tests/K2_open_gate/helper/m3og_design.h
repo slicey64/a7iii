@@ -785,6 +785,23 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #endif
 /* The live drive geometry, so the measurement rides in this level's own small result instead of
  * needing a 352 KB dump read back (FINDINGS Wave 39 run 1, Wave 42). */
+/* deep_analysis FINDINGS Wave 50. Writing rt_t18/rt_t40 row 25 moved nothing: the drive stayed
+ * 455 x 3300 across a full mode cycle with three recordings. So those tables are a copy, not the
+ * source. rt_t14 is the better candidate and the tell was there all along -- it is 47 entries of
+ * T14_STRIDE, and entry 25 holds BOTH of the live drive's numbers, H at +8 and V at +0xc, equal
+ * to sgc1_param +0x38/+0x3c in 11 of 11 dump sessions. rt_t18 never carried H at all: 455 does
+ * not occur anywhere in it. Entries 19, 22 and 25 are all (455, 3300), three copies of the same
+ * drive, so levels 48/49 write all three and whichever the runtime selects will respond. */
+#define RT_T14_VA 0x64200000u
+#define T14_V_OFF 0x0cu
+#define T14_E_A 19u
+#define T14_E_B 22u
+#define T14_E_C 25u
+#define T14_STOCK_V 3300u
+#define T14_STOCK_H 455u
+#ifndef T14_VALUE
+#define T14_VALUE 3620u
+#endif
 #define SGC1_VA 0x64326dc4u
 #define SGC1_H_OFF 0x38u
 #define SGC1_V_OFF 0x3cu

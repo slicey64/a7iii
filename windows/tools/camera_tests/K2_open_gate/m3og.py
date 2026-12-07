@@ -292,6 +292,20 @@ STEPS = {
     "vrow_off": ("libJit_m3og_vrow_off.so", "34a9c2874c2c1c341863b2ed0b244f825195b0be2bdfb7c5ba1a530ec97cd627", True,
                  "VTOTAL ROW OFF: puts rt_t18/rt_t40 row 25 back to the stock 3299/3300/3300 (six "
                  "halfwords, each read back). Refuses unless they hold what vrow wrote. The undo for vrow"),
+    "vrow14": ("libJit_m3og_vrow14.so", "d03be994c480666fd407d3cb20069e08b0d1337517f8e365fdaa0a88bdcc3879", True,
+               "RT_T14 V ON: raises V from 3300 to 3620 (+320) in rt_t14 entries 19, 22 and 25 "
+               "(0x64200000 + entry*0x78 + 0xc, one 32-bit word each). rt_t14 is the table that "
+               "carries BOTH of the live drive's numbers -- entry 25 is (H 455, V 3300) and equals "
+               "sgc1_param +0x38/+0x3c in all 11 dump sessions -- whereas 455 occurs nowhere in "
+               "rt_t18, and writing rt_t18/rt_t40 row 25 moved the drive not at all across a mode "
+               "cycle with three recordings. All three entries are (455, 3300), three copies of the "
+               "same drive, so whichever the runtime selects will respond. H is read as a sanity "
+               "check and never written. REFUSES unless each entry is exactly (455, 3300), and ALSO "
+               "unless rt_t18/rt_t40 row 25 is back at stock, so the experiment changes one thing "
+               "only -- run vrow_off first. Undo with vrow14_off, the ONLY undo; a restart does not "
+               "clear it (Wave 47) (deep_analysis FINDINGS Wave 50)"),
+    "vrow14_off": ("libJit_m3og_vrow14_off.so", "ac25af0d4ab541bea404ce87113c3b43405e29ed9641cac80c6ec677e57c2b52", True,
+                   "RT_T14 V OFF: puts V back to 3300 in rt_t14 entries 19, 22 and 25. The undo for vrow14"),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -816,6 +830,23 @@ def canned_result(step, state):
         else:
             lines.append("NOTHING TO DO: the row already holds this level's values")
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vrow14", "vrow14_off"):
+        # Levels 48/49, mirroring write_level() for a camera whose rt_t14 is still stock and whose
+        # rt_t18/rt_t40 row 25 has been put back (which level 48 insists on).
+        lines.append("== write level " + ("30" if step == "vrow14" else "31"))
+        t14 = lambda w, v: ["t14[%02x] %s: H000001c7 V%08x" % (e, w, v)      # noqa: E731
+                            for e in (0x13, 0x16, 0x19)]
+        drv = lambda w, v: "drive %s: H000001c7 V%08x" % (w, v)              # noqa: E731
+        lines += t14("before", 3300) + [drv("before", 3300)]
+        if step == "vrow14":
+            lines += t14("after", 3620) + [drv("after", 3300)]
+            lines.append("NOTE: the drive above may not have moved yet -- force a mode change "
+                         "(4K 24p -> HD 120p ->")
+            lines.append("4K 24p, recording in each) and dump to see whether the hardware follows.")
+            lines.append("DONE: 0x0000000c bytes written in 0x00000003 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: rt_t14 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
     elif step in ("norestart", "nocheck", "dfelog"):
         bit = {"norestart": 0x40, "nocheck": 0x02, "dfelog": 0x100}[step]
         lines.append("NOTHING TO DO: the switch bit is already set" if guard & bit
@@ -1083,7 +1114,8 @@ def selftest():
         check("%s: result read and deleted; unmount last; stop sent" % step,
               k2.get("result_found") == RESULT_PATHS[0].decode() and "/tmp_network/m3og_result.txt" not in sim.fs and ends_cleanly(s, sim))
         want = {"dump": None, "putback": "NOTHING TO DO", "vtbias_off": "NOTHING TO DO",
-                "vrow_off": "NOTHING TO DO"}.get(step, "DONE")
+                "vrow_off": "NOTHING TO DO",
+                "vrow14_off": "NOTHING TO DO"}.get(step, "DONE")
         check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
     sim = make_sim(files=files, emulate=emulator())

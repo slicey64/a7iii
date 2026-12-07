@@ -113,8 +113,8 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 47) && !(LEVEL >= 51 && LEVEL <= 63)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 47 or 51 to 63"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49 or 51 to 63"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
@@ -126,6 +126,8 @@ typedef unsigned long long u64;
  * touches a design block, so `putback` does not undo them, and a restart does not either (Wave
  * 47: this camera warm-boots by resuming a saved RAM image). Level 47 is the only undo. */
 #define VROW_ONLY (LEVEL == 46 || LEVEL == 47)
+/* Wave 50: 48 raises rt_t14's V for the live drive, 49 puts it back. Level 49 is the only undo. */
+#define VROW14_ONLY (LEVEL == 48 || LEVEL == 49)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
 #endif
@@ -835,6 +837,158 @@ static void write_level(int idok, const int st[N_BLOCKS])
     else if (!w) ps("NOTHING TO DO: the switch bit is already set\n");
     else ps("DONE: 0x00000001 bytes written in 0x00000001 runs, each read back\n");
 }
+#elif VROW14_ONLY
+/* Wave 50: write rt_t14, the table that carries BOTH of the live drive's numbers.
+ *
+ * Levels 46/47 wrote rt_t18/rt_t40 row 25 and the hardware did not follow -- across a mode cycle
+ * with three recordings the drive stayed 455 x 3300 while the cell read 3620. That dissociated
+ * those tables from the hardware experimentally. rt_t14 survived the same test still matching it,
+ * and it is the only one of the three that carries H as well as V: entry 25 is (455, 3300) and
+ * equals sgc1_param +0x38/+0x3c in all 11 dump sessions, while 455 occurs nowhere in rt_t18.
+ *
+ * Entries 19, 22 and 25 are all (455, 3300) -- three copies of the same drive -- so this writes V
+ * in all three and whichever the runtime selects will respond. H is read but never written: it is
+ * the sanity check that the entry still describes the drive we think it does.
+ *
+ * THE INTERLOCK. Level 48 reads all three entries first and refuses unless each one is exactly
+ * (455, 3300). It ALSO refuses unless rt_t18/rt_t40 row 25 is back at its stock 3300, so the
+ * experiment stays single-variable -- run vrow_off first, as the refusal says. Every write is
+ * read back, and a failure puts back every word written in the run.
+ */
+#define NT14 3
+
+static void show_t14(const char *when)
+{
+    static const u32 ent[NT14] = {T14_E_A, T14_E_B, T14_E_C};
+    for (int i = 0; i < NT14; i++) {
+        u8 w[4];
+        u32 base = RT_T14_VA + ent[i] * T14_STRIDE;
+        ps("t14[");
+        phex(ent[i], 2);
+        ps("] ");
+        ps(when);
+        ps(": H");
+        if (mem_rd(base + T14_HMAX_OFF - PHYS_DELTA, w, 4))
+            phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+        else
+            ps("????????");
+        ps(" V");
+        if (mem_rd(base + T14_V_OFF - PHYS_DELTA, w, 4))
+            phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+        else
+            ps("????????");
+        nl();
+    }
+}
+
+static void show_drive(const char *when)
+{
+    u8 w[4];
+    ps("drive ");
+    ps(when);
+    ps(": H");
+    if (mem_rd(SGC1_VA + SGC1_H_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else
+        ps("????????");
+    ps(" V");
+    if (mem_rd(SGC1_VA + SGC1_V_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else
+        ps("????????");
+    nl();
+}
+
+static u32 rd32(u32 va, int *ok)
+{
+    u8 w[4];
+    if (!mem_rd(va - PHYS_DELTA, w, 4)) { *ok = 0; return 0; }
+    return (u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24;
+}
+
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    static const u32 ent[NT14] = {T14_E_A, T14_E_B, T14_E_C};
+    const u32 need = (LEVEL == 48) ? T14_STOCK_V : T14_VALUE;
+    const u32 want = (LEVEL == 48) ? T14_VALUE : T14_STOCK_V;
+    u32 old_v[NT14];
+    int ok = 1, nwr = 0;
+    (void)st;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    if (!idok) { ps("NOT DONE: av-cam identity not confirmed; nothing is written\n"); return; }
+
+    show_t14("before");
+    show_drive("before");
+
+    /* Single-variable guard: rt_t18/rt_t40 row 25 must be back at stock, so that if the drive
+     * moves there is only one thing it can have followed. */
+    {
+        u32 a = rd32(RT_T18_VA + VROW_C12_OFF, &ok) & 0xffffu;
+        u32 b = rd32(RT_T40_VA + VROW_C12_OFF, &ok) & 0xffffu;
+        if (!ok) { ps("NOT DONE: rt_t18/rt_t40 row 25 could not be read\n"); return; }
+        if (a != VROW_STOCK_V || b != VROW_STOCK_V) {
+            ps("NOT DONE: rt_t18/rt_t40 row 25 still holds ");
+            phex(a, 4); ps("/"); phex(b, 4);
+            ps(" and not the stock "); phex(VROW_STOCK_V, 4); nl();
+            ps("Run the vrow_off step first, so this experiment changes one thing only.\n");
+            return;
+        }
+    }
+
+    for (int i = 0; i < NT14; i++) {
+        u32 base = RT_T14_VA + ent[i] * T14_STRIDE;
+        u32 h = rd32(base + T14_HMAX_OFF, &ok);
+        old_v[i] = rd32(base + T14_V_OFF, &ok);
+        if (!ok) { ps("NOT DONE: an rt_t14 entry could not be read\n"); return; }
+        if (h != T14_STOCK_H) {
+            ps("NOT DONE: t14["); phex(ent[i], 2); ps("] H reads "); phex(h, 8);
+            ps(" and not "); phex(T14_STOCK_H, 8);
+            ps("; this entry is not the drive this level expects\n");
+            return;
+        }
+        if (old_v[i] != want && old_v[i] != need) {
+            ps("NOT DONE: t14["); phex(ent[i], 2); ps("] V reads "); phex(old_v[i], 8);
+            ps(" and this level only acts on "); phex(need, 8); nl();
+            return;
+        }
+    }
+
+    for (int i = 0; i < NT14; i++) {
+        const u32 base = RT_T14_VA + ent[i] * T14_STRIDE;
+        u8 w[4], back[4];
+        if (old_v[i] == want) continue;
+        w[0] = (u8)(want & 0xffu);
+        w[1] = (u8)((want >> 8) & 0xffu);
+        w[2] = (u8)((want >> 16) & 0xffu);
+        w[3] = (u8)((want >> 24) & 0xffu);
+        if (mem_wr(base + T14_V_OFF - PHYS_DELTA, w, 4) &&
+            mem_rd(base + T14_V_OFF - PHYS_DELTA, back, 4) &&
+            back[0] == w[0] && back[1] == w[1] && back[2] == w[2] && back[3] == w[3]) {
+            nwr++;
+            continue;
+        }
+        for (int j = i; j >= 0; j--) {
+            u8 o[4];
+            o[0] = (u8)(old_v[j] & 0xffu);
+            o[1] = (u8)((old_v[j] >> 8) & 0xffu);
+            o[2] = (u8)((old_v[j] >> 16) & 0xffu);
+            o[3] = (u8)((old_v[j] >> 24) & 0xffu);
+            mem_wr(RT_T14_VA + ent[j] * T14_STRIDE + T14_V_OFF - PHYS_DELTA, o, 4);
+        }
+        ps("NOT DONE: a write or its read-back failed; every word written in this run was put "
+           "back\n");
+        show_t14("after the put-back");
+        return;
+    }
+
+    if (!nwr) { ps("NOTHING TO DO: rt_t14 already holds this level's values\n"); return; }
+    show_t14("after");
+    show_drive("after");
+    ps("NOTE: the drive above may not have moved yet -- force a mode change (4K 24p -> HD 120p ->\n"
+       "4K 24p, recording in each) and dump to see whether the hardware follows.\n");
+    ps("DONE: "); phex((u32)nwr * 4u, 8); ps(" bytes written in "); phex((u32)nwr, 8);
+    ps(" runs, each read back\n");
+}
 #elif VROW_ONLY
 /* Wave 48: write the table cell the hardware actually follows.
  *
@@ -1212,6 +1366,10 @@ static const char *const LEVEL_NAME =
     "vrow";
 #elif LEVEL == 47
     "vrow_off";
+#elif LEVEL == 48
+    "vrow14";
+#elif LEVEL == 49
+    "vrow14_off";
 #else
     "putback";
 #endif
