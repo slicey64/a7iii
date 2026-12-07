@@ -356,3 +356,45 @@ appears as a stored word in the image (positive control: the GOT does, once).
 **Also newly mapped, and worth its own trace:** a forced-format override at
 `0x63be4e02`..`0x63be4e2c` overwrites the accepted state with `size=4, fr=2, asp=0, sizeh=6` when
 `byte[obj+0x10]` is set — the only site that rewrites the format after validation.
+
+---
+
+## Wave 34 — the apply side: the VD_Pre bridge, and what still blocks the aspect question
+
+Driver: `research/deep_analysis/scripts/wave34.py` (`selftest`, 19 gates, `PASS`). Full record
+in [`research/deep_analysis/FINDINGS.md`](../research/deep_analysis/FINDINGS.md) §Wave 34.
+
+Wave 33 withdrew the `0x2044` notification route and left one live question: the command module
+writes the movie format and nothing else reads those fields, so how does the format reach the
+front end? The answer is that **nothing reads the fields in place — the record is copied.**
+
+**The bridge is `0x639526ac`**, the SyncTask vertical-drive pre-handler (`SyncTask.cpp`, log
+`VD_Pre S`). Once per vertical drive it memcpys the whole `0x9dc`-byte format record out of
+`0x645ff774` into `0x640e0998`, moves any pending completion record from `0x645ff614` to
+`0x64600154` in the same critical section, builds a `0x5c`-byte query record, builds a pointer
+descriptor at `0x64356310`, and calls eight subsystem appliers. The record is copied again to
+`0x640e50b8` (previous frame) and, separately, into the CaptureManager object at
+`0x6432f3cc + 0x40` — reached only through GOT+`0x3d84`. Wave 33's "no cross-module reader"
+negative was correct and was about the wrong object.
+
+**The aspect field still has no demonstrated consumer, and that is not yet a verdict.** `asp` is
+read three times in the command module (change-compare and checker) and once in VD_Pre, where it
+is marshalled into the query record — whose two consumers (`0x63d4300c`, `0x6394cc48`) read
+`size`, `fr` and two other fields but not `asp`. Downstream of that, every subsystem reaches the
+record as **`desc[slot] + offset`**, a double indirection that none of `picmap`, `picxref`,
+`litmap`, `gotxref` or `recscan` resolves. That is a sixth addressing channel, after Wave 23's
+GOT-indirect fifth, and it hides `size`, `fr`, `asp` and `sizeh` equally — so a zero result for
+`asp` here carries no more weight than a zero result for `fr`, which certainly has consumers.
+
+The question is now crisp: **does any consumer of `0x64356310` or `0x6435606c` load slot 0 and
+then read `+0x2c`?** Answering it needs a forward descriptor-slot tracker, which the repo does
+not yet have; `ptrslice.py` only walks backward.
+
+**A separation result that bears on Path A.** A forward call-graph walk from VD_Pre reaches 2,341
+functions within depth 6 and does **not** reach the VTOTAL generator `0x63b74f28`, whose only
+caller remains `0x63b652d0` — the function `test18` patched. The movie-format apply path and the
+receiver-timing path are distinct subsystems, so a lever found in one does not imply a lever in
+the other.
+
+The completion machinery (`0x63be4c10` poster, `0x645ff614`, `0x64600154`, and the `_COMP`
+predicates `0x63be40d8` / `0x63be4074`) is command acknowledgement only; it applies nothing.

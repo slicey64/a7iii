@@ -69,3 +69,22 @@ All VAs for `av-cam.bin` at flat base `0x635C6000`.
 | Pump context getter / context | `0x6394d760` / `0x64356128` |
 | Packet emitter | `0x63d3e670` |
 | Generic publish primitive (223 callers) | `0x6396a2dc` |
+
+## Movie-format apply path (Wave 34)
+| What | VA |
+|---|---|
+| SyncTask vertical-drive pre-handler (`VD_Pre S`, `SyncTask.cpp`) | `0x639526ac` |
+| Sibling high-speed sync handler (`HS0_Mai S` …) | `0x63951780` |
+| Snapshot + completion transfer (drainer; one caller) | `0x63be5770` |
+| AV state record: live / VD snapshot / VD committed | `0x645ff774` / `0x640e0998` / `0x640e50b8` |
+| Composite state copier (`0x9dc` + `0x50` + `0xce8` + blocks) | `0x63d43916` |
+| CaptureManager object (GOT+`0x3d84`) / its copy at `+0x40` | `0x6432f3cc` / `0x6432f40c` |
+| CaptureManager copy site (`CaptureManager_FunctionIF.cpp`) | `0x638efdc0` |
+| CaptureManager accessor family | `0x638efc7c`…`0x638f0114` |
+| Query-record consumers (`size`/`fr`, not `asp`) | `0x63d4300c`, `0x6394cc48` |
+| Mode-predicate selector object (`byte[…]>>4`) | `0x640e1a4c` |
+| Descriptor builder + slot-0 sub-builder | `0x63d432a6` / `0x63d43122` |
+| State descriptors: VD / HS | `0x64356310` / `0x6435606c` |
+| Per-frame appliers (`f(descriptor, out, index)`) | `0x63bd4b4c`, `0x637cabfc`, `0x63bd7da8`, `0x63ae8c58`, `0x639ce21c`, `0x63c02350`, `0x6392f644`, `0x63becef8` |
+| Descriptor cache of applier `0x637cabfc` | `0x6420e0ec` |
+| In-flight completion record / `_COMP` predicates | `0x64600154` / `0x63be40d8`, `0x63be4074` |

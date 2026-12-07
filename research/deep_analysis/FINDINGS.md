@@ -4537,3 +4537,136 @@ it — they come from the pump's own loop bounds, which the selftest pins to byt
    inside the command module. Determine whether any accepted `asp` value reaches the front end at
    all, which decides whether a 3:2 request is even expressible.
 4. Do **not** re-open `0x2044`, the registry at `0x647397f8`, or `0x6396a2dc` as geometry leads.
+
+## Wave 34 — the apply side: the VD_Pre bridge, the state copy graph, and a sixth addressing channel
+
+Driver: `research/deep_analysis/scripts/wave34.py` (`selftest` / `copies` / `vdpre` /
+`liveness`). `SELFTEST PASS` (19 gates). Image hash rechecked.
+
+Wave 33 ended on a live question: the AV command module writes the movie format to
+`0x645ff774`, no other module reads those fields, so how does the format reach the front
+end? This wave answers the structural half, and shows precisely why the field-liveness
+half cannot be answered with the repo's current tooling.
+
+### P1 — the bridge is the vertical-drive handler
+
+`0x639526ac` is the SyncTask vertical-drive pre-handler: `SyncTask.cpp`, log strings
+`VD_Pre S`, `VD_Pre S_OF`, `VD_Pre: start delayed %dV => %dV %dus`. It has zero direct
+callers (a task entry) and 149 callees. Once per vertical drive it:
+
+1. calls the drainer `0x63be5770` with `r0 = 0x640e0998`, which takes lock `0x17`,
+   memcpys the whole `0x9dc`-byte AV state record out of `0x645ff774`, and in the same
+   critical section moves any pending completion record from `0x645ff614` to `0x64600154`;
+2. builds a `0x5c`-byte query record on the stack from the snapshot;
+3. builds a pointer **descriptor** at `0x64356310`;
+4. calls a chain of eight subsystem appliers, each as `f(descriptor, stack_out, index)`.
+
+### P2 — the record is copied, not shared
+
+| Copy | Address | Written by |
+|---|---|---|
+| live | `0x645ff774` | the AV command module (Wave 33) |
+| VD snapshot | `0x640e0998` | drainer `0x63be5770`, memcpy `0x9dc` |
+| VD committed | `0x640e50b8` | `0x63d43916`, a composite copier |
+| CaptureManager | `0x6432f40c` (`0x6432f3cc + 0x40`) | `0x638efdc0`, `CaptureManager_FunctionIF.cpp` |
+
+`0x63d43916` copies `0x9dc`, then `+0x9c0` (`0x50`), `+0x2700` (`0xce8`), and the
+`+0x3380` / `+0x3400` blocks — so the movie-format record is only the **first region of a
+much larger composite state object**. It is called from VD_Pre and from the sibling
+high-speed handler `0x63951780` (`HS0_Mai S` / `HS1_Mai S` / `HS2_Mai S`).
+
+The CaptureManager object is reached **only** through GOT+`0x3d84` (Wave 23's channel 5):
+15 loaders, all inside its own accessor family `0x638efc7c`..`0x638f0114`. Those accessors
+read the copy at exactly one offset — state `+0xd0`, as `[obj+0x110]` — plus their own flag
+block `+0xa1c`..`+0xa26`. `0x6432f40c` is never a stored word.
+
+**This explains Wave 33's N10b negative.** No module outside the AV-command module reads
+the format fields at `0x645ff774` because downstream code reads a *copy at a different
+base*. The negative was correct and was about the wrong object.
+
+### P3 — the query record and its two consumers
+
+At `0x63952f26` VD_Pre zeroes a `0x5c`-byte stack record and fills it from the snapshot:
+
+| record | from |
+|---|---|
+| `+0x04` | `fr` (state `+0x24`) |
+| `+0x10` | `size` (state `+0x20`) |
+| `+0x14` | `sizeh` (state `+0x30`) |
+| `+0x1c` | `asp` (state `+0x2c`) |
+| `+0x44`, `+0x48` | state `+0x114`, `+0x118` |
+
+The record is stored nowhere and consumed by exactly two predicates:
+`0x63d4300c` reads `+0x38`, `+0x10`, `+0x04`, `+0x48`; `0x6394cc48` reads `+0x10`, `+0x04`,
+`+0x44`, with a 9-entry `tbb` on `byte[0x640e1a4c] >> 4` selecting the row. **Neither reads
+`+0x1c`.**
+
+### P4 — the descriptor, and a sixth addressing channel
+
+`0x63d432a6` and its seven sub-builders fill `0x64356310` (VD) and `0x6435606c` (HS) with
+pointers into the composite state's regions (`+0`, `+0x9c0+0x1c`, `+0xa20+0xc`, `+0x2700`,
+`+0x3380`, `+0x4500+0x44`, …). `0x63d43122` stores the state base itself at `desc[0]`.
+
+So every subsystem downstream of VD_Pre reaches the movie-format record as
+**`desc[slot] + offset`**. The appliers are thin wrappers that cache the descriptor and work
+through its slots; `0x637cabfc` memcpys `0xbc` bytes of it to `0x6420e0ec` and then
+dereferences slots.
+
+**None of `picmap`, `picxref`, `litmap`, `gotxref` or `recscan` resolves that double
+indirection.** It is a sixth addressing channel in this image, after Wave 23's GOT-indirect
+fifth, and it is the reason no downstream field consumer is visible for *any* format field.
+
+The applier chain, each `f(descriptor, stack_out, index)`:
+`0x63bd4b4c`, `0x637cabfc`, `0x63bd7da8`, `0x63ae8c58`, `0x639ce21c`, `0x63c02350`,
+`0x6392f644`, `0x63becef8`.
+
+### P5 — field liveness, and the gap stated plainly
+
+| Base | picxref coverage | `asp` |
+|---|---|---|
+| `0x645ff774` | 674 instances / 2032 accesses / 739 offsets | read 3× — `0x63be4b3e`, `0x63be4ca6`, `0x63be615e`, all in the command module |
+| `0x640e0998` | 254 instances / 756 accesses / 234 offsets | read 1× — `0x63952f50`, the marshalling read |
+| `0x640e50b8` | 2 instances / 0 field accesses | never field-accessed |
+| `0x6432f40c` | GOT-only, invisible to picxref | accessors read state `+0xd0` only |
+
+**This is not a finding that `asp` is dead.** The two well-covered bases are the live record
+and the snapshot, both read by the AV/sync modules; everything downstream goes through the
+descriptor channel, which hides `size`, `fr`, `asp` and `sizeh` equally. A zero result for
+`asp` through these tools carries the same weight as a zero result for `fr`, which certainly
+does have consumers. The question is now crisp and bounded: **does any consumer of
+`0x64356310` or `0x6435606c` load slot 0 and then read `+0x2c`?**
+
+### P6 — the format path and the receiver-timing path are separate
+
+A forward call-graph walk from VD_Pre reaches 2,341 functions within depth 6 and does **not**
+reach the Path A VTOTAL generator `0x63b74f28`, whose only caller remains `0x63b652d0` — the
+function `test18` patched. The movie-format apply path and the receiver-timing path are
+distinct subsystems, so a lever in one does not imply a lever in the other.
+
+### P7 — the completion machinery is acknowledgement only
+
+The poster `0x63be4c10` serves 16 AV commands. The staging slot `0x645ff614` has exactly two
+touchers (poster and drainer); the drainer moves the record to `0x64600154`, which the
+`_COMP` predicates poll: `SET_MOVIE_FORMAT_COMP` `0x63be40d8` and `SET_SPOT_METER_FOCUS_COMP`
+`0x63be4074` both read `[0x64600154+4]` and compare field pairs. They apply nothing.
+
+### Retracted within this wave
+
+An intermediate reading took `[0x6420e0ec+0x24]` as the `fr` field of an imaging-side copy of
+the format record, and concluded that imaging reads `fr` but not `asp`. That is **wrong and
+withdrawn**: `0x637cabfc` receives the *descriptor*, not the state base, so `0x6420e0ec` is a
+descriptor cache and `+0x24` is slot 9, dereferenced as a pointer at `0x637c972c`. No
+imaging-side copy of the format fields was found.
+
+### Next trace
+
+1. **Build the forward descriptor tracker.** For a descriptor base and slot index, find every
+   consumer that loads that slot and the offsets it then reads. This unblocks the liveness
+   question for all four format fields at once, and it is reusable for every other subsystem
+   VD_Pre feeds.
+2. With that in hand, answer the `asp` question on `0x64356310` slot 0 `+0x2c`.
+3. **The forced-format override** at `0x63be4e02`..`0x63be4e2c` (`size=4, fr=2, asp=0,
+   sizeh=6`) still has no identified gate object; it is the only site that rewrites the
+   accepted format after validation.
+4. The eight appliers are unnamed. `0x637cabfc` sits in the `0x637cxxxx` range next to the
+   Path B SGC addresses, so naming them is worth a pass.
