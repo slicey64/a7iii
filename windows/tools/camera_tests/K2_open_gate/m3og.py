@@ -204,8 +204,8 @@ KNOWN = json.loads((HERE.parent / "K1_readonly" / "expected_404.json").read_text
 
 # step -> (library, SHA-256, writes?, what it does)
 STEPS = {
-    "dump": ("libJit_m3og_dump.so", "8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b", False,
-             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table, live sfmc_enc_timing fileformat, and the live VTOTAL bias object (vt_bias_obj, deep_analysis Wave 38)"),
+    "dump": ("libJit_m3og_dump.so", "54186c7f4b7a36f361b66e8ce6b7b4c7315f75f78ea2963faaadc20d0309a16e", False,
+             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table, live sfmc_enc_timing fileformat, the live VTOTAL bias object (vt_bias_obj, deep_analysis Wave 38) and the mode selector byte that decides whether the Path A VTOTAL generator runs at all (mode_sel +6, deep_analysis Wave 45)"),
     "test1": ("libJit_m3og_test1.so", "f46ffe4cddbe69c78c5e1f314aed56c090bc66e06b4bcfa46f498b8f99db845b", True,
               "TEST 1: the 4K 24p/25p full-frame sensor mode reads the whole sensor height (7 bytes)"),
     "test2": ("libJit_m3og_test2.so", "b3e92029d975461dc1d82eef28e879d1505d48ea207097132d86f6c7c002ea2a", True,
@@ -278,6 +278,7 @@ PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "52e1597b3392ebf4980b699db35d630d3cd2dd159139100d2fa4d52fefefa7a9",
     "aaaab7a5d36ba32ee70930cfb6f02c87c0144db57d3c1bd4f5ec3094332253e2",
     "b0a30618d643caae1f671a8be5b96dc73536a949387cb23d58e3dd30fd7ed31a",
+    "8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b",   # v14 dump, before mode_sel
 }
 LIB_MAX = 65520                                  # one upload packet (the A7 IV client's bound)
 

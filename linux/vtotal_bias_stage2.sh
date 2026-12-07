@@ -63,9 +63,17 @@
 #   image_page. Outside those three, any difference at all is signal.
 #
 #   HOW TO READ A NULL. A change in rt_t18/rt_t40 is sufficient evidence the lever works. No
-#   change is NOT evidence it failed: 0x63b652d0 stores its computed VTOTAL into its fourth
-#   argument (+0x72/+0x74/+0x76/+0x78 of a descriptor at least 0x1b2 bytes long), not into these
-#   tables, so rt_t18 is downstream by at least one copy that has never been shown to happen.
+#   change is NOT evidence it failed, for two reasons:
+#     - 0x63b652d0 stores its computed VTOTAL into its fourth argument (+0x72/+0x74/+0x76/+0x78 of
+#       a descriptor at least 0x1b2 bytes long), not into these tables, so rt_t18 is downstream by
+#       at least one copy that has never been shown to happen; and
+#     - the generator may not run at all. It is one arm of a four-way dispatch in 0x63b7081c,
+#       behind BYTE +6 of the object at 0x64616546: non-zero there and 0x63b6ed18 runs instead.
+#       The dump now carries that byte as the mode_sel range -- read it first (Wave 45).
+#
+#   Wave 44 took this measurement: the bias was in place through a recording and NOTHING moved --
+#   sgc1_param byte-identical (the camera's own H455 x V3300), rt_t18/rt_t40 identical in all
+#   1222 halfwords each. Which of the two reasons above explains it is what mode_sel decides.
 #
 # The shorter check, if you only want to know the bias survived
 #   sudo ./vtotal_bias_stage2.sh --check     the same step again: it REFUSES, which proves the
@@ -100,6 +108,11 @@ verify() {
   FW="$FW" python3 -I -B "$SCRIPTS/wave40.py" selftest | tail -3
   FW="$FW" python3 -I -B "$SCRIPTS/wave40.py" selftest \
     | grep -q "SELFTEST PASS" || { echo "design verification FAILED; not running" >&2; exit 1; }
+  # The dispatch above the generator, and the mode_sel range the dump library now carries.
+  echo "== verifying the mode_sel range and the dispatch (wave45 selftest) =="
+  FW="$FW" python3 -I -B "$SCRIPTS/wave45.py" selftest | tail -2
+  FW="$FW" python3 -I -B "$SCRIPTS/wave45.py" selftest \
+    | grep -q "SELFTEST PASS" || { echo "wave45 gates FAILED; not running" >&2; exit 1; }
   # The reader's salvage path, which decides whether a stalled answer costs you the whole run.
   echo "== verifying the partial-answer salvage (reader + pre-flight) =="
   python3 -B "$HERE/test_partial_answer.py" | tail -2

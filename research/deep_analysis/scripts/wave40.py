@@ -50,6 +50,8 @@ PACKET_LIMIT = 65520
 FP_PROBE_VA = 0x63CC6000
 FP_PROBE_PIN = 0x63CCA9E0
 DUMP_SESSION_BIN = "mem_vt_bias_obj_0x643450f8.bin"
+DUMP_SHA_W45 = "54186c7f4b7a36f361b66e8ce6b7b4c7315f75f78ea2963faaadc20d0309a16e"
+STOCK_SESSION = "M3K2_20261207T043521Z_dump"     # the stage-1 reading, taken before any write
 
 OK = [0]
 BAD = [0]
@@ -170,9 +172,11 @@ def selftest():
          and struct.pack("<I", BIAS_PHYS + 0x40) not in off, "+0x40 absent")
     gate("the interlock string is in the vtbias library and not in vtbias_off",
          b"not all zero" in on and b"not all zero" not in off)
-    gate("stage 1's dump library is untouched by this change",
-         sha(LIB_DUMP) == "8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b",
-         sha(LIB_DUMP)[:16] + "...")
+    # Wave 40 did not touch the read-only dump library; Wave 45 did, deliberately, to add the
+    # mode_sel range. The gate still has a job -- noticing an unintended change -- so it pins the
+    # Wave 45 build and says which one it expects.
+    gate("the read-only dump library is the expected build (Wave 45, + mode_sel)",
+         sha(LIB_DUMP) == DUMP_SHA_W45, sha(LIB_DUMP)[:16] + "...")
 
     print("\n== no FP/SIMD in either library (the core may lack NEON) ==")
     try:
@@ -196,20 +200,36 @@ def selftest():
     except ImportError:
         gate("capstone available for the FP scan", False, "not installed")
 
+    # Stage 1's reading is a fact about ONE named session, the stock one. Reading "the newest
+    # dump" instead was a bug: once a write had been made and dumped (Wave 44,
+    # M3K2_20261207T152137Z_dump) the newest session holds 320 and the gate failed on a correct
+    # camera. Pinning the stock session also lets the write side be gated, which is stronger.
     print("\n== stage 1's live reading, which is what licenses stage 2 ==")
-    sess = sorted((REPO / "windows" / "camera_private").glob("M3K2_*_dump"))
-    found = [d for d in sess if (d / DUMP_SESSION_BIN).exists()]
-    if found:
-        b = (found[-1] / DUMP_SESSION_BIN).read_bytes()
-        vals = [struct.unpack_from("<H", b, o)[0] for o in (0xB0, 0xB2, 0xB4, 0xB6)]
-        nz = sum(1 for x in b if x)
-        gate("the live bias halfwords were all zero", vals == [0, 0, 0, 0],
-             f"{vals} in {found[-1].name}")
+    priv = REPO / "windows" / "camera_private"
+    stock = priv / STOCK_SESSION / DUMP_SESSION_BIN
+
+    def bias_of(path):
+        b = path.read_bytes()
+        return [struct.unpack_from("<H", b, o)[0] for o in (0xB0, 0xB2, 0xB4, 0xB6)], b
+
+    if stock.exists():
+        vals, b = bias_of(stock)
+        gate("the live bias halfwords were all zero before any write",
+             vals == [0, 0, 0, 0], f"{vals} in {STOCK_SESSION}")
         gate("positive control: that object was NOT empty, so the read reached live memory",
-             nz > 0, f"{nz}/{len(b)} bytes non-zero")
+             sum(1 for x in b if x) > 0,
+             f"{sum(1 for x in b if x)}/{len(b)} bytes non-zero")
     else:
-        gate("a stage-1 dump session is present to license stage 2", False,
-             "no session holds " + DUMP_SESSION_BIN)
+        gate("the stock stage-1 dump session is present to license stage 2", False,
+             f"{STOCK_SESSION} does not hold {DUMP_SESSION_BIN}")
+
+    # the other side: any later session that carries a write must read the value stage 2 writes
+    written = [d for d in sorted(priv.glob("M3K2_*_dump"))
+               if (d / DUMP_SESSION_BIN).exists() and bias_of(d / DUMP_SESSION_BIN)[0][0]]
+    if written:
+        vals, _ = bias_of(written[-1] / DUMP_SESSION_BIN)
+        gate("and where a write was in place, the first halfword reads exactly what stage 2 writes",
+             vals == [VALUE, 0, 0, 0], f"{vals} in {written[-1].name}")
 
     print(f"\n{'SELFTEST PASS' if not BAD[0] else 'SELFTEST FAIL'}  {OK[0]} passed, {BAD[0]} failed")
     return 1 if BAD[0] else 0

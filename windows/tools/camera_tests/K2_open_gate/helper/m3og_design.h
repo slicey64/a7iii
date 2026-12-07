@@ -770,7 +770,15 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #define CAMLOG_LAST_SIZE 0x2024u
 #define CAMLOG_FIRST_PHYS 0x031c412cu
 #define CAMLOG_FIRST_SIZE 0xa044u
+/* v15: mode_sel is read only by the dump level, so only LEVEL 1 carries it. Keeping it out of the
+ * write levels leaves their bytes identical to the committed builds, which matters because one of
+ * them (test18) is not reproducible from this repo at this zig version (docs/01, 2026-11-28) and
+ * must not be replaced by a rebuild. */
+#if LEVEL == 1
+#define N_DUMP 26
+#else
 #define N_DUMP 25
+#endif
 static const struct range DUMP[N_DUMP] = {
     {"staging", 0x64745700u, 0x740u},
     {"drvp_ids_cols", 0x63e20220u, 0x9f0u},
@@ -803,4 +811,13 @@ static const struct range DUMP[N_DUMP] = {
        object was found on any addressing channel; this range is here to learn whether it is zero LIVE, which would
        make the pair a dormant additive bias on VTOTAL that can be set in RAM instead of patching code. */
     {"pin_param_table", 0x6461ad46u, 0x400u}, /* .bss, *(r9+0x1c64) with r9 = 0x647538b4; 0x63d48764 builds the 0x68-byte encoder pin from it. +0x38 -> pin+0x2f = input_image_compress (1/2/3 kept by 0x636898d0, else 0). +0x10..+0x1e maps mode index 0..0xe to a class 0..3 (clamped to 3). +0x2c0 + class*4 is the 4-byte curve whose interpolated value (0x6396c9e0) becomes pin+0x36 = input_image_bit_depth. Also +0x280/+0x290/+0x2d0/+0x2e0/+0x310 + class*4 curves -> pin+0x32/+0x31/+0x3f/+0x3e/+0x42. */
+#if LEVEL == 1
+    {"mode_sel", 0x64616546u, 0x20u},       /* .bss, *(r9+0x25a4) with r9 = 0x647538b4; 20 load sites across
+       0x63b63xxx..0x63bc9xxx (deep_analysis FINDINGS Wave 45). 0x63b7081c -- the only caller of the Path A VTOTAL
+       generator 0x63b652d0 -- reads BYTE +6 of this object at 0x63b7083e and, if it is NON-ZERO, calls 0x63b6ed18
+       instead, so the generator never runs. Only when +6 is zero does it switch on [arg1+0x6b4]: 0 -> 0x63b652d0
+       (the generator), 1 -> 0x63b69920, 2 -> 0x63b6c238, anything else -> nothing at all. Byte +6 therefore decides
+       whether the Wave 38 bias sits on a live path, which is the first thing to settle after Wave 44's null: the
+       bias was in place through a recording and neither sgc1_param nor rt_t18/rt_t40 moved a byte. */
+#endif
 };

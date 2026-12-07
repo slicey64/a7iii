@@ -5836,3 +5836,103 @@ configured *after* the bias went in at `045611Z` (≈04:56 UTC) or before it. `0
 dump with no encoder descriptor and it predates the write; a clip was recorded around `044710`,
 which also predates it. If no movie-mode entry has happened since `045611`, the drive was never
 reconfigured with the bias in place and this dump proves nothing about the lever.
+
+### Wave 45 (2026-12-07): the generator is one arm of four, behind a single byte
+
+Wave 44's null is ambiguous in a way worth naming precisely: *a bias on a generator that never ran
+looks exactly like a bias that was computed and ignored.* This wave reads the generator's only
+call site and finds that the first of those is a live possibility.
+
+`0x63b7081c` is the sole caller of `0x63b652d0`, and it is a function start (`push.w {r4..lr}`).
+Its opening is a guarded four-way dispatch:
+
+```
+sb = the GOT, 0x647538b4
+r3 = *(sb + 0x25a4)      = 0x64616546        two words in the image point here
+r6 = BYTE [r3 + 6]       = byte 0x6461654c
+if r6 != 0               -> 0x63b6ed18   and 0x63b652d0 NEVER RUNS
+m  = [arg1 + 0x6b4]
+if m == 0                -> 0x63b652d0   the Path A VTOTAL generator
+elif m == 1              -> 0x63b69920
+elif m == 2              -> 0x63b6c238
+else                     -> nothing at all
+```
+
+So **one byte decides whether the Wave 38 lever sits on a live path.** It is `.bss` — the object
+reads zero across its whole `0x20` bytes in `av-cam.bin`, so the ROM holds no initialiser and its
+live value is unknown. That is precisely the shape of the question Wave 39 answered for the bias
+pair itself, and it gets the same answer: **a new read-only `DUMP` range, `mode_sel` at
+`0x64616546`, `0x20` bytes.** `+6` is the byte.
+
+The object is widely shared: `gotxref slot 0x64755e58` gives **20 load sites** across
+`0x63b63b94`..`0x63bc975c`, so this is a mode word the whole receiver/imaging layer consults, not
+a local flag.
+
+#### The descriptor is the same object on every arm — which is the real lead
+
+Worth recording for the next wave, because it collapses four questions into one: `r4`, the
+descriptor the generator writes its VTOTAL into, is **argument 4 to both `0x63b6ed18` and
+`0x63b652d0`**, and a stack argument to `0x63b69920` and `0x63b6c238`. In `0x63b7081c` it is
+`[sp,#0xe4]` — the **sixth argument** (9 registers pushed, `sub sp,#0xbc`, so incoming stack args
+start at `sp+0xe0`). So whichever arm runs, the answer lands in the same place, and finding that
+one address would read out all four paths at once: `+0x4e` shows the bias arriving raw, and
+`+0x72`/`+0x74`/`+0x76`/`+0x78` what VTOTAL was computed to be.
+
+At its caller `0x63bb5574` that argument is the caller's `[sp+0x24]`, a forwarded pointer, so it
+is not a static address and one more level of tracing is needed.
+
+**A second lever, noticed in passing and not yet pursued.** At `0x63bb5546`, just before that
+call, the caller does `mov.w r2,#0x1000` then `strh.w r2,[r4,#0x74]` — writing **4096 into the
+state object as data**, where `0x63b652d0` later reads `h[r5+0x74]`. test18 patched four
+instruction immediates of `0x1000` and the camera restored the code. This one is a store into RAM.
+
+#### Verification
+
+`research/deep_analysis/scripts/wave45.py`, **25 gates, all passing**:
+
+- the only two words in the image pointing at the selector object are `0x64707f6c` and the GOT
+  slot `0x64755e58`, and that slot holds `0x64616546` — the address was derived, not guessed;
+- the object reads zero across `0x20` bytes in ROM, so it is `.bss`;
+- the literal the dispatch loads really is the slot displacement `0x25a4`; `0x63b70842` is
+  `ldrb r6,[r3,#6]`; `0x63b7084e` is `cbz r6` past the generator's arm; `0x63b7085e` is
+  `ldr.w r3,[r5,#0x6b4]`;
+- all four arms resolve to the four named functions, and the generator has **exactly one** call
+  site in the whole image;
+- the generator's `r4` is `mov r4,r3` (argument 4), and the apparent later `ldr r4,[r5,r3]` at
+  `0x63b65bb4` is a literal-pool word **the function itself loads** (from `0x63b6558a`) — the
+  control for Wave 41's "never reassigned";
+- the design declares the range only under `#if LEVEL == 1`, `N_DUMP` is 26 for the dump level and
+  25 for the rest, the runner pins the rebuilt library, the old hash is kept so a leftover copy is
+  still recognised, and the library fits one upload packet (37484 of 65520).
+
+`wave45.py diffbuild`: the committed dump library **rebuilds bit for bit**, and moving `mode_sel`'s
+address by `0x100` changes it — so the address really is baked in.
+
+#### The repo hazard, measured rather than feared
+
+Editing `m3og_design.h` rebuilds every library, and Wave 40 warned about replacing committed
+binaries that do not reproduce. Measured: from the **unchanged** repo, `libJit_m3og_dump.so`,
+`libJit_m3og_vtbias.so`, `libJit_m3og_vtbias_off.so` and `libJit_m3og_putback.so` rebuild bit for
+bit; the other **21 do not**, and did not before this wave — a pre-existing condition consistent
+with docs/01's note on `test18`. The new range is therefore declared under `#if LEVEL == 1`, so
+the write levels' bytes are untouched and only `libJit_m3og_dump.so` changed. Confirmed: after the
+rebuild, `git status` lists only that library and the header.
+
+#### Two stale gates in `wave40.py`, fixed
+
+Both failed on a *correct* camera once the world moved past them:
+
+1. "stage 1's dump library is untouched by this change" pinned the v14 dump hash. Wave 45 changed
+   that library deliberately; the gate now pins the Wave 45 build and says which one it expects.
+2. "the live bias halfwords were all zero" read **the newest** dump session. Once Wave 44 dumped a
+   camera that had a write in place, the newest session held 320 and the gate failed. Stage 1's
+   reading is a fact about one named session, so it now reads the stock `043521Z` — and the write
+   side is gated too: any later session carrying a write must read exactly `[320, 0, 0, 0]`.
+   `wave40.py selftest` is now **45 passed, 0 failed**, and stronger than before.
+
+#### The next camera step
+
+`--after` alone, read-only, no write needed: the dump now carries `mode_sel`, and `+6` says
+whether the generator is reachable. If it is non-zero, the Wave 38 lever has been on a dead branch
+all along and Wave 44's null is fully explained. If it is zero, the question moves to
+`[arg1+0x6b4]` and to the descriptor.
