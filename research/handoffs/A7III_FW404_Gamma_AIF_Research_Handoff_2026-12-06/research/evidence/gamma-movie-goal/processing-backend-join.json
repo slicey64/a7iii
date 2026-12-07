@@ -1,0 +1,17 @@
+{
+  "sha256": "e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7",
+  "native_test": "1226ec success suffix overwrites request38 with zero",
+  "confirmed": [
+    "Enclosing caller1248a4 saves moduleR0 inR4 and configurationR1 inR7. It is called from124c78 at124d44 using the same module/configuration previously passed to123710 Open.",
+    "The successful branch at124b68 passes that module/configuration to123f2c and onward12265c. R4 replacement with1000 at1249e0 belongs to an error path exiting via124c1c.",
+    "After1189e8 returns0,1226ec stores that zero atSP50, which is request38 relative toSP18. Native success-suffix test confirms the assignment. Thus this successful request uses selector0 in6c1226, the extent-copy branch.",
+    "12e538 sends translated buffer structure asR2 to12e490;12e490 forwards it asR1 to1b3b1c; following object lookup/type checks,1b3b1c tail-calls705a38 with that pointer asR1."
+  ],
+  "limits": [
+    "Conditional static caller-chain join, not full firmware execution or proof of live movie reachability.",
+    "Backend705a38 and image packing remain unclassified; selector0 is not identified as an8-bit or10-bit mode."
+  ],
+  "next": [
+    "Inspect705a38 consumption of translated+2c buffer descriptor and associated format fields; compare processing backend with movie/ISP endpoints."
+  ]
+}

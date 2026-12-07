@@ -1145,13 +1145,17 @@ Residual blind spots include pointers saved to globals and reloaded elsewhere, p
 
 ### N2 - movie-format event path
 
-The immediate scan found five instruction sites using `0x2044`/`0x2042`: `movw` at `0x63be4cd8` (`0x2044`) and `0x63be4d06` (`0x2042`) in `SET_MOVIE_FORMAT` (`0x63be4c70`); `0x63be4b70` (`0x2044`) in `0x63be4afc`; and `0x636fd17e`/`0x636fd280` (`0x2044`) in `0x636fcfbc`. No `0x2042` immediate was found outside the movie-format handler by this function-anchored immediate scan. This does not establish that all consumers compare inline constants; an event table may encode IDs as data.
+The immediate scan found five instruction sites using `0x2044`/`0x2042`: `movw` at `0x63be4cd8` (`0x2044`) and `0x63be4d06` (`0x2042`) in `SET_MOVIE_FORMAT` (`0x63be4c70`); `0x63be4b70` (`0x2044`) in `0x63be4afc`; `0x636fd17e` in `0x636fcfbc`; and `0x636fd280` in the separate function `0x636fd238`. No `0x2042` immediate was found outside the movie-format handler by this function-anchored immediate scan. This does not establish that all consumers compare inline constants; an event table may encode IDs as data.
 
 At `0x6396a2dc`, bytes begin `push {r0-r6,lr}; uxtb r5,r0`; the helper reads a halfword at `global+6`, tests a bit selected by the low byte of `r0`, and either exits early or packages the four inputs into a 12-byte stack record (two halfwords and two words) before invoking helpers at `0x635e38c8`, `0x63969488`, `0x6396a2ac`, and the `0x635e38xx` family. This supports an event/message submission wrapper that can filter by event type. Queue put versus direct dispatch and a symbolic API name remain unresolved from this disassembly. Evidence-based call shape is `(u8 event_group, u16 event_id, u32 payload0, u32 payload1)`; confidence medium for widths, low for semantic API label.
 
 For `0x2044`, argument `r3` packs request bytes `[4]`, `[5]`, `[6]`, `[7]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. Argument `r2` packs `[0xd]`, `[0xa]`, `[9]`, `[8]` in that lane order: `sizeh`, `asp`, `fr`, `size`. For `0x2042`, argument `r2` is request byte `[0xe]` zero-extended (the `proxy` field); argument `r3` packs `[0x14]`, `[0x11]`, `[0x10]`, `[0xf]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. The names associated with `[0xf]` and `[0x10]` are `proxyfr`/`raw` per the command strings; the packed `[0x11]`/`[0x14]` fields remain unclear. The 2042 path does not reuse the earlier word: it explicitly loads `[0xe]` into `r2` before the call.
 
-Wave 9 records 12 PC-relative references to the `sfmc_enc` array target `0x646d719c`, spaced `0x1b0` apart. This pass established no link from the immediate sites above to that array. The two `0x2044` sites in `0x636fcfbc` need targeted function/table analysis to tell whether they are consumers or unrelated producers.
+Wave 9 records 12 PC-relative references to the `sfmc_enc` array target `0x646d719c`, spaced `0x1b0` apart. This pass established no link from the immediate sites above to that array.
+
+REA follow-up (2026-12-06; exact raw-binary hash recorded in the REA checkpoint): the ARM import has `TMode=0` and no listing at `0x636fcfbc`. A separate Thumb-only diagnostic import decoded it and the adjacent function `0x636fd238`; it is not a valid whole-image model for the camera's mixed ARM/Thumb code. In the decoded function, `0x636fcfbc` is an `INT SYS HS` mode-control routine (strings include `PreVfc`, `vfc_main`, and `Change Mode`). It scans a 16-byte table and, on a matching flagged entry, passes key `0x2044` and a table value to setter thunk `0x63d6cf7e`; the thunk branches through `0x63d6c986`, which subtracts `0x0cc00000`, then branches to `0x63a19a64`. That setter writes the value through the resulting pointer and a shared pointer. The calculated location for key `0x2044` is `0xf3402044`, outside the loaded image. The routine also posts internal message `0xc2` on mode transitions. The separate initializer at `0x636fd238` sets keys `0x204c` and `0x2050` to 1 and key `0x2044` to 0 through the same setter.
+
+These are state-setter paths, not evidence that either function consumes the queued `SET_MOVIE_FORMAT` event. The equal `0x2044` values may be related, but no direct call/data-flow link to event consumer, sensor readout, ExlHelper, front-end geometry, or MPR canvas is established. Relevant Evidence IDs include the ARM producer `ev_15cda28e01862d01d339ae8a7cd605fd7d8da05c826fef6c95c621d6a393c51b`, helper `ev_53da3f2791d64ce4bc3e6a504576aaa99d4ee389a6cacf35e8b818fa123e0941`, Thumb mode routine `ev_da0fdee6cae85b2d8f57bac84fe0d9471e2e64e44250121af8c9fae7a79dfa71`, initializer `ev_f8f0d2319799b6f78ee6175dcd47f422445322655858c3faa0c61050185dc5d9`, and setter `ev_6af350c42eb93d4799c1c2cee55fbde91890bff562ad952b86344394e0201f20`. The complete REA checkpoint is `research/handoffs/open_gate_rea_final_checkpoint_2026-12-06.json` (80 records); focused ARM and Thumb bundles are alongside it.
 
 ### N3 - 5-byte command attribute table
 
@@ -1195,6 +1199,122 @@ id out of a packet (`(byte[3] << 8) | byte[2]`). The main dispatcher `0x63be5850
 consult the attribute table; it goes straight from the `0x63bdf97c` lookup to checker and handler.
 So "disabled" means rejected on the packet-parsed entry path, not globally unreachable. Which
 callers use which path is not established here.
+
+### N4 - command-table checker and format-state latch (REA follow-up, 2026-12-06)
+
+REA found a data row at `0x64739ca0` containing command `0x4000`, setter `0x63be4c70`
+(`SET_MOVIE_FORMAT`), and checker `0x63be6120`. The checker compares the request's `size`, `fr`,
+`asp`, and `sizeh` bytes against stored state. When its second argument is 1 and a checked field
+changed, it calls `0x639254e0(0x4000)` and then `0x639250b4`.
+
+The latch helper writes `0x4000` to bytes at `0x64685c0d` and `0x64685c0e`. In this seeded REA
+profile, the resolved references identify the writer and two data-pointer fields, but no code
+reader. `0x639250b4` copies two 8-byte state records selected by channel/profile checks; its local
+body shows no sensor-geometry or MPR call. The size/sizeh validation uses a sparse 7-by-8 selector
+table. It constrains accepted values and normalizes the default column, but does not map them or
+`asp` to physical image dimensions.
+
+The command-table ID `0x4000` is separate from queued event ID `0x2044`. No bridge was found from
+this checker or latch to the `0x2044` consumer, a sensor readout mode, front-end geometry, or
+`libmpr.so::EncOpen`; this trace therefore does not establish a native 3:2 recording mode. Evidence
+is in the [159-record REA trace bundle](../handoffs/open_gate_rea_queue_trace_2026-12-06.json):
+row `ev_910ec9304a95afcbb59e6a7eb98bae045dba9e645e50664e6de6a5c294c86a3a`, checker
+`ev_59c9e4318df16250eb5fe183f81bb0a0206fdef74dbb8d9e1916c880005768c4`, latch references
+`ev_9d108f01b1c89a6371ef06c9c5dd6a207b5004d2f1072acf942db85f03ae0287`, and selector-table bytes
+`ev_b7132afb65f87d6f6acee86934a2a2b280885869a27fa2f02fdd891a46acc378`.
+
+### N5 - shared per-channel table consumer (REA follow-up, 2026-12-06)
+
+A new Thumb-seeded profile at `0x63925590` let REA decompile the functions that reference the
+checker's per-channel output table. The update chain is:
+
+```text
+SET_MOVIE_FORMAT checker 0x63be6120
+  -> 0x639250b4 selects 8-byte records for channels 0 and 1
+  -> 0x63968cec copies each record to 0x64688cbd + channel*8, if *0x64688cfd == 0
+  -> 0x637be404 reads active 8-byte channel records and checksums/serializes them
+```
+
+The fixed pointer slot at `0x6475902c` contains `0x64688cbd`; REA xrefs from that slot and the
+destination reach `0x637bd660`, `0x637be404`, `0x63968cec`, and related code. The `0x637be404`
+body compacts enabled channel entries, calls `0x63cee6d6` to compute a 16-bit sum/complement, then
+passes the resulting bytes to `0x637c57c4`. It is called from `0x637bd794` behind the
+`0x637be3e0` mode check. `0x637bd794` references the strings
+`N6Camera6Imager18ZitZphDefectBufferE` and `BinLog0_B/E` / `BinLog1_B/E`; these identify an
+imager/defect-buffer logging context, but do not define the 8-byte record fields.
+
+This establishes a shared-data bridge from the changed movie-format checker into an imager-related
+per-channel serialization path. It does not show the values as dimensions, identify a sensor readout
+mode, or reach front-end geometry or MPR. The two latch bytes at `0x64685c0d/e` remain a separate
+unresolved state: current xrefs show their writer and pointer-table entries, with no code reader.
+The command ID `0x4000` and queued event ID `0x2044` remain distinct; no connection between their
+consumers was found.
+
+Evidence is in the [289-record REA latch trace bundle](../handoffs/open_gate_rea_latch_trace_2026-12-06.json):
+checker update `ev_0198d78b0f9b4b8fdb433d788e3c5c05c44fd1633629547b74e6236b2f5d05b8`, copy helper
+`ev_e209c058fc9bf72bc4ee3086aea6acb3e55b7c505b26a0f755b12ba909414234`, serializer consumer
+`ev_2a8e27f63ecb89df4eb3cf7676bf47bceeb9c6f9b7573f76c9299d67ac168aa6`, caller/context
+`ev_597c284d81e0f2f46d4e29fdcaa9871f6b65d71ad295f94a8b4f7f054eb45aaf`, shared-buffer xrefs
+`ev_2631f9b687f9f63b459ef1f8791b9e4f49ddbe6fc3e3a11b98d74e2a38713757`, and pointer-slot xrefs
+`ev_3ce9013bc3450f7d469229c1928d79200307f32839ee74c3979ed1b558720b19`.
+
+### N6 - candidate `0x2044` handler table (REA follow-up, 2026-12-06)
+
+REA's complete initialized-memory search found `0x2044` at `0x637e2398` and `0x64739968`.
+The latter belongs to a 128-byte sequence at `0x64739940` of alternating 32-bit IDs and odd code
+pointers. Adjacent rows include `0x2043 -> 0x63bda7c5`, `0x2044 -> 0x63bda811`,
+`0x2045 -> 0x63bda84d`, and `0x2046 -> 0x63bda899`. The alternating layout and Thumb pointer bits
+make an event-handler table plausible, but the table's owner/dispatcher is not yet identified.
+
+A selected-entry REA profile decompiled `0x63bda810`. If its third argument is zero and the byte at
+`param1 + 0x30 + 0x40` differs from the byte at computed address `0x646944ef`, the function updates
+that byte, copies 9 bytes from `0x646944e7` to its second argument through `0x63ad2a58`, and returns
+9. The callee is a byte-copy routine. The handler contains no geometry or MPR operation. Its loaded
+state block at `0x646944e0` is zero-filled in the file; runtime contents are not established.
+
+Ghidra returned no resolved direct caller for this handler and no xref to the candidate table in
+this profile; the other adjacent pointers were not defined as functions. The data row and pointer
+are observed, while the event-table interpretation and its connection to the `SET_MOVIE_FORMAT`
+producer remain inferences. Thus this is a new consumer candidate, not a completed producer-to-sensor
+chain. No bridge to ExlHelper, sensor readout, front-end geometry, or `libmpr.so::EncOpen` is shown.
+Evidence is in the [330-record REA handler trace bundle](../handoffs/open_gate_rea_2044_handler_trace_2026-12-06.json):
+complete search `ev_7cfc75d6fbc1027674d91a900a3f6eec6b5cb57fdd336348f50f06c5dc9c84af`, table bytes
+`ev_f22a72f8ff9016ccc2c6df10d3f08774aaa2b19e311452ac08c5bfdc3f843dca`, handler dossier
+`ev_86f95a35923de19a52bc92067a4b8105c51ae78538a9727a5c0222e3cd2fcfe8`, pseudocode view
+`ev_8c2aecd6cf05ba2f19821cb07bda7b89ab7cccd2ed8d1cdf3c3f9acc07e9b19d`, table xrefs
+`ev_9197085ed5b5656d5a6e6f55bb68981ab2974fb678b2f30ddfd549fd8d970aea`, and no-caller observation
+`ev_36da2bbb9969f92d9d96b9f8b54a7f0b76859c2ed545f8470387582172e4f8f2`.
+
+
+### N7 — expanded candidate `0x2044` handler registry (REA follow-up, 2026-12-06)
+
+A focused read from `0x647397f8` covers 1,192 bytes: 149 consecutive 8-byte ID/pointer entries.
+IDs increase from `0x2000` through `0x20b2` with 17 gaps; every pointer is odd. The `0x2044`
+row at `0x64739968` points to `0x63bda811` (Thumb entry `0x63bda810`), between
+`0x2043 -> 0x63bda7c5` and `0x2045 -> 0x63bda84d`. The earlier read beginning at `0x64739940`
+was only an interior slice: that address is row `0x203f`, not the registry base.
+
+`SET_MOVIE_FORMAT` (`0x63be4c70`) posts event `0x2044` through `0x6396a2dc`, so the producer ID
+matches this registry row. A complete initialized-memory search found the handler pointer only in
+its row at `0x6473996c`, but found no literal pointer to registry base `0x647397f8` or row address
+`0x64739968`. The selected-entry Ghidra profile has no resolved reference to the registry and no
+direct caller for `0x63bda810`; computed or relative dispatch remains possible. Thus the row and
+handler are directly observed, while runtime dispatch and receipt of the movie-format payload remain
+unproven. The handler compares/updates one byte and copies 9 bytes; it contains no geometry or MPR
+operation. The other `0x2044` search hit at `0x637e2398` is not in a Ghidra procedure and has no
+resolved xref in this profile; its role remains unknown.
+
+The next analysis should use the saved combined Ghidra project read-only and check its mixed-mode
+references for the registry owner/dispatcher. That can establish the event consumer before tracing
+any geometry, ExlHelper, sensor-readout, or MPR path.
+
+Evidence is in the [REA registry trace bundle](../handoffs/open_gate_rea_registry_trace_2026-12-06.json):
+full 149-row bytes `ev_c4b65e5ed63f26028435c049b7effd2ee1a1172986e749e313f009fab43bb2ac`,
+expanded region `ev_087fec99d2bf416d77ceea3f1a998b58206b4c2be9c0b209b641bb11bd0e7e2e`,
+no literal pointer to base `ev_fe9d31023efc042493ffc62636f2718265cd96c9b89ef3721abf2644d5e39171`,
+handler-pointer scan `ev_a49b9c8c32d5bc2b0aca4eba2d9f25737c9746ea77bdb303423267d352c501ee`, and
+no pointer to row address `ev_cf82de21fb8d3de59f4d013ab1a6eee71714f0db82b27f200979a60147963127`.
+The selected-entry decompilation is `ev_8c2aecd6cf05ba2f19821cb07bda7b89ab7cccd2ed8d1cdf3c3f9acc07e9b19d`.
 
 ## Wave 12 — the five gated commands
 
@@ -4150,3 +4270,91 @@ literal negatives, and CFG-only literal triage are in
 
 The four mandatory script selftests, the CFG literal positive controls, and `git diff --check`
 passed. No camera test, firmware or `.so` patch, binary output commit, or push was performed.
+
+
+## Handoff integration — DevelopController, SplitEncode and AIF (dated 2026-12-06)
+
+The supplied interim bundle is preserved at
+[`research/handoffs/A7III_FW404_Gamma_AIF_Research_Handoff_2026-12-06`](../handoffs/A7III_FW404_Gamma_AIF_Research_Handoff_2026-12-06/START_HERE.txt).
+It contains 35 original files; its `INTEGRATION.md` links the bundle to this findings log and the
+target map. The bundle contains scripts and JSON evidence, but no firmware image or camera payload.
+Its listed validation results were preserved without rerunning them.
+
+- The mapped S-Log3 record is still at VA `0x63E7D90C` / file offset `0x8B790C`, with 109 Q6
+  `uint16` entries. Greater-than-8-bit coefficient precision is not evidence of a higher-precision
+  frame buffer or recording.
+- A conditional development request trace reaches RTTI-identified `CamCore::DevelopController`
+  and firmware-named `pbl_aif_set_func`. The DevelopController constructor/vtable and its
+  initialization virtual are mapped in the bundle. Static, bounded native tests show that paired
+  gamma-related and AIF channel bases share bank selectors 0 or 1; the actual request registry
+  instance and bank remain unresolved.
+- Register setup uses 12-byte records at VA `0x63E33158` / file offset `0x86D158`. The acronym's
+  expansion and selected live interface are not established. These addresses/ranges are separate
+  from the RCRAW AIF base tables in §4 of the target map.
+- A separate larger resource is statically shown receiving JPEG marker/header bytes at
+  `base + position`. This identifies an output destination on the traced ready branch; it does
+  not establish incoming pixel precision. The SplitEncode/JPEG path is not connected by this
+  evidence to AVC movie encoding, still capture or live preview.
+- Still open: active controller/bank, image-source fields, pixel format/packing, any precision
+  continuity, and a bridge from this route to a photo or preview look. No camera validation or
+  firmware modification follows from the handoff.
+
+Full offsets, evidence filenames and bounded test limits are recorded in
+[`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md), §1, “DevelopController /
+SplitEncode and AIF route.” The original evidence reports, including `backend-rtti.json`,
+`developcontroller-core-link-tests.json`, `aif-active-binding-tests.json` and
+`jpeg-output-write-proof.json`, remain in the copied handoff.
+
+
+## Creative Style request follow-up — ParamList contract (2026-12-06)
+
+Read-only disassembly of A7 III FW 4.04 `viewUnified2.so` and `libObj.so`. The analyzed
+`viewUnified2.so` SHA-256 is
+`f561a1e5fa0d10d55727dd4a10ced97c9613b698a40b489ff9317634485e5129`; `libObj.so` SHA-256 is
+`1117453a969c9dedeb9bf6b006514fd9c2644a79085590a797189df109d64d23`. Both match their copies
+inside the unpacked firmware tree. No camera test or binary modification was performed.
+
+- The Creative Style value handler at `viewUnified2.so` VA `0x00420fb0` sends values 14–19 through
+  a shared request tail. At `0x004230aa..0x004230be`, when its `r5` parameter object is present,
+  the code calls `ParamList::add(0x17f, r5)` twice with the same pointer. It then conditionally
+  adds `0x182`, `0x185`, and `0x188`, and requests model `@M00B`, operation `0x26` at
+  `0x004230f0`. The duplicate is two appended list entries pointing at the same object; it is not
+  evidence for two separately constructed values.
+- `libObj.so` `ParamBase::ParamBase(unsigned long)` at `0x00108c20` stores its constructor argument
+  at object offset `+4`. `ParamList::add` at `0x00863c02` stores the numeric list key at the
+  `ParamBase` object's `+8` field and writes the current list counter at `+0xc`, then appends the
+  pointer. `ParamList::get(key, selector)` at `0x00863894` compares the key against `+8` and its
+  second argument against `+4`; it does not use `+0xc` for matching. This narrows the request
+  shape, but the numeric keys and constructor selector values are still not mapped to named
+  ProColor fields. Because the duplicate adds reuse one pointer, the second append also overwrites
+  that object's `+0xc` counter field; downstream handling of the repeated pointer remains open.
+- `IdGenerator::Get` at `0x0014518c` parses `@M00B`'s suffix as `0x0b`. Its two-argument form
+  passes that value and operation `0x26` to the ID combiner at `0x0013fa08`, which builds
+  `0x1200b026` from the model namespace, model number, and operation number. `@M00B` is separately
+  registered to `ModelCameraToInstance`. This wrapper encodes the model operation for the queued
+  request; it does not itself resolve operation `0x26` to a sequence class.
+- `libObj.so` RTTI at `0x0125ecd0` identifies `SequenceSetProcolorMode`; its base-type pointer at
+  `0x0125ecd8` resolves to typeinfo `0x0125f578`, named `N3SFW12SequenceBaseE`. That proves the
+  sequence class exists and derives from `SFW::SequenceBase`, but no examined registry or dispatch
+  site connects it to queued operation `0x1200b026`. The existing ProColor command and
+  completion-handler names remain a separate, unjoined path.
+
+**Next static target:** follow the `ModelCameraToInstance` consumer of the queued operation ID to
+its operation handler, then determine whether it starts `SequenceSetProcolorMode` or sends
+`MSGID_SET_PROCOLOR_MODE_CMD`. In parallel, map the four numeric ParamList keys and their
+`ParamBase` selector values from the consuming code. Until those links are established, the native
+Creative Style request is a known event shape, not a verified callable contract for a picker.
+
+### Overlay implementation lead (user-reported; source pending)
+
+The user reports that an A7 III implementation currently draws a custom film-look menu through
+`fb0` over the preview. The implementation file is not available yet, so this is a lead rather than
+independently verified firmware evidence. If confirmed, it provides a separate route for drawing
+and operating the picker UI without relying on Sony's native Creative Style view. The source is
+still needed to identify how each selection changes the image and whether that result reaches
+still JPEG capture as well as the displayed preview.
+
+The existing sibling-project live-picker source is a separate A6400/A6100 implementation: it
+finds mapped OSD_A/OSD_B buffers and draws a banner, while its build profiles and hook addresses
+are target-specific. Do not treat that code as the reported A7 III `fb0` implementation or reuse
+its addresses as A7 III evidence.

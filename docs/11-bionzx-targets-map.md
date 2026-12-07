@@ -53,6 +53,43 @@ All 4 literal references to `0x6e24` (`GOT+0x6e24`) and downstream EC / ISP call
   2. Redirect the 4-byte `.data` pointer at **`0x6472949c`** (`file offset 0x116349c`) to a custom `0xda`-byte EC gamma record in unused `.data`/RAM-kit space.
 - **Safety caveat:** Keep the patched `[0..95]` Y values monotonic and `<= 0xffc0` (`1023 * 64`) or `0xffff` (`bgamma` table upper index `0xffff >> 6 = 1023`, reading `bgamma[1023..1024]`).
 
+### Follow-up: DevelopController / SplitEncode and AIF route (handoff dated 2026-12-06)
+
+This is a separate development-path trace, not an extension of the movie EC/YC closure above and
+not the RCRAW AIF path in §4. Source scripts and bounded evidence reports are preserved in the
+[FW 4.04 gamma/AIF handoff](../research/handoffs/A7III_FW404_Gamma_AIF_Research_Handoff_2026-12-06/START_HERE.txt).
+It uses the same `av-cam.bin` SHA-256 recorded at the top of this document.
+
+- **Gamma record:** the S-Log3 EC record remains `PA 0x03E7D90C` / `VA 0x63E7D90C` / file
+  offset `0x8B790C`, with 109 `uint16` entries and Q6 curve values. That is evidence of the
+  coefficients' numerical format only; it does not establish frame-buffer or encoded-video
+  precision.
+- **Conditional request route:** a development request passes an outer handle/type/position
+  through its request record, Split configuration and extent module. The traced branch continues
+  `0x1248A4 -> 0x123F2C -> 0x12265C -> 0x6B5D38 -> 0x12E538 -> 0x12E490 -> 0x1B3B1C ->
+  0x705A38`. RTTI identifies `CamCore::DevelopController`; its constructor at file offset
+  `0x1B5568` installs vtable VA `0x646B9168`, whose initialization virtual is file offset
+  `0x705804`. These are static, conditional-path findings.
+- **Controller/AIF bank join:** bounded native tests composing the shared base constructor and
+  a prefix of `DevelopController` initialization pair bank 0's gamma-related base
+  `0xF3000000` with AIF channel 0 base `0xF3002200`, and bank 1's `0xF3100000` with channel 6
+  base `0xF3102200`. The actual registered controller and bank selected for the request are
+  unresolved. A shared bank does not prove shared pixels, image direction or higher precision.
+- **AIF setup:** `pbl_aif_set_func` is named by the firmware diagnostic at file offset `0x92DB3C`.
+  Register setup at file offset `0x412E4C` uses 12-byte records at VA `0x63E33158` / file
+  offset `0x86D158`. The tested first 28 records include the paired F300/F310 channel ranges.
+  The table's full bound, runtime binding and selected interface for this request remain open.
+- **JPEG destination:** a separate larger resource in the traced ready branch receives JPEG
+  marker/header bytes at `base + position`. This establishes a write destination on that branch,
+  not an incoming high-precision pixel buffer. The traced SplitEncode/JPEG route has not been
+  shown to feed the AVC movie encoder, still-capture processing or live preview.
+
+This handoff therefore does not establish genuine 10-bit video, pixel packing, sensor-to-encoder
+precision, HDMI output, a still-photo LUT path, or a safe patch point. The next useful static link
+is the controller registry key through development stack `+0x30C` -> record `+0x74` ->
+`ApiSplitEncode` object `+0xE0` -> configuration `+0x2C` -> request word 0, followed by resolving
+the active registry instance/bank and comparing its resources with SyncYCOut and AVC input.
+
 ---
 
 ### Follow-up: Y = 226 Ceiling & Upstream Diff (Wave 29)

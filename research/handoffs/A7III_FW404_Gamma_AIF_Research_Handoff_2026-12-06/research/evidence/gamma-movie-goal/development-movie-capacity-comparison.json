@@ -1,0 +1,160 @@
+{
+  "parser": "test_dmm_config_capacity.py (relocated native parsers; bounded host config reader)",
+  "hashes": {
+    "dmm.ko": "f0df6a0e335e8a1bf71c01b9a7d1caeefdb8c7353f96ec8c699a0b3c8d6e1ae6",
+    "DmmConfig.bin": "3de50aead57d7ceb4d39e0ba75073d0c8c316707d65cbeb42c46faa326685262"
+  },
+  "units": [
+    {
+      "unit": "0x50b0b",
+      "extent_ids": [
+        242
+      ],
+      "configured_alternatives": [
+        {
+          "parent": 12,
+          "leaf": 242,
+          "bytes": 4147200
+        },
+        {
+          "parent": 12,
+          "leaf": 242,
+          "bytes": 4147200
+        }
+      ],
+      "distinct_capacity_bytes": [
+        4147200
+      ]
+    },
+    {
+      "unit": "0xe0b00",
+      "extent_ids": [
+        228
+      ],
+      "configured_alternatives": [
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        },
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        },
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        },
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        },
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        },
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        },
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        },
+        {
+          "parent": 5,
+          "leaf": 228,
+          "bytes": 3072
+        }
+      ],
+      "distinct_capacity_bytes": [
+        3072
+      ]
+    },
+    {
+      "unit": "0x2d9",
+      "extent_ids": [
+        1009
+      ],
+      "configured_alternatives": [
+        {
+          "parent": 116,
+          "leaf": 1009,
+          "bytes": 8294400
+        },
+        {
+          "parent": 116,
+          "leaf": 1009,
+          "bytes": 8294400
+        },
+        {
+          "parent": 116,
+          "leaf": 1009,
+          "bytes": 8294400
+        },
+        {
+          "parent": 116,
+          "leaf": 1009,
+          "bytes": 8294400
+        },
+        {
+          "parent": 116,
+          "leaf": 1009,
+          "bytes": 8294400
+        },
+        {
+          "parent": 116,
+          "leaf": 1009,
+          "bytes": 8294400
+        }
+      ],
+      "distinct_capacity_bytes": [
+        8294400
+      ]
+    },
+    {
+      "unit": "0x32b",
+      "extent_ids": [
+        1128
+      ],
+      "configured_alternatives": [
+        {
+          "parent": 314,
+          "leaf": 1128,
+          "bytes": 884736
+        },
+        {
+          "parent": 314,
+          "leaf": 1128,
+          "bytes": 884736
+        }
+      ],
+      "distinct_capacity_bytes": [
+        884736
+      ]
+    }
+  ],
+  "confirmed": [
+    "Development image UnitType0x50b0b selects leaf242 with configured size4,147,200 bytes. Two matching alternatives are present; they are not additive parts of one image.",
+    "Metadata UnitType0xe0b00 selects leaf228 with3,072 bytes per alternative.",
+    "Previously traced movie UnitType0x2d9 selects leaf1009 with8,294,400 bytes per alternative."
+  ],
+  "interpretation": [
+    "4,147,200 bytes equals1920*1080*2. This is compatible with an HD-sized two-byte-per-pixel representation, but does not prove dimensions or packing.",
+    "That single configured extent cannot hold a complete3840*2160 image in ordinary uncompressed8-bit4:2:2 (16,588,800 bytes) or tightly packed10-bit4:2:2 (20,736,000 bytes). Compressed, tiled/stripwise or alternate allocations require separate analysis."
+  ],
+  "limits": [
+    "Packaged allocation configuration, not live camera capacity, image contents or proof of physical allocation.",
+    "No pixel-format inference solely from capacity. Shared memory pools may constrain availability.",
+    "This development path is not yet demonstrated to supply full-frame movie recording."
+  ],
+  "next": [
+    "Trace dimension/format selection and hardware writer for0x50b0b; establish whether this is an HD-sized intermediate, strip buffer or another representation before considering movie reuse."
+  ]
+}

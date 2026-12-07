@@ -1,0 +1,138 @@
+{
+  "START_HERE.txt": {
+    "bytes": 4857,
+    "sha256": "53d4f7d5e05ac427838fc6738ce2f401f738b765d53020d6b6418e1b78b532b2"
+  },
+  "validation.json": {
+    "bytes": 958,
+    "sha256": "c5d858f68d6b3a705eb025cc6435b71f6101d4ce42e7fc9f58a7b0516d54587f"
+  },
+  "requirements-tested.txt": {
+    "bytes": 48,
+    "sha256": "04d77af45bc8da83e1b18069eec9c10f7a767b1770237ba52c3434eaed63f3a1"
+  },
+  "research/test_gamma_developcontroller_core_link.py": {
+    "bytes": 3099,
+    "sha256": "8cab684e8cf67d330f741457fbbe1155c494bc648e89ad8ca94883fe18fc1d4a"
+  },
+  "research/test_gamma_aif_active_binding.py": {
+    "bytes": 2914,
+    "sha256": "2930dc96dee2beb7c782888c542f8f94fd99e8d6bf8f4675d7ddd4bf025cffd1"
+  },
+  "research/test_gamma_aif_channel_initializer.py": {
+    "bytes": 2365,
+    "sha256": "c9cf6acde31c409f63903663a9310d5f50dd21b62c6c8034fdc00b5b447f384a"
+  },
+  "research/test_gamma_buffer_geometry_scaling.py": {
+    "bytes": 2831,
+    "sha256": "b7fc7ee7f0e0676fe4fbd8c3d47a9350a09fe7bf01cc6f2488ef1d1c83cdc20a"
+  },
+  "research/test_gamma_first_extent_conversion.py": {
+    "bytes": 3019,
+    "sha256": "fa41a443a2041cc386ad45ea8ffcd5b52dbd6b30bbd2b8a65c45806e8ac9f66e"
+  },
+  "research/test_gamma_processing_descriptor.py": {
+    "bytes": 2815,
+    "sha256": "bedd618838a145b6722657f41a10f95a8d348fd6ea4627bf5ea53278ff06b438"
+  },
+  "research/test_gamma_resource_selection_predicates.py": {
+    "bytes": 3456,
+    "sha256": "92945f4efffc0774cefb4a1c11e98de237c0591813660b4adbd21c37addfb004"
+  },
+  "research/trace_gamma_backend_rtti.py": {
+    "bytes": 3323,
+    "sha256": "83bbc9651d5cd8161a02c98a1ca12a6367a9a26125749073279091021122f668"
+  },
+  "research/trace_gamma_aif_setup.py": {
+    "bytes": 2407,
+    "sha256": "48c329abdcd828673259d000fb52708a4fd2a729d47a8957cbd83182859bea30"
+  },
+  "research/trace_gamma_extent_request.py": {
+    "bytes": 2387,
+    "sha256": "baf5e3fc0d37d0c1f2cada4de889bc1d7233460c291156a49a2f60e88a7c53de"
+  },
+  "research/trace_gamma_processing_backend.py": {
+    "bytes": 2895,
+    "sha256": "e749ffb28bae14d78fb7bc2657668e72add36e459c65bf5249be2ee402747a0b"
+  },
+  "research/trace_gamma_backend_buffer.py": {
+    "bytes": 2226,
+    "sha256": "0c7ff820321c1d37f76c1775db2ef7b3733cd2e705ae86d3e5aa188a6dc42f5f"
+  },
+  "research/evidence/gamma-movie-goal/table-identity.json": {
+    "bytes": 1402,
+    "sha256": "0cd9e514684e98b495681f2f1fe778cad89309fd85724a82b9b3fc9b25c56379"
+  },
+  "research/evidence/gamma-movie-goal/jpeg-output-write-proof.json": {
+    "bytes": 1327,
+    "sha256": "f7cb9f9cf87d028bfd3fcbc2483e26e5fbe40e6ef512318b55052a5dce81fbe9"
+  },
+  "research/evidence/gamma-movie-goal/development-first-resource-join.json": {
+    "bytes": 1025,
+    "sha256": "56ed07529c2f5903b3efa4faf31e96f813baa7ee3ddf0119a8d1fe9db5599f9c"
+  },
+  "research/evidence/gamma-movie-goal/development-movie-capacity-comparison.json": {
+    "bytes": 4078,
+    "sha256": "cb587f9c82425effb30ccc58e2101244c1d36ddb0bfc6c1319c1d2d5a32d13de"
+  },
+  "research/evidence/gamma-movie-goal/development-size-table-tests.json": {
+    "bytes": 2487,
+    "sha256": "90225d771d5f58b489b4d92911bcda4e407bd5158becae6bd99e349eef6d3b1a"
+  },
+  "research/evidence/gamma-movie-goal/first-resource-remap-tests.json": {
+    "bytes": 3192,
+    "sha256": "c813545d7c3ef11ce68ddd8093fb37eb864741c125f4233573061df85c0b214f"
+  },
+  "research/evidence/gamma-movie-goal/resource-selection-predicates.json": {
+    "bytes": 2253,
+    "sha256": "6d2928e4a4204938773ad8bbd27276f81b4ed765f03c0b2a28f7db94d889b9bc"
+  },
+  "research/evidence/gamma-movie-goal/first-extent-conversion.json": {
+    "bytes": 2342,
+    "sha256": "30329d3d05f924b8306d637468db8e3895c1528cc2c48e19ad7dff3d18d1cb79"
+  },
+  "research/evidence/gamma-movie-goal/first-extent-request.json": {
+    "bytes": 1314,
+    "sha256": "16df233ad4e80e3468a4d4809a1af26d11823438559f8035e13e588420413511"
+  },
+  "research/evidence/gamma-movie-goal/processing-descriptor-tests.json": {
+    "bytes": 3031,
+    "sha256": "d5892ac31c33f5d836244f8052ae5415502b687572b2a40941dff0d56778552e"
+  },
+  "research/evidence/gamma-movie-goal/processing-backend-join.json": {
+    "bytes": 1344,
+    "sha256": "0383d4c25b81191eda109445e770a5756593d8aeee9783a2d5caef0dac0de674"
+  },
+  "research/evidence/gamma-movie-goal/backend-buffer-handoff.json": {
+    "bytes": 1319,
+    "sha256": "1c7867d2cf68fd20d5bd6b756ddab81a9b078bdd94cc3c20f54ca42f52691e60"
+  },
+  "research/evidence/gamma-movie-goal/buffer-geometry-scaling-tests.json": {
+    "bytes": 3269,
+    "sha256": "87c11536a38e7786b9cefb2505dabdc89a41e12b25120d3d07cfe6f87ffbe4fc"
+  },
+  "research/evidence/gamma-movie-goal/aif-setup-route.json": {
+    "bytes": 1457,
+    "sha256": "53eef615c2fdfb49efdc44e6afc73e8aaca4f7ead1ae739dba92da2ccdc5b800"
+  },
+  "research/evidence/gamma-movie-goal/aif-register-table.json": {
+    "bytes": 5100,
+    "sha256": "a0bb429023abedeb8a75530280f8e966ee07a5d1f08c76bc7840404491f19fe8"
+  },
+  "research/evidence/gamma-movie-goal/aif-channel-initializer-tests.json": {
+    "bytes": 2693,
+    "sha256": "d2c61e11f2d22e7c24de3183db15a447ddb6ec507fde62442b37f42686fef3f3"
+  },
+  "research/evidence/gamma-movie-goal/aif-active-binding-tests.json": {
+    "bytes": 1546,
+    "sha256": "27d7ceac218f3aa2610c31621e14e3787179c107beeb0fc3a02513036ae98315"
+  },
+  "research/evidence/gamma-movie-goal/backend-rtti.json": {
+    "bytes": 1882,
+    "sha256": "100db0f95fd6413878727d328732cb22469a7d41ec00f9fa6f97a7dde9edae31"
+  },
+  "research/evidence/gamma-movie-goal/developcontroller-core-link-tests.json": {
+    "bytes": 1041,
+    "sha256": "20ef2881b9b256eadf5ed152278a33b55b68e06412c097dc564ea2d4130019f5"
+  }
+}

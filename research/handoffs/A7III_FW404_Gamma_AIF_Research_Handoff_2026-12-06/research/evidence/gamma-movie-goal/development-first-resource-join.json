@@ -1,0 +1,27 @@
+{
+  "sha256": "e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7",
+  "native_cases": [
+    {
+      "type": "0x123456",
+      "handle": "0x1234",
+      "third_word": "0x0"
+    },
+    {
+      "type": "0x234567",
+      "handle": "0x2345",
+      "third_word": "0x4000"
+    }
+  ],
+  "confirmed": [
+    "First resource handle comes fromouter62e8, type fromouter6670 and third word fromouter666c.",
+    "Those values become record0/4/8, then split config8/4/c, then extent-reader11817c receives config+4 and outputmodule24.",
+    "This first triple is separate from the JPEG destination config4c and HD metadata config5c."
+  ],
+  "limits": [
+    "Two native handoff cases use synthetic fields and a modeled request copy; runtime resource type and pixel direction remain to be proved.",
+    "A resource being first in a configuration is not proof it is the sensor input."
+  ],
+  "next": [
+    "Resolve ownership/type assignment forouter62e8/6670/666c and followmodule24 into processing-stage read configuration."
+  ]
+}

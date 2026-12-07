@@ -1,0 +1,12 @@
+"""Reproduce static first-resource route into firmware-named AIF setup."""
+from pathlib import Path
+import hashlib,json,struct
+from capstone import Cs,CS_ARCH_ARM,CS_MODE_THUMB
+r=Path(__file__).resolve().parent;b=(r/'extracted_dat/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin').read_bytes();h=hashlib.sha256(b).hexdigest();assert h=='e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7'
+off=(struct.unpack_from('<I',b,0x1b798c)[0]+0x1b78f2)&0xffffffff
+label=b[off:b.index(b'\0',off)].decode();assert 'pbl_aif_set_func' in label
+c=Cs(CS_ARCH_ARM,CS_MODE_THUMB);p=r/'evidence/gamma-movie-goal'
+windows=[(0x1b4980,0x1b49b2),(0x1b7870,0x1b7930),(0x414608,0x4146a8),(0x412e4c,0x412f06)]
+(p/'aif-setup-route.txt').write_text('\n'.join(f'{i.address:08x}: {i.mnemonic} {i.op_str}' for a,z in windows for i in c.disasm(b[a:z],a)))
+out={'sha256':h,'diagnostic_offset':hex(off),'diagnostic':label,'confirmed':['1b4980 passes generated descriptorSP18 to1b7870 and auxiliary parametersSP44; this is the descriptor produced by7071a8/1b7768 on the inspected branch.','1b7870 maps descriptor tag0 to setup byte5=0 and tag1 to byte5=2; these branches copy descriptor address+4 into setup+8 and size+8 into setup+c.','1b78da calls414608 with object20 as interface selector and the setup structure. Its failure diagnostic at file92db3c explicitly names pbl_aif_set_func.','414608 validates address/size alignment using413268, checks4130f4, and calls412e4c.','412e4c selects a12-byte table entry by interface selector, loads its+4 base pointer and writes setup+c tobase24, setup+8 tobase20 for non-tag3, and assembled control bits tobase0.'],'limits':['AIF name is firmware evidence; the acronym expansion and hardware register base are not yet established.','Static register-style writes were inspected only; none executed against a camera or emulated MMIO.','Address setup does not prove pixel precision, data direction or movie-route equality.'],'next':['Resolve AIF interface selector and base table; compare with SyncYCOut/movie input interfaces and identify descriptor layout names.']}
+(p/'aif-setup-route.json').write_text(json.dumps(out,indent=2));ck=json.loads((p/'checkpoint.json').read_text());ck['confirmed']=list(dict.fromkeys(ck['confirmed']+out['confirmed']));ck['next']=out['next'];(p/'checkpoint.json').write_text(json.dumps(ck,indent=2));print(json.dumps(out,indent=2))

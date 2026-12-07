@@ -1,0 +1,35 @@
+{
+  "sha256": "e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7",
+  "dynamic_type_check_at": "file1b3b3e",
+  "types": [
+    {
+      "slot_va": "0x6475ad3c",
+      "rtti_va": "0x646edaf0",
+      "name": "N6Camera7CamCore14CoreControllerE"
+    },
+    {
+      "slot_va": "0x64759068",
+      "rtti_va": "0x646edaf8",
+      "name": "N6Camera7CamCore17DevelopControllerE"
+    }
+  ],
+  "matching_vtable_va": "0x646b9168",
+  "slot_c_target_va": "0x63cca6b3",
+  "slot_c_target_file": "0x7046b2 Thumb",
+  "confirmed": [
+    "1b3b1c type-check507c9c receives RTTI CoreController and DevelopController, resolved through actual GOT slots and mangled names.",
+    "A zero-offset vtable header atfile10f3160 refers toDevelopController RTTI; its callable table beginsVA646b9168 and slotc points to7046b2.",
+    "7046b2 tests active channelobject28 and flagbyte90, then invokes channelvirtual10; analogous dispatch follows for other active channel slots.",
+    "Constructor1b5568 installs the matching DevelopController vtable at1b557c, resolved through PIC/GOT operands.",
+    "Provider705f0e accepts bank0/1 and invokes initialization virtual50 with selector5 and that bank; matching vtable virtual50 is705804.",
+    "Extended native core-link test verifies gamma object20 and AIF object4c share a bank: core0 pairsF3000000 withF3002200, core1 pairsF3100000 withF3102200."
+  ],
+  "limits": [
+    "Constructor vptr verified statically; registry instance and actual request bank remain unresolved. No complete runtime initialization executed.",
+    "Channel execution dispatch is not proof of AVC encoding or higher-precision image data."
+  ],
+  "next": [
+    "Resolve registry key and actual bank of SplitEncode request; compare paired gamma/AIF path with SyncYCOut and AVC input. Shared bank alone does not establish shared pixel data."
+  ],
+  "constructor_vptr_va": "0x646b9168"
+}

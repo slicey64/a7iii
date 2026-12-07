@@ -27,35 +27,41 @@ layout, or mode geometry transfer. Unlike the hd_comp0/IMOLA case (where the enc
 byte-identical across bodies), the sensor front end is entirely body-specific and would have to
 be re-derived from scratch.
 
-## 3. The one transferable lever (ExlHelper) is present but deep
+## 3. ExlHelper is present; the aspect route is still unjoined
 
 The A7III firmware **does** have ExlHelper (av-cam rodata strings: `ExlHelper: Invalid
 imager_mode_aspect[%d]`, `ExlHelper::CalcRmaxRatio ... ImagerDriveMode[%d]`, `Invalid
-imager_if_type`), and **`libmpr.so` is present** (`nflasha15_unpacked/lib/libmpr.so`). So the
-aspect mechanism the A6400 used exists here too — and our prior A7III open-gate work never touched
-it (it only fought the VTOTAL timing).
+imager_if_type`), and **`libmpr.so` is present** (`nflasha15_unpacked/lib/libmpr.so`). Recent saved REA
+results qualify the earlier “no direct xrefs” wording: exact xrefs for some aspect-related strings occur
+at `0x637808d0`, `0x63780930`, and `0x63780a4e`; an exact xref query for `0x63ef3d33` is empty. The
+Channel 5 pass still did not resolve the string-table base/reader or the aspect consumer, so these results
+do not yet reveal a callable aspect override.
 
-But it is not reachable by the methods available here:
-- The ExlHelper strings are in rodata and referenced **indirectly** (runtime string-table base) —
-  no direct literal / `movw`+`movt` xref in av-cam.bin, so the aspect code can't be pinned
-  statically by address search.
-- The aspect path spans **av-cam.bin + libmpr.so**, like the A6400 mod. Pursuing it needs full
-  **Ghidra** analysis of both binaries (headless Ghidra does not run in this workspace) plus
-  Unicorn/QEMU — the same infrastructure the A6400 effort used.
+There is also a possible front door in A7III's `SET_MOVIE_FORMAT` (`0x63be4c70`): it stores an aspect
+request alongside size and frame-rate, and `CheckSetMovieFormat` (`0x63be6120`) checks those fields. The
+aspect byte is packed with size, frame-rate, and sizeh into event `0x2044` through helper `0x6396a2dc`.
+The saved trace has not identified that event's consumer or connected the aspect state to ExlHelper, an
+A7III sensor drive mode, front-end geometry, or `libmpr.so::EncOpen`. This event consumer is the strongest
+remaining static lead. A native 3:2 mode could avoid the receiver timing issue, but no usable A7III 3:2
+mode or path from this command is established.
 
-## 4. And our one reachable A7III lever already hit a wall
+## 4. The tested VTOTAL lever hit a wall
 
-Our VTOTAL path (docs/01-open-gate.md): the timing is software-computed and its only levers are
-ROM **code** at `0x63b6xxxx`, which the camera **restores after recording** (protected/cached
-execution copy) — the RAM/data toolkit cannot make a code patch persist. ExlHelper aspect may well
-be code too, i.e. the same class of wall.
+Our tested VTOTAL path (docs/01-open-gate.md) is software-computed, but its K2 code patch was restored
+after recording. That closes this specific RAM-code route; it does not establish whether the format-aspect
+path uses executable code, runtime state, or a data-driven mode table. Its persistence and effect must be
+traced before applying the test18 result to it.
 
 ## Verdict
 
-A6400-style 3:2 open gate on the A7III is a **large, multi-binary, sensor-specific RE project**
-(av-cam + libmpr, full Ghidra, re-derived sensor geometry), its precedent is **unproven on real
-hardware**, and it collides with the protected-code-reversion wall we already documented. It is
-**not** a quick port like the uncompressed/bitrate kits. Open gate stays **out of scope for the
-RAM-patch toolkit**; a real attempt would mean committing to the full Ghidra + both-binaries
-effort with no guarantee of an on-camera result. Documented here so the "A6400 did it" claim is
-in context and nobody re-chases it as a quick win.
+A6400-style 3:2 open gate on the A7III is a **sensor-specific, multi-binary investigation**, and the A6400
+result remains unconfirmed on physical hardware. The K2 VTOTAL code-patch route is blocked. REA confirms
+that `SET_MOVIE_FORMAT` posts event `0x2044` through `0x6396a2dc`, but it did not identify the consumer.
+The old candidate at `0x636fcfbc` is an `INT SYS HS` mode-state routine under a Thumb diagnostic decode;
+its `0x2044` call uses a state setter, and a separate initializer at `0x636fd238` resets the same state key.
+This makes that subsystem worth following, but it does not establish that it consumes the movie-format event
+or changes sensor readout. REA's default ARM import lacks a listing at the candidate under `TMode=0`, and
+the Thumb-only profile is not a valid whole-image mixed-mode database. The consumer-to-ExlHelper-to-MPR
+chain remains untraced. See [01-open-gate.md](01-open-gate.md) and the
+[REA handoff](../research/handoffs/open_gate_rea_inventory_2026-12-06.md) for the evidence bundles and
+mixed-mode follow-up.

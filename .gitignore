@@ -24,3 +24,4 @@ research/deep_analysis/vdispatch.json
 research/deep_analysis/batches/
 research/deep_analysis/labels/
 research/deep_analysis/rea_evidence/
+research/handoffs/*.json
