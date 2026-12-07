@@ -5936,3 +5936,84 @@ Both failed on a *correct* camera once the world moved past them:
 whether the generator is reachable. If it is non-zero, the Wave 38 lever has been on a dead branch
 all along and Wave 44's null is fully explained. If it is zero, the question moves to
 `[arg1+0x6b4]` and to the descriptor.
+
+### Wave 46 (2026-12-07): the guard byte is zero, the salvage paid for itself, and the reset did not clear the write
+
+`153655Z_dump` stalled **1024 bytes short** of 352474 — and the Wave 42 salvage turned that from a
+lost run into the best dump of the day. `partial_answer.txt` holds 351450 bytes, and on inspection
+**all 53 ranges are byte-complete except `image_page`**, which is one of the three that vary on
+their own anyway. The helper's own closing `== done, bytes before this line: 0x000560cb` had
+arrived too. The 1024-byte hole fell inside a single volatile range.
+
+**The answer Wave 45 asked for: `mode_sel` reads all zeros, `+6` included.**
+
+```
+mode_sel @ 0x64616546: 0000000000000000000000000000000000000000000000000000000000000000
+mode_sel +6 (the guard byte): 0
+```
+
+So `cbz r6` at `0x63b7084e` is **taken**, `0x63b6ed18` is not called, and **the generator is not
+blocked by that byte.** One of the two explanations for Wave 44's null is now ruled out — with the
+same caveat Wave 38 earned the hard way: this is the byte's value at dump time, with the camera in
+service mode, not a proof of its value at the moment the drive was configured. It is zero in ROM
+and zero live, and no writer to it has been looked for yet.
+
+What remains of the branch question is `m = [arg1 + 0x6b4]`: `0` reaches the generator, `1` goes to
+`0x63b69920`, `2` to `0x63b6c238`, anything else nowhere. That field is in the state object whose
+address we still do not have — the same object that holds `+0x74`, where the caller writes **4096
+as data** (Wave 45). So one address now answers three questions: which arm runs, whether the
+second `0x1000` baseline is writable, and — via the descriptor — what VTOTAL was computed to be.
+
+#### The reset did not clear the bias
+
+The operator reset the camera before this run. The bias **still reads 320**:
+
+| | `043521Z` (stock) | `152137Z` (bias, recorded) | `153655Z` (bias, after the reset) |
+|---|---|---|---|
+| `vt_bias_obj +0xb0` | 0 | **320** | **320** |
+| `mode_sel +6` | (not dumped) | (not dumped) | **0** |
+| `sgc1_param` H x V | 455 x 3300 | 455 x 3300 | 455 x 3300 |
+| `enc_state_yc` | baseline | 38 of 128 differ | **back to baseline** |
+
+This needs stating carefully, because it cuts against Wave 40 run 1, which showed a re-plug
+clearing the write. Two readings fit:
+
+- the reset was not a power cycle of the camera's application, so `.bss` was never
+  reinitialised — the likeliest reading, since `.bss` is zeroed at process start; **or**
+- the write survives more than a re-plug, which would be a significant change to what
+  docs/01 records.
+
+**The discriminating evidence is in the table:** `enc_state_yc` went *back to the stock baseline*
+while the bias did not. So the reset did re-run some initialisation — enough to clear the movie
+encoder state — and still left the `.bss` bias standing. That is a partial reinitialisation, not a
+boot. Which kind of reset it was is a question for the operator; until it is answered, "a restart
+clears the bias" should be treated as **unverified for this kind of reset**, and `--off` as the
+only reliable undo.
+
+And a third null, with the drive unchanged again: `sgc1_param` byte-identical, `rt_t18`/`rt_t40`
+byte-identical, in a dump where the bias was in place and the camera had been reset.
+
+#### Two tools, both from mistakes this run exposed
+
+**`linux/extract_result.py`** (6 gates, all passing) turns any m3og result text — complete or
+salvaged — into the kit's `mem_*.bin` files, named exactly as the kit names them, so `diff_dump.py`
+and `rt_table.py` work on a stalled run unchanged. It checks every block's hex against its declared
+length and writes only the complete ones. Gates:
+
+- the control that matters: parsing the **completed** `152137Z` result reproduces all 52 of the
+  kit's own `.bin` files **byte for byte**;
+- every block's hex matches its declared length;
+- negative control: a text cut in half reports a short block and writes nothing for it — **this
+  control found a real bug**, that a hole can land mid-hex-line and leave an odd number of
+  nibbles, which `bytes.fromhex` rejects. Such a line is now dropped and the range reported short;
+- and the real salvage is complete in every range but `image_page`.
+
+**`--diff` no longer quietly compares the wrong sessions.** It picked the newest session holding
+extracted ranges, so when `153655Z` stalled and had none, it silently fell back to `152137Z` and
+printed a result that read as fresh — the operator's `--diff` output this run was a repeat of the
+previous one, with nothing to say so. It now prints `comparing <before> -> <after>` and, when a
+newer session holds a result text but no extracted ranges, says so and gives the
+`extract_result.py` line to fix it.
+
+Every selftest green: `wave40` 45/0, `wave45` 25/0, `m3og.py` 0 failed, `rt_table` 37/37,
+`diff_dump`, `extract_result` 6/6, `test_partial_answer` 13/13.

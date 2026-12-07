@@ -80,6 +80,8 @@
 #                                            bias is still in place, and prints the ten offsets
 #
 # Other steps
+#   ./extract_result.py <session>            turn a stalled run's partial_answer.txt into the
+#                                            kit's mem_*.bin files, so --diff works on it
 #   ./vtotal_bias_stage2.sh --table [sess]   print a session's mode table, 47 rows x 26 columns
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
@@ -195,13 +197,26 @@ case "${1-}" in
     [ $# -ge 2 ] && BASE="$(resolve "$2")"
     NEW=${3:-}
     if [ -n "$NEW" ]; then NEW="$(resolve "$3")"; else
-      NEW=$(ls -dt "$PRIVATE"/M3K2_*_dump 2>/dev/null | while read -r d; do
-              [ "$(cd "$d" && pwd)" = "$(cd "$BASE" && pwd)" ] && continue
-              [ -f "$d/mem_vt_bias_obj_0x643450f8.bin" ] && { printf '%s\n' "$d"; break; }; done)
+      # Auto-select the newest session that has extracted ranges -- and SAY SO if a newer one
+      # exists that does not. 2026-12-07: session 153655Z stalled, so it had no mem_*.bin, and
+      # --diff silently fell back to the previous session and printed a result that read as
+      # fresh. A salvaged partial_answer.txt is usually extractable; offer that instead.
+      for d in $(ls -dt "$PRIVATE"/M3K2_*_dump 2>/dev/null); do
+        [ "$(cd "$d" && pwd)" = "$(cd "$BASE" && pwd)" ] && continue
+        if [ -f "$d/mem_vt_bias_obj_0x643450f8.bin" ]; then NEW="$d"; break; fi
+        if [ -f "$d/partial_answer.txt" ] || [ -f "$d/m3og_result.txt" ]; then
+          echo "NOTE: $(basename "$d") is newer and holds a result text but no extracted ranges." >&2
+          echo "      Extract it first, then this will compare against it:" >&2
+          echo "        ./linux/extract_result.py $d" >&2
+          echo >&2
+        fi
+      done
     fi
     [ -n "$NEW" ] || { echo "no dump session other than the baseline holds the bias object." >&2
                        echo "Take a dump after the write and the recording, then run --diff." >&2
                        exit 1; }
+    echo "comparing $(basename "$BASE")  ->  $(basename "$NEW")"
+    echo
     python3 -I -B "$HERE/diff_dump.py" --selftest | tail -3
     exec python3 -I -B "$HERE/diff_dump.py" "$BASE" "$NEW" ;;
   --build)
