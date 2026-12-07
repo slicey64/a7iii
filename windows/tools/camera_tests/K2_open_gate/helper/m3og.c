@@ -118,7 +118,9 @@ typedef unsigned long long u64;
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
- * design block, so `putback` does not undo them; level 45, a restart or a battery pull does. */
+ * design block, so `putback` does not undo them. Level 45 is the ONLY reliable undo: a restart does
+ * not clear the write. The camera warm-boots by resuming a saved RAM image, and the write was read
+ * back as 320 on two later boots, one after a 10-second battery pull (Wave 47). */
 #define VTBIAS_ONLY (LEVEL == 44 || LEVEL == 45)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */

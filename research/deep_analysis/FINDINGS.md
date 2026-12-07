@@ -5291,6 +5291,11 @@ zeros. Only ever **two** bytes are written.
 it. The kit's `putback` does **not** — it restores design blocks, and this is not one. That is
 stated in the step's own description text, which the kit prints before writing.
 
+> **Wave 47 correction (2026-12-07): the claim above that "a restart or a battery pull" clears the
+> write is WRONG, and every copy of it in the kit has been fixed.** The write was read back as 320
+> on two boots after the one it was made in, the second after a 10-second battery pull. `vtbias_off`
+> is the only reliable undo. See Wave 47.
+
 **What it can and cannot establish.** The filler **replaces** the addend rather than adding to
 it, and the addend's normal value is a stack slot (`sp+0x114`) no dump can see. So
 
@@ -6017,3 +6022,84 @@ newer session holds a result text but no extracted ranges, says so and gives the
 
 Every selftest green: `wave40` 45/0, `wave45` 25/0, `m3og.py` 0 failed, `rt_table` 37/37,
 `diff_dump`, `extract_result` 6/6, `test_partial_answer` 13/13.
+
+### Wave 47 (2026-12-07): the write survives a power cycle — the camera resumes a saved RAM image
+
+The operator pulled the battery for 10 seconds before the `153655Z` run. **The bias still read
+320.** That is not what the kit said would happen, and chasing it down corrected a wrong belief
+that had been in this project since Wave 38 and in five places in the kit.
+
+#### The boot fingerprint
+
+A free-running counter was not good enough to settle whether the camera had rebooted: `camv` went
+from 2,673,958,683 to 20,616,359 between the two sessions, which looks like a restart but is also
+within reach of a u32 wrap over the 15 minutes between them. So the evidence is taken from the
+kernel log instead. Every session's klog begins **mid-resume**, and the first six printk stamps
+after `WARMBOOT` differ between boots by tens of microseconds while being identical within a boot:
+
+| session | boot fingerprint | bias at `+0xb0` |
+|---|---|---|
+| `041816Z_dump` | `84aa12d1` | 0 |
+| `043521Z_dump` | `84aa12d1` (same boot) | 0 |
+| `152137Z_dump` | `e4f67743` | **320** |
+| `153655Z_dump` | `333f920a` (after the battery pull) | **320** |
+
+Three distinct boots, with the morning pair sharing one as a positive control. **The `045611Z`
+write was read back on two subsequent boots, the second after a full battery pull.**
+
+#### Why: this camera does not initialise at power-on, it resumes
+
+```
+[    0.661989] WARMBOOT
+[    0.662029] PM: Low-level resume complete.
+[    0.662217] Enabling non-boot CPUs ...
+[    0.674279] PM: Waking up from system sleep.
+[    0.674570] PM: early resume of devices complete after 0.265 msecs
+[    0.687169] UDIF: resume start: unified drivers
+```
+
+Every driver **resumes**; none probes. The log never contains an early boot — it starts at 0.62 s,
+already inside the resume. So "RAM only, nothing is flashed" was true and still misleading: a
+power-on restores a saved RAM image, `.bss` is never re-zeroed because the process never restarts,
+and a write that got into that image comes back on every boot.
+
+The mechanism is a hypothesis, not a measurement: most likely a clean power-down after `045611Z`
+saved an image that contained the 320, and every boot since has restored it. What is measured is
+the persistence itself. It also explains why persistence looked inconsistent earlier: in the
+morning, `043646Z` refused (bias already set) and then `043734Z` succeeded (bias zero again), so
+*that* re-plug did clear it — consistent with no new image having been saved after that write.
+
+#### The correction, in five places
+
+The claim "`vtbias_off`, **a restart or a battery pull** all clear it" was in `m3og.py`'s step
+description (which the kit prints to the operator before writing), `m3og.c`, `vtotal_bias_stage2.sh`,
+`wave40.py`'s design text, and Wave 38's FINDINGS section. All five now say **`--off` is the only
+reliable undo**, and give the measurement. The FINDINGS copy keeps the original sentence with an
+explicit correction beside it, so the record of what was believed is not quietly rewritten.
+`m3og.c`'s change is a comment only, so no library was rebuilt and all pinned hashes still match.
+
+`research/deep_analysis/scripts/wave47.py`, **16 gates, all passing**: the four resume lines; that
+every session carries a fingerprint; the positive control that one boot fingerprints the same
+twice; that the two later sessions are each a different boot; that the bias was zero before and 320
+on both later boots; and — the gate that protects the future — that **no live copy of the wrong
+wording is left in the repo**, in each of its four spellings, with the FINDINGS correction present.
+
+#### What this does to the open-gate problem
+
+This is the best explanation yet of three consecutive nulls, and it is not "the bias does not
+work". **If power-on resumes a snapshot instead of configuring the sensor drive, the generator
+never runs at power-on.** The drive's `455 x 3300` was computed on some boot long ago and has been
+restored from flash ever since; the bias has never been present at a moment when anything
+recomputed VTOTAL. Recording a clip in a mode the camera is already in does not necessarily
+recompute it either — which is exactly what Wave 44 tested.
+
+So the next camera experiment is cheap, needs no new code, and does not need a write (**the bias is
+already in place and persistent**): **change the movie record setting to a genuinely different
+drive** — a different frame rate or resolution, e.g. 4K 24p to FHD 120p — then dump. A real mode
+change should force the receiver to reconfigure, and that is the moment the generator would read
+the bias. If `sgc1_param` or `rt_t18`/`rt_t40` move then, the lever works and has simply never been
+given a chance to act.
+
+It also raises the standing of the `0x63bb5546` lead (`strh.w r2,[r4,#0x74]`, 4096 as data): a
+value that lives in a resumed RAM image is reachable by the same kind of write, and unlike an
+instruction immediate the camera has no reason to restore it.

@@ -19,9 +19,13 @@
 #   run: expect a frozen or absent preview in that case.
 #
 # Reversing it
-#   RAM only. Nothing is flashed. `--off` writes the zeros back; a restart or a battery pull also
-#   clears it. The kit's `putback` step does NOT undo it -- putback restores design blocks, and
-#   this write is not one.
+#   `--off` IS THE ONLY RELIABLE UNDO. Nothing is flashed, but "RAM only" does not mean "gone at
+#   the next power-on": this camera warm-boots by RESUMING A SAVED RAM IMAGE (klog: WARMBOOT, "PM:
+#   Low-level resume complete", per-driver "UDIF: resume"), so a write can be carried into that
+#   image and restored on every boot. Measured 2026-12-07 (Wave 47): the 045611Z write read back as
+#   320 on two later boots with different boot fingerprints, the second after a 10-SECOND BATTERY
+#   PULL. Run --off, and only then treat the camera as stock. `putback` does NOT undo it either --
+#   putback restores design blocks, and this write is not one.
 #
 # The interlock
 #   The library refuses to write unless all eight bytes at 0x643451a8 are still zero, so if a

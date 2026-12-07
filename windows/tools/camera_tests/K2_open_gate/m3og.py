@@ -266,7 +266,10 @@ STEPS = {
                "VTOTAL BIAS ON: sets the dormant bias halfword at 0x643451a8 to 320 (2 bytes of .bss, read back). "
                "0x63b74e18 then REPLACES VTOTAL's first addend with it instead of leaving it alone, so VTOTAL "
                "changes by 320 minus that addend's normal value, which is unknown until this is run. Refuses "
-               "unless all eight bytes there are still zero. Undo with vtbias_off, a restart or a battery pull; "
+               "unless all eight bytes there are still zero. UNDO WITH vtbias_off, WHICH IS THE ONLY RELIABLE "
+               "UNDO: a restart does NOT clear it. Measured 2026-12-07 (Wave 47) -- the write was read "
+               "back as 320 on two later boots, one of them after a 10-second battery pull, because this "
+               "camera warm-boots by resuming a saved RAM image. putback does NOT undo it either. "
                "putback does NOT undo it. Also prints the live VTOTAL from rt_t18/rt_t40 either side of the write, so the measurement is in this step's own small result "
                "(deep_analysis FINDINGS Wave 38/39/40)"),
     "vtbias_off": ("libJit_m3og_vtbias_off.so", "f6a3e92fe29ab0d0f9a437bedf8750fb52634020b7c957bca5d343d4be01fb7f", True,

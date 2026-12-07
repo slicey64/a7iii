@@ -259,8 +259,10 @@ THE INTERLOCK
   ever fills them it declines instead of destroying live state.
 
 UNDOING IT
-  RAM only, nothing is flashed. `vtbias_off` writes the zeros back; a restart or a battery pull
-  also clears it. `putback` does NOT -- it only restores design blocks, and this is not one.
+  `vtbias_off` is the ONLY reliable undo. Nothing is flashed, but a restart does NOT clear it:
+  the camera warm-boots by resuming a saved RAM image, and the 045611Z write read back as 320 on
+  two later boots, the second after a 10-second battery pull (Wave 47). `putback` does NOT undo it
+  -- it only restores design blocks, and this is not one.
 
 HOW TO RUN IT
   1. dump      -- baseline, and record rt_t18/rt_t40's 3734s
