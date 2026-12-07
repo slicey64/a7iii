@@ -157,8 +157,10 @@ def selftest():
     gate("it differs from stock by 30+ bytes in nine sessions, not just this one",
          len(many) >= 9, f"{len(many)} sessions: " + " ".join(many))
     zero = [k for k, v in counts.items() if v == 0]
-    gate("stock is one of only three dumps where it is all zero -- the outlier is stock",
-         len(zero) == 3, " ".join(zero))
+    # Wave 56: the count grows with every dump taken before that boot's first recording, so
+    # the durable claim is that stock is NOT special -- it is one of several all-zero dumps.
+    gate("stock is one of several dumps where it is all zero -- the outlier is stock",
+         len(zero) >= 3 and STOCK[14:21] in zero, f"{len(zero)} sessions: " + " ".join(zero))
     a, b = rng(W51, "enc_state_yc"), rng(NOW, "enc_state_yc")
     d = [i for i in range(len(a)) if a[i] != b[i]]
     gate("against the Wave 51 session only 3 bytes differ", len(d) == 3,

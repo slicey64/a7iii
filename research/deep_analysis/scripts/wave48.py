@@ -158,16 +158,40 @@ def selftest():
             c = cells(tb, LIVE_ROW)[C_V]
             hw = struct.unpack_from("<I", sg, SGC1_V)[0]
             t14v = struct.unpack_from("<I", t14, 25 * 0x78 + 0xC)[0]
+            # Wave 56: e19 is the LIVE timing row, not e25. A session with e19 written has a
+            # moved drive even though e25 and rt_t18 both read stock, which is the third way
+            # this classification has been broken. Read all three rows, not just e25.
+            t14v19 = struct.unpack_from("<I", t14, 19 * 0x78 + 0xC)[0]
+            t14v22 = struct.unpack_from("<I", t14, 22 * 0x78 + 0xC)[0]
             rec = (s.name[14:21], c, hw)
             if c != LIVE_V:
                 t18_written.append(rec)
-            elif t14v != LIVE_V:
+            elif LIVE_V not in (t14v, t14v19, t14v22) or t14v != LIVE_V \
+                    or t14v19 != LIVE_V or t14v22 != LIVE_V:
                 t14_written.append(rec)
             else:
                 untouched.append(rec)
-        gate("with neither table written, the cell equalled the hardware's own V",
+        gate("with no rt_t18 and no rt_t14 row written, the cell equalled the hardware's V",
              len(untouched) >= 3 and all(c == hw for _n, c, hw in untouched),
              f"{len(untouched)} sessions: " + " ".join(n for n, _c, _h in untouched))
+        # Wave 56's exception, as its own gate: the drive can lead a stock e25 and a stock
+        # rt_t18, because the row it really follows is e19.
+        e19_led = []
+        for s in sorted(PRIVATE.glob("M3K2_*_dump")):
+            tb, sg, t14 = (table(s.name, "rt_t18"), table(s.name, "sgc1_param"),
+                           table(s.name, "rt_t14"))
+            if not (tb and sg and t14):
+                continue
+            if cells(tb, LIVE_ROW)[C_V] != LIVE_V:
+                continue
+            if struct.unpack_from("<I", t14, 25 * 0x78 + 0xC)[0] != LIVE_V:
+                continue
+            hw = struct.unpack_from("<I", sg, SGC1_V)[0]
+            e19 = struct.unpack_from("<I", t14, 19 * 0x78 + 0xC)[0]
+            if hw != LIVE_V and e19 != LIVE_V:
+                e19_led.append(f"{s.name[14:21]} e19={e19} hw={hw}")
+        gate("dissociation 3 (Wave 56): e25 and rt_t18 stock, drive moved, because e19 was written",
+             bool(e19_led), " ".join(e19_led))
         gate("dissociation 1: rt_t18 written to 3620, hardware stayed 3300",
              bool(t18_written) and all(c != hw and hw == LIVE_V for _n, c, hw in t18_written),
              " ".join(f"{n}: cell={c} hw={hw}" for n, c, hw in t18_written))

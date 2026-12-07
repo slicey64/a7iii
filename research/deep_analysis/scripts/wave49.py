@@ -102,14 +102,17 @@ def selftest():
         sg, t14 = table(s, "sgc1_param"), table(s, "rt_t14")
         if not (sg and t14):
             continue
-        if struct.unpack_from("<I", t14, 25 * 0x78 + 0xC)[0] != STOCK_V:
+        # Wave 56: exclude a session where ANY of the three candidate rows was written, not
+        # just e25 -- e19 is the live row, so an e19 write moves the drive on its own.
+        rows = [struct.unpack_from("<I", t14, e * 0x78 + 0xC)[0] for e in (19, 22, 25)]
+        if any(v != STOCK_V for v in rows):
             excl.append(s[14:21])
             continue
         agree.append(struct.unpack_from("<I", sg, 0x3C)[0]
                      == cells(table(s, "rt_t18"), LIVE_ROW)[C12])
     gate("and where rt_t14 is stock too, the hardware's V equals that cell every time",
          bool(agree) and all(agree), f"{sum(agree)} of {len(agree)}")
-    gate("every excluded session is one where rt_t14 was written instead",
+    gate("every excluded session is one where an rt_t14 row was written instead",
          bool(excl), " ".join(excl) or "none excluded")
 
     print("\n== the two new libraries ==")

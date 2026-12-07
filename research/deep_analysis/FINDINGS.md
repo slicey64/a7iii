@@ -6722,3 +6722,90 @@ Because only e25 was written this time, the cycle tests **both** open questions 
 
 If the drive stays at 3300 after a real mode cycle, the live entry is e19 or e22 and Wave 51's
 attribution needs correcting.
+
+### Wave 56 (2026-12-07): **e19 is the live timing row, and it is the only one**
+
+Three single-entry writes, three before/after pairs, each with the drive confirmed to have run
+in between. Together they finish what Wave 51 started:
+
+| write | pair | table after | live V | verdict |
+|---|---|---|---|---|
+| e25 V + height | `182648Z` → `182816Z` | e25 3620, Ht 2560 | **3300** | NOT live |
+| e19 V (the undo) | `222121Z` → `222434Z` | e19 3620 → 3300 | **3620 → 3300** | **LIVE** |
+| e22 V | `222434Z` → `222952Z` | e22 3620 | **3300** | NOT live |
+
+So Wave 51's three-entry write moved the hardware **because of e19 alone**. The 4K geometry row
+e25 does not supply the drive's timing, and neither does e22. `rt_t14` → `sgc1_param +0x3c` is a
+one-row relationship, and the row is 19.
+
+#### The e19 pair is single-variable, which the morning's run was not
+
+On `190556Z` → `190926Z` the VTOTAL bias also changed **320 → 0** (`vt_bias_obj +0xb0`), so
+attribution had an open confound and the handoff said so. By `222121Z` the bias was already 0 and
+stayed 0, so the undo moved exactly one 32-bit word. The diff is two bytes of `rt_t14` at
+`+0x8f4` — e19's V halfword, `19 × 0x78 + 0xc` — and two bytes of `sgc1_param` at `+0x3c`.
+Nothing else outside the volatile set, so **Wave 53's isolation holds a third time**:
+`enc_state_yc`, `avc_row4`, `create_ch_23976`, `yc_mode_table`, `rt_t18` and `rt_t40` are all
+byte-identical across it.
+
+The e19 patch had also survived **three idle hours** — written at `190819Z`, still live at
+`222121Z` with the drive running 455 × 3620. Nothing rebuilt it because nothing restarted.
+
+#### Why the two nulls are real nulls
+
+A table write does nothing until a mode change, so a null proves nothing unless the drive
+actually ran, and §5 records two runs wasted on exactly that. Both of today's after-dumps
+stalled, and a stall truncates the tail of the result — which is where the encoder summary and
+the klog live. **The evidence survives in `refresh_state` instead.** `+0x14` and `+0x48` are an
+`(n, n+1)` pair that climbs with drive activity inside a boot and **resets at boot**:
+
+```
+e25 pair   390 -> 5344    (+4954)
+e19 pair 10670 -> 47984   (+37314)
+e22 pair 47984 -> 63304   (+15320)
+```
+
+In all three the drive ran between the write and the dump. In the e19 pair the live V changed at
+all, which by itself proves a re-latch, since the drive only re-reads the table on a mode change.
+
+That counter also answers what `diff_dump.py` reported as "cannot tell" whenever a session has no
+klog: **a decrease between two dumps marks a restart.** `diff_dump.py` now falls back to it and
+prints both the restart verdict and the activity delta, so a null can be judged from a stalled
+dump. It is 16-bit; `222952Z` sits at 63304, close to a wrap, and a wrap would read as a decrease.
+
+#### Four gates I had to correct, and one tool that was lying
+
+Four earlier gates failed on a correct camera, all for the same reason §5 warns about: a
+universal claim over a session set that keeps growing. **None was weakened to match** — each kept
+its property and gained a gate for the exception, because the exception is the finding.
+
+- **wave48** classified a session by e25's V alone, so a session with e19 written but e25 stock
+  landed in "neither table written" while its drive had moved. It now reads all three rows, and
+  **dissociation 3** asserts the exception directly: e25 and `rt_t18` stock, drive moved, because
+  e19 was written.
+- **wave49** excluded a session only when e25 was written; it now excludes any written row.
+- **wave50**'s "exactly one session has e25 disagreeing with the hardware" is now **two kinds**:
+  *table ahead of drive* (e25 written, drive unmoved) and *drive ahead of a stock e25* (e19 is
+  live). The second kind is Wave 56.
+- **wave55**'s "one of only three dumps where `enc_state_yc` is all zero" counted a set that
+  grows with every pre-recording dump. The durable claim is that **stock is not special** — it is
+  one of several — and that is what it now asserts.
+
+And `diff_dump.py` was reporting **`staging` as signal** in every diff. It differs by a handful of
+scattered single bytes at repeating offsets between pairs with nothing else in common, including
+`190556Z`/`190926Z` and `182648Z`/`182816Z`. It is volatile bookkeeping and is now in `VOLATILE`.
+Its selftest asserted equality against that set; since `staging` only moves when the drive has
+run and nothing separates the two reference stock dumps, it now asserts that everything differing
+is volatile and that at least the original three do.
+
+#### What this does and does not buy for open gate
+
+It pins the timing path completely: **e19 is the only row worth writing for 4K 24p timing**, which
+retires the e22 and e25 branches and means the e19 height and H fields are the ones to try next.
+It buys **no picture**. Wave 53 already proved the V lever is isolated, and this wave confirms it
+again on two more pairs. The height path remains untested, and codex's static trace
+(`STAGING_TRACE.md`) could not say which row reaches the drive — the fill of the staging block
+sits behind an unresolved indirect callback. **Static analysis could not choose row 19 or 25; the
+camera did.**
+
+`research/deep_analysis/scripts/wave56.py`, **35 gates, all passing.**

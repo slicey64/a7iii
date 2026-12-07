@@ -102,11 +102,19 @@ def selftest():
             agree.append(True)
         else:
             unlatched.append(f"{s[14:21]} table{pair} hw{hw}")
-    gate("exactly one session has e25 disagreeing with the hardware", len(unlatched) == 1,
-         " ".join(unlatched))
-    gate("and in it the TABLE is ahead of the drive -- a write not yet latched",
-         bool(unlatched) and "table(455, 3620) hw(455, 3300)" in unlatched[0],
-         "no mode change followed the write")
+    # Wave 56 split this. Sessions where e25 disagrees with the hardware fall into exactly
+    # two kinds, and the second kind is the Wave 56 finding:
+    #   table ahead of drive  -- e25 was written but is not the live row (or not yet latched)
+    #   drive ahead of table  -- e19, the live row, carries the patch while e25 reads stock
+    ahead = [u for u in unlatched if "table(455, 3620) hw(455, 3300)" in u]
+    behind = [u for u in unlatched if "table(455, 3300) hw(455, 3620)" in u]
+    gate("every e25 disagreement is one of exactly two kinds",
+         bool(unlatched) and len(ahead) + len(behind) == len(unlatched),
+         f"{len(ahead)} table-ahead, {len(behind)} drive-ahead of {len(unlatched)}")
+    gate("kind 1: the TABLE is ahead of the drive -- e25 written, drive unmoved",
+         bool(ahead), " ".join(ahead))
+    gate("kind 2 (Wave 56): the DRIVE is ahead of a stock e25 -- e19 is the live row",
+         bool(behind), " ".join(behind))
     gate("so the drive copies the table at a mode change, not continuously", True,
          "which is why Wave 51 needed the 4K -> 120p -> 4K cycle")
     gate("rt_t14 entry 25 (H,V) equals the hardware's (H,V) in every LATCHED session",

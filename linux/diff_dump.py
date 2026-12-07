@@ -28,7 +28,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rt_table  # noqa: E402  -- same directory
 
-VOLATILE = ("sync_stamps", "cam_core_state", "image_page")
+# Wave 56 added `staging`: it differs by a handful of scattered single bytes between dumps
+# whenever the drive has run, at repeating offsets, in pairs with nothing else in common. It
+# was being reported as signal in every diff. It is identical between the two reference stock
+# dumps only because no drive activity separates them.
+VOLATILE = ("sync_stamps", "cam_core_state", "image_page", "staging")
 # deep_analysis FINDINGS Wave 55. enc_state_yc is not stock-comparable: it is all zero in the
 # three dumps taken before the camera had configured an encoder (including the stock reference)
 # and differs from stock by 37 to 41 bytes in the ten taken after, regardless of any write. A
@@ -80,9 +84,12 @@ def main(argv):
             return 2
         rows = compare(a, b)
         names = sorted(r[0] for r in rows)
-        ok = names == sorted(VOLATILE)
-        print(f"  [{'PASS' if ok else 'FAIL'}] two stock dumps differ in exactly the three "
-              f"volatile ranges  got {names}")
+        # Was an equality against the whole volatile set. `staging` only moves when the drive
+        # has run, and nothing separates the two reference dumps, so the durable claim is that
+        # everything which differs is volatile -- and that at least the original three do.
+        ok = set(names) <= set(VOLATILE) and len(names) >= 3
+        print(f"  [{'PASS' if ok else 'FAIL'}] two stock dumps differ only in volatile "
+              f"ranges, and in at least three of them  got {names}")
         stable = [n for n in ("rt_t18", "rt_t40", "vt_bias_obj") if n not in names]
         ok2 = len(stable) == 3
         print(f"  [{'PASS' if ok2 else 'FAIL'}] rt_t18, rt_t40 and vt_bias_obj are stable "
@@ -144,7 +151,27 @@ def main(argv):
         st = re.findall(r"\[\s*(\d+\.\d+)\]", k.read_text(errors="replace")) if k.exists() else []
         ups.append(float(st[-1]) if st else None)
     if None in ups:
-        print("  cannot tell: a session has no klog.txt with timestamps.")
+        # Wave 56: when a dump stalls it loses its klog, which is exactly when a null result
+        # most needs checking. refresh_state +0x14/+0x48 are an (n, n+1) pair that climbs with
+        # drive activity inside a boot and resets at boot, and they survive a stall.
+        acts = []
+        for s_ in (a, b):
+            q = next(iter(s_.glob("mem_refresh_state_0x*.bin")), None)
+            raw = q.read_bytes() if q else None
+            acts.append(struct.unpack_from("<H", raw, 0x14)[0]
+                        if raw and len(raw) >= 0x4A else None)
+        if None in acts:
+            print("  cannot tell: no klog.txt with timestamps, and no refresh_state either.")
+        elif acts[1] < acts[0]:
+            print(f"  PROBABLY YES -- no klog, but the refresh_state counter FELL "
+                  f"{acts[0]} -> {acts[1]}.")
+            print("  That marks a boot, so any TABLE write before it was rebuilt away.")
+            print("  (16-bit, so a wrap would look the same; check the values are not near 65535.)")
+        else:
+            print(f"  PROBABLY NO -- no klog, but the refresh_state counter rose "
+                  f"{acts[0]} -> {acts[1]} (+{acts[1] - acts[0]}), so same boot.")
+            print(f"  The drive also ran between the dumps, by {acts[1] - acts[0]} counts, so a")
+            print("  null result here is a real null and not an unlatched write.")
     elif ups[1] < ups[0]:
         print(f"  YES -- uptime fell {ups[0]:.0f} s -> {ups[1]:.0f} s.")
         print("  The installer rebuilt rt_t18/rt_t40/rt_t14 at boot, so any TABLE write before")
