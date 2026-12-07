@@ -120,6 +120,23 @@
 #     ./vtotal_bias_stage2.sh --after
 #     ./vtotal_bias_stage2.sh --diff
 #     ./vtotal_bias_stage2.sh --vrow14-off      the ONLY undo
+#
+# THE HEIGHT, WHICH IS WHAT OPEN GATE ACTUALLY NEEDS (Wave 53/54)
+#   --vrow14 works: V 3300 -> 3620 moved the drive, 41.708 ms -> 45.753 ms. But Wave 53 showed
+#   that lever is ISOLATED -- raising V moved nothing in any of 23 encoder and readout ranges --
+#   and the height is a separate field: e24 and e25 share height 2160 with different V. So more
+#   frame time does not buy more picture.
+#
+#     ./vtotal_bias_stage2.sh --vrow14-off      put the siblings back (level 64 insists)
+#     ./vtotal_bias_stage2.sh --vheight         e25 height 2160 -> 2560, V -> 3620
+#     (then 4K 24p -> HD 120p -> 4K 24p, recording in each)
+#     ./vtotal_bias_stage2.sh --after ; --diff
+#     ./vtotal_bias_stage2.sh --vheight-off     the ONLY undo
+#
+#   DO NOT EXPECT A TALLER RECORDING. 3840x2160 is asserted in six other places this does not
+#   write. The readout and the encoder will disagree. The question is whether the drive follows
+#   the height at all -- the same question V faced, and the answer decides whether open gate is a
+#   short list of fields or something else entirely.
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
@@ -274,6 +291,10 @@ case "${1-}" in
   --vrow14-dry) verify; STEP=vrow14;     MODE=--dry-run ;;
   --vrow14)     verify; STEP=vrow14;     MODE=--go ;;
   --vrow14-off)         STEP=vrow14_off; MODE=--go ;;
+  # Wave 54: the HEIGHT word of the 4K entry -- is it live, as V turned out to be?
+  --vheight-dry) verify; STEP=vheight;     MODE=--dry-run ;;
+  --vheight)     verify; STEP=vheight;     MODE=--go ;;
+  --vheight-off)         STEP=vheight_off; MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
 shift

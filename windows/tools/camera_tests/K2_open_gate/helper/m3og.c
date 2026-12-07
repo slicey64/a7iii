@@ -113,8 +113,8 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49 or 51 to 63"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 65)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63 or 64 to 65"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
@@ -128,6 +128,9 @@ typedef unsigned long long u64;
 #define VROW_ONLY (LEVEL == 46 || LEVEL == 47)
 /* Wave 50: 48 raises rt_t14's V for the live drive, 49 puts it back. Level 49 is the only undo. */
 #define VROW14_ONLY (LEVEL == 48 || LEVEL == 49)
+/* Wave 54: 64 raises the 4K entry's HEIGHT (and V with it), 65 puts both back. 64/65 rather than
+ * 50/51 because 51 to 63 are already test12 to test24. Level 65 is the only undo. */
+#define VHEIGHT_ONLY (LEVEL == 64 || LEVEL == 65)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
 #endif
@@ -837,6 +840,163 @@ static void write_level(int idok, const int st[N_BLOCKS])
     else if (!w) ps("NOTHING TO DO: the switch bit is already set\n");
     else ps("DONE: 0x00000001 bytes written in 0x00000001 runs, each read back\n");
 }
+#elif VHEIGHT_ONLY
+/* Wave 54: is rt_t14's HEIGHT word live, as its V word turned out to be?
+ *
+ * Wave 53 settled that the V lever is isolated: raising V moved nothing downstream, in any of 23
+ * encoder and readout ranges, so more frame time does not buy more picture. The height is a
+ * separate field and this asks the same question of it that Wave 51 answered for V.
+ *
+ * WHAT TO EXPECT, STATED HONESTLY. Not a taller recording. 3840 x 2160 is asserted in at least
+ * six more places -- enc_state_yc three times over, yc_mode_table, avc_row4, create_ch_23976 --
+ * and none of them will follow this write. The readout and the encoder will disagree. The point
+ * is liveness: whether the drive picks the height up at all, which is what decides if open gate
+ * is reachable by writing a short list of fields or needs something else entirely.
+ *
+ * THE INTERLOCK. Only e25 is touched, because e19 and e22 share its timing but not its geometry.
+ * Level 64 refuses unless e25 reads exactly (H 455, width 3840, height 2160) and its V is either
+ * the stock 3300 or the 3620 of Wave 51; and it refuses unless e19 and e22 are back at V 3300, so
+ * e25 is the only modified entry -- run vrow14_off first, as the refusal says. Both words are
+ * read back and a failure restores both.
+ */
+static void show_e25(const char *when)
+{
+    const u32 base = RT_T14_VA + T14_E_4K * T14_STRIDE;
+    static const struct { u32 off; const char *name; } f[4] = {
+        {T14_HMAX_OFF, " H"}, {T14_V_OFF, " V"},
+        {T14_W_OFF, " W"}, {T14_H2_OFF, " Ht"}};
+    ps("e25 ");
+    ps(when);
+    ps(":");
+    for (int i = 0; i < 4; i++) {
+        u8 w[4];
+        ps(f[i].name);
+        ps("=");
+        if (mem_rd(base + f[i].off - PHYS_DELTA, w, 4))
+            phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+        else
+            ps("????????");
+    }
+    nl();
+}
+
+static void show_drive(const char *when)
+{
+    u8 w[4];
+    ps("drive ");
+    ps(when);
+    ps(": H");
+    if (mem_rd(SGC1_VA + SGC1_H_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else
+        ps("????????");
+    ps(" V");
+    if (mem_rd(SGC1_VA + SGC1_V_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else
+        ps("????????");
+    nl();
+}
+
+static u32 rd32(u32 va, int *ok)
+{
+    u8 w[4];
+    if (!mem_rd(va - PHYS_DELTA, w, 4)) { *ok = 0; return 0; }
+    return (u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24;
+}
+
+static int wr32(u32 va, u32 v)
+{
+    u8 w[4], back[4];
+    w[0] = (u8)(v & 0xffu);
+    w[1] = (u8)((v >> 8) & 0xffu);
+    w[2] = (u8)((v >> 16) & 0xffu);
+    w[3] = (u8)((v >> 24) & 0xffu);
+    return mem_wr(va - PHYS_DELTA, w, 4) && mem_rd(va - PHYS_DELTA, back, 4)
+           && back[0] == w[0] && back[1] == w[1] && back[2] == w[2] && back[3] == w[3];
+}
+
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    const u32 base = RT_T14_VA + T14_E_4K * T14_STRIDE;
+#if LEVEL == 64
+    const u32 want_h = T14_HEIGHT_VALUE, want_v = T14_VALUE;
+#else
+    const u32 want_h = T14_STOCK_HEIGHT, want_v = T14_STOCK_V;
+#endif
+    u32 old_h, old_v;
+    int ok = 1;
+    (void)st;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    if (!idok) { ps("NOT DONE: av-cam identity not confirmed; nothing is written\n"); return; }
+
+    show_e25("before");
+    show_drive("before");
+
+    /* e19 and e22 share e25's timing but not its geometry, so they must be back at stock: then
+     * e25 is the only entry this experiment has changed. */
+    {
+        static const u32 sib[2] = {T14_E_A, T14_E_B};
+        for (int i = 0; i < 2; i++) {
+            u32 v = rd32(RT_T14_VA + sib[i] * T14_STRIDE + T14_V_OFF, &ok);
+            if (!ok) { ps("NOT DONE: a sibling entry could not be read\n"); return; }
+            if (v != T14_STOCK_V) {
+                ps("NOT DONE: t14["); phex(sib[i], 2); ps("] V reads "); phex(v, 8);
+                ps(" and not the stock "); phex(T14_STOCK_V, 8); nl();
+                ps("Run the vrow14_off step first, so only e25 is changed.\n");
+                return;
+            }
+        }
+    }
+
+    {
+        u32 h = rd32(base + T14_HMAX_OFF, &ok);
+        u32 w = rd32(base + T14_W_OFF, &ok);
+        old_h = rd32(base + T14_H2_OFF, &ok);
+        old_v = rd32(base + T14_V_OFF, &ok);
+        if (!ok) { ps("NOT DONE: e25 could not be read\n"); return; }
+        if (h != T14_STOCK_H || w != T14_STOCK_WIDTH) {
+            ps("NOT DONE: e25 reads H="); phex(h, 8); ps(" W="); phex(w, 8);
+            ps(" and not the 4K entry this level expects\n");
+            return;
+        }
+        if (old_v != T14_STOCK_V && old_v != T14_VALUE) {
+            ps("NOT DONE: e25 V reads "); phex(old_v, 8);
+            ps(", neither the stock value nor the one Wave 51 set\n");
+            return;
+        }
+        if (old_h != T14_STOCK_HEIGHT && old_h != T14_HEIGHT_VALUE) {
+            ps("NOT DONE: e25 height reads "); phex(old_h, 8);
+            ps(" and this level only acts on "); phex(T14_STOCK_HEIGHT, 8);
+            ps(" or "); phex(T14_HEIGHT_VALUE, 8); nl();
+            return;
+        }
+    }
+
+    if (old_h == want_h && old_v == want_v) {
+        ps("NOTHING TO DO: e25 already holds this level's values\n");
+        return;
+    }
+    if (!wr32(base + T14_H2_OFF, want_h)) {
+        wr32(base + T14_H2_OFF, old_h);
+        ps("NOT DONE: the height write or its read-back failed; it was put back\n");
+        show_e25("after the put-back");
+        return;
+    }
+    if (!wr32(base + T14_V_OFF, want_v)) {
+        wr32(base + T14_V_OFF, old_v);
+        wr32(base + T14_H2_OFF, old_h);
+        ps("NOT DONE: the V write or its read-back failed; both words were put back\n");
+        show_e25("after the put-back");
+        return;
+    }
+    show_e25("after");
+    show_drive("after");
+    ps("NOTE: expect the readout and the encoder to DISAGREE -- 3840x2160 is asserted in six\n"
+       "other places that this does not touch. The question is only whether the drive follows\n"
+       "the height at all. Force a mode change (4K 24p -> HD 120p -> 4K 24p) and dump.\n");
+    ps("DONE: 0x00000008 bytes written in 0x00000002 runs, each read back\n");
+}
 #elif VROW14_ONLY
 /* Wave 50: write rt_t14, the table that carries BOTH of the live drive's numbers.
  *
@@ -1370,6 +1530,10 @@ static const char *const LEVEL_NAME =
     "vrow14";
 #elif LEVEL == 49
     "vrow14_off";
+#elif LEVEL == 64
+    "vheight";
+#elif LEVEL == 65
+    "vheight_off";
 #else
     "putback";
 #endif

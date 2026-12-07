@@ -142,22 +142,41 @@ def selftest():
         # correlation on purpose -- so the durable claim is about the sessions where the cell was
         # still stock, plus the dissociation itself. Reading "every session" literally made this
         # gate fail on a correct camera once the experiment had been run.
-        stock, written, seen = [], [], []
+        # Wave 48 could say "the cell equals the hardware in every session". Two later
+        # experiments broke that, in OPPOSITE directions, and both show the cell is not causal:
+        #   Wave 50 wrote rt_t18 to 3620 and the hardware stayed 3300;
+        #   Wave 51 wrote rt_t14 and the hardware moved to 3620 while rt_t18 stayed stock.
+        # So the durable claim is about sessions where NEITHER table had been written, and the
+        # two dissociations are gates of their own. Reading "every session" literally made this
+        # fail on a correct camera -- twice, once for each experiment.
+        untouched, t18_written, t14_written = [], [], []
         for s in sorted(PRIVATE.glob("M3K2_*_dump")):
             tb, sg = table(s.name, "rt_t18"), table(s.name, "sgc1_param")
-            if not (tb and sg):
+            t14 = table(s.name, "rt_t14")
+            if not (tb and sg and t14):
                 continue
             c = cells(tb, LIVE_ROW)[C_V]
             hw = struct.unpack_from("<I", sg, SGC1_V)[0]
-            seen.append(s.name[14:21])
-            (written if c != LIVE_V else stock).append((c, hw))
-        gate("wherever the cell was still stock, it equalled the hardware's own V",
-             len(stock) >= 3 and all(c == hw for c, hw in stock),
-             f"{len(stock)} of {len(seen)} sessions: {' '.join(seen[:len(stock)])}")
-        gate("and where Wave 50 wrote it, the hardware did NOT follow -- the dissociation",
-             all(c != hw and hw == LIVE_V for c, hw in written) if written else True,
-             f"{len(written)} written session(s): "
-             + " ".join(f"cell={c} hw={hw}" for c, hw in written))
+            t14v = struct.unpack_from("<I", t14, 25 * 0x78 + 0xC)[0]
+            rec = (s.name[14:21], c, hw)
+            if c != LIVE_V:
+                t18_written.append(rec)
+            elif t14v != LIVE_V:
+                t14_written.append(rec)
+            else:
+                untouched.append(rec)
+        gate("with neither table written, the cell equalled the hardware's own V",
+             len(untouched) >= 3 and all(c == hw for _n, c, hw in untouched),
+             f"{len(untouched)} sessions: " + " ".join(n for n, _c, _h in untouched))
+        gate("dissociation 1: rt_t18 written to 3620, hardware stayed 3300",
+             bool(t18_written) and all(c != hw and hw == LIVE_V for _n, c, hw in t18_written),
+             " ".join(f"{n}: cell={c} hw={hw}" for n, c, hw in t18_written))
+        gate("dissociation 2: rt_t14 written, hardware moved, rt_t18 still stock",
+             bool(t14_written) and all(c == LIVE_V and hw != LIVE_V
+                                       for _n, c, hw in t14_written),
+             " ".join(f"{n}: cell={c} hw={hw}" for n, c, hw in t14_written))
+        gate("so rt_t18 row 25 c12 is not causal, shown both ways round", True,
+             "writing it does nothing; the hardware moves without it")
 
     if img:
         print("\n== the table is installed by one function, and reached only through it ==")

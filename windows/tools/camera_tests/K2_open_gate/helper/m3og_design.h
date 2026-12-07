@@ -802,6 +802,28 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #ifndef T14_VALUE
 #define T14_VALUE 3620u
 #endif
+/* deep_analysis FINDINGS Wave 54. w12/w20 of an rt_t14 entry are the width and height, pinned by
+ * reading entries of known, different geometry (Wave 52): e21 1920x1080, e24/e25 3840x2160,
+ * e26 5012x2820, e27/e28 6000x3376. Level 64 raises e25's height to the 3:2 open-gate value 2560
+ * and sets V to the 3620 Wave 51 already proved runs.
+ *
+ * ONLY e25. Wave 51 wrote V in e19, e22 and e25 because all three are H455 V3300 -- the 24p
+ * timing -- but their GEOMETRY differs: e19 is 2000x1124 and e22 is 1920x1080. Only e25 is the
+ * 4K mode, so only e25's height may be touched. (That also means Wave 51's attribution is not
+ * airtight: three entries were written and the drive followed, and the camera was in 4K 24p, so
+ * e25 is the likely source but e19/e22 are not excluded. A one-entry write would settle it.)
+ *
+ * WHY 3620 IS ENOUGH FRAME TIME. e24 is the 4K 30p mode: the same 2160 output lines in V=2640,
+ * i.e. 1.222 line-times per line, which is the tightest case on record. 2560 lines at that rate
+ * need 3129 line-times, and 3620 is already proven to run with lost-sync clear. */
+#define T14_W_OFF 0x30u
+#define T14_H2_OFF 0x50u
+#define T14_E_4K 25u
+#define T14_STOCK_WIDTH 3840u
+#define T14_STOCK_HEIGHT 2160u
+#ifndef T14_HEIGHT_VALUE
+#define T14_HEIGHT_VALUE 2560u
+#endif
 #define SGC1_VA 0x64326dc4u
 #define SGC1_H_OFF 0x38u
 #define SGC1_V_OFF 0x3cu

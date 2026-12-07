@@ -94,14 +94,23 @@ def selftest():
          len(stock) >= 3 and len(stock) + len(written) == len(sess),
          f"{len(stock)} stock, {len(written)} written: "
          + " ".join(w[14:21] for w in written))
-    agree = []
+    # Of the sessions where rt_t18 is stock, one -- the Wave 51 session -- has the hardware at
+    # 3620 because rt_t14 was written instead. So the claim holds only where rt_t14 is ALSO
+    # stock; see wave48's two dissociation gates.
+    agree, excl = [], []
     for s in stock:
-        sg = table(s, "sgc1_param")
-        if sg:
-            agree.append(struct.unpack_from("<I", sg, 0x3C)[0]
-                         == cells(table(s, "rt_t18"), LIVE_ROW)[C12])
-    gate("and in those, the hardware's own V equals that cell every time",
+        sg, t14 = table(s, "sgc1_param"), table(s, "rt_t14")
+        if not (sg and t14):
+            continue
+        if struct.unpack_from("<I", t14, 25 * 0x78 + 0xC)[0] != STOCK_V:
+            excl.append(s[14:21])
+            continue
+        agree.append(struct.unpack_from("<I", sg, 0x3C)[0]
+                     == cells(table(s, "rt_t18"), LIVE_ROW)[C12])
+    gate("and where rt_t14 is stock too, the hardware's V equals that cell every time",
          bool(agree) and all(agree), f"{sum(agree)} of {len(agree)}")
+    gate("the excluded session is the one where rt_t14 was written instead",
+         len(excl) == 1, " ".join(excl) or "none excluded")
 
     print("\n== the two new libraries ==")
     for n, want in LIB.items():

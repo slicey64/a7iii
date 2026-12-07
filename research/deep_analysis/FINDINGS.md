@@ -6571,3 +6571,80 @@ assertions. Two orders of business, in this order:
    rise, with an exact inverse as the undo.
 2. **How far can V go?** Free to ask alongside, and it bounds what any height change can cost in
    frame time. `lost sync seen: no` at 3620 says there is headroom; nobody has measured the edge.
+
+### Wave 54 (2026-12-07): levels 64/65 — is rt_t14's HEIGHT word live?
+
+`w3` drives the hardware (Wave 51) and that lever is isolated (Wave 53), so the next question is
+`w20`, the height, which is what open gate actually needs. Two new levels:
+
+| level | step | what it writes |
+|---|---|---|
+| 64 | `vheight` | `rt_t14` **e25 only**: height `2160 → 2560`, V `→ 3620` |
+| 65 | `vheight_off` | height `→ 2160`, V `→ 3300` — the **only** undo |
+
+Two corrections to the obvious design, both from reading the table rather than assuming:
+
+- **Only e25.** Wave 51 wrote V in e19, e22 *and* e25 because all three are `H455 V3300` — the 24p
+  timing — but their **geometry differs**: e19 is `2000x1124`, e22 is `1920x1080`. Writing their
+  height would change unrelated modes. (This also means Wave 51's attribution is not airtight:
+  three entries were written and the drive followed, and the camera was in 4K 24p, so e25 is the
+  likely source but e19/e22 are not excluded. A one-entry write would settle it.)
+- **64/65, not 50/51.** Levels 51–63 are already `test12`–`test24`.
+
+And one deduction fixes the V to pair with it. **e24 is the 4K 30p mode** — the same 2160 output
+lines in `V=2640`, i.e. **1.222 line-times per output line, the tightest case on record.** 2560
+lines at that rate need 3129, so the 3620 Wave 51 proved runs is ample. The frame time was deduced,
+not guessed.
+
+**The level says plainly, in its own result, what not to expect:**
+
+> `NOTE: expect the readout and the encoder to DISAGREE -- 3840x2160 is asserted in six other`
+> `places that this does not touch. The question is only whether the drive follows the height at`
+> `all.`
+
+The interlock refuses unless e25 reads `(H455, W3840, Ht2160)` with V either 3300 or 3620, *and*
+unless e19/e22 are back at V3300 so e25 is the only modified entry. Width is read as a check and
+never written. Both words are read back; a failure restores both.
+
+`research/deep_analysis/scripts/wave54.py`, **35 gates, all passing**, including that each offset
+equals `4 ×` the word index Wave 52 pinned, that the siblings really are 2000x1124 and 1920x1080,
+the line-time deduction, and the warning text present in the built bytes.
+
+#### The same stale gate, twice more — and it is now a better gate
+
+`wave48` and `wave49` both failed again on "the cell equalled the hardware's V in every session".
+The cause is the **opposite** of last time: Wave 51 wrote `rt_t14`, so the hardware moved to 3620
+while `rt_t18` sat at its stock 3300. So that claim has now been broken in both directions, and
+both breaks say the same thing:
+
+| | rt_t18 c12 | hardware V | |
+|---|---|---|---|
+| 9 sessions, neither table written | 3300 | 3300 | equal |
+| `162213Z`, `162458Z` — rt_t18 written | **3620** | 3300 | **writing it does nothing** |
+| `163533Z` — rt_t14 written | 3300 | **3620** | **the hardware moves without it** |
+
+`wave48` now carries those as two named dissociation gates instead of one brittle universal, which
+is a stronger statement than the correlation it replaced: `rt_t18` row 25 c12 is not causal, shown
+both ways round. This is the third time a gate of mine has failed because it asserted "in every
+session" about a quantity an experiment was about to change on purpose; the pattern is worth
+naming, and the fix is always to state which sessions the claim is about.
+
+All green: `wave40` 47/0, `wave45` 25/0, `wave47` 16/0, `wave48` 32/0, `wave49` 34/0, `wave50`
+28/0, `wave51` 22/0, `wave52` 29/0, `wave53` 15/0, `wave54` 35/0, `m3og.py` 0 failed, plus
+`rt_table`, `diff_dump`, `extract_result`, `test_partial_answer`.
+
+#### The run
+
+```
+./linux/vtotal_bias_stage2.sh --vrow14-off --firmware-shown 4.04   # level 64 insists
+./linux/vtotal_bias_stage2.sh --vheight    --firmware-shown 4.04
+  (then 4K 24p -> HD 120p -> 4K 24p, recording in each)
+./linux/vtotal_bias_stage2.sh --after      --firmware-shown 4.04
+./linux/vtotal_bias_stage2.sh --diff
+```
+
+What to read: **`sgc1_param +0x3c` should go to 3620 as before — that is the control.** The new
+question is whether anything reflects 2560: a changed byte in `dfe_img0`/`dfe_img1`, `size_rt_ntsc`,
+`enc_state_yc`, or a new value in `sgc1_param`'s untouched fields. Wave 53 established that a V
+change alone moves **nothing** in 23 ranges, so any downstream movement at all is attributable to
+the height.

@@ -306,6 +306,21 @@ STEPS = {
                "clear it (Wave 47) (deep_analysis FINDINGS Wave 50)"),
     "vrow14_off": ("libJit_m3og_vrow14_off.so", "ac25af0d4ab541bea404ce87113c3b43405e29ed9641cac80c6ec677e57c2b52", True,
                    "RT_T14 V OFF: puts V back to 3300 in rt_t14 entries 19, 22 and 25. The undo for vrow14"),
+    "vheight": ("libJit_m3og_vheight.so", "414b821b582df85ef4ca0e50ba06688c3de12860cc7dddeab96096035d136e9a", True,
+                "RT_T14 HEIGHT ON: raises the 4K entry's HEIGHT from 2160 to 2560 -- the 3:2 "
+                "open-gate value, which pin_param_table already carries -- and sets its V to the "
+                "3620 Wave 51 proved runs. Two 32-bit words of rt_t14 entry 25 only: +0x50 (height) "
+                "and +0xc (V). e19 and e22 share e25's 455x3300 timing but NOT its geometry (they "
+                "are 2000x1124 and 1920x1080), so only e25 may be touched. DO NOT EXPECT A TALLER "
+                "RECORDING: 3840x2160 is asserted in six other places this does not write -- "
+                "enc_state_yc three times, yc_mode_table, avc_row4, create_ch_23976 -- so the "
+                "readout and the encoder will disagree. The question is whether the drive follows "
+                "the height at all, as it followed V. REFUSES unless e25 reads (H455, W3840, "
+                "Ht2160) with V either 3300 or 3620, and unless e19/e22 are back at V3300 -- run "
+                "vrow14_off first. Undo with vheight_off, the only undo "
+                "(deep_analysis FINDINGS Wave 54)"),
+    "vheight_off": ("libJit_m3og_vheight_off.so", "bc1f76ea7b56a83cb6bd40ad69353fa6730194f06cc67efafc5de2bc98c73999", True,
+                    "RT_T14 HEIGHT OFF: puts rt_t14 entry 25 back to height 2160 and V 3300. The undo for vheight"),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -847,6 +862,26 @@ def canned_result(step, state):
         else:
             lines.append("NOTHING TO DO: rt_t14 already holds this level's values")
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vheight", "vheight_off"):
+        # Levels 64/65, mirroring write_level() for a camera whose e25 is stock and whose
+        # siblings are back at V3300 (which level 64 insists on).
+        lines.append("== write level " + ("40" if step == "vheight" else "41"))
+        e25 = lambda w, v, ht: ("e25 %s: H=0x000001c7 V=0x%08x W=0x00000f00 Ht=0x%08x"  # noqa: E731
+                                % (w, v, ht))
+        drv = lambda w, v: "drive %s: H0x000001c7 V0x%08x" % (w, v)                     # noqa: E731
+        lines += [e25("before", 3300, 2160), drv("before", 3300)]
+        if step == "vheight":
+            lines += [e25("after", 3620, 2560), drv("after", 3300)]
+            lines.append("NOTE: expect the readout and the encoder to DISAGREE -- 3840x2160 is "
+                         "asserted in six")
+            lines.append("other places that this does not touch. The question is only whether the "
+                         "drive follows")
+            lines.append("the height at all. Force a mode change (4K 24p -> HD 120p -> 4K 24p) "
+                         "and dump.")
+            lines.append("DONE: 0x00000008 bytes written in 0x00000002 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: e25 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
     elif step in ("norestart", "nocheck", "dfelog"):
         bit = {"norestart": 0x40, "nocheck": 0x02, "dfelog": 0x100}[step]
         lines.append("NOTHING TO DO: the switch bit is already set" if guard & bit
@@ -1115,7 +1150,8 @@ def selftest():
               k2.get("result_found") == RESULT_PATHS[0].decode() and "/tmp_network/m3og_result.txt" not in sim.fs and ends_cleanly(s, sim))
         want = {"dump": None, "putback": "NOTHING TO DO", "vtbias_off": "NOTHING TO DO",
                 "vrow_off": "NOTHING TO DO",
-                "vrow14_off": "NOTHING TO DO"}.get(step, "DONE")
+                "vrow14_off": "NOTHING TO DO",
+                "vheight_off": "NOTHING TO DO"}.get(step, "DONE")
         check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
     sim = make_sim(files=files, emulate=emulator())
