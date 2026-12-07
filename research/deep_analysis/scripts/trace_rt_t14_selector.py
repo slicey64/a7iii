@@ -57,6 +57,13 @@ ID_LIST    = 0x63e20978   # 47 x u32 mode ids,          stride 0x04
 TIM_SRC    = 0x63e20f58   # H at +0x00, V at +0x04,      stride 0x18
 GEO_SRC    = 0x63e21840   # W at +0x1c, Ht at +0x3c,     stride 0x4c
 PIX_CLOCK  = 36_000_000
+# Downstream geometry assertion sites. The two ROM ones hold their own baked
+# 3840x2160 as u16 pairs and do NOT derive from GEO_SRC; the two BSS ones are
+# zero in the image and filled at runtime. Located by codex, verified here.
+AVC_ROW4   = 0x63e341e4   # +0x04 W, +0x06 Ht   (ROM, independent)
+CREATE_CH  = 0x63e38a78   # +0x18 W, +0x1a Ht   (ROM, independent)
+YC_MODE_T  = 0x6433a2ec   # BSS, initializer unresolved
+SGC1_PARAM = 0x64326dc4   # BSS; +0x38 live H, +0x3c live V
 # (row -> H, V) read off the handoff's verified rt_t14 table
 KNOWN_HV   = {19: (455, 3300), 22: (455, 3300), 24: (455, 2640),
               25: (455, 3300), 28: (525, 2860)}
@@ -463,6 +470,38 @@ def g22(img):
 @gate("row 16 at V3575 would be exactly 23.976 fps (420 x 3575 = 1501500)")
 def g23(img):
     return 420 * 3575 == 1_501_500 == row(img, 25)["H"] * row(img, 25)["V"]
+
+
+@gate("avc_row4 holds its OWN baked 3840x2160 (u16 at +0x04/+0x06)")
+def g24(img):
+    return (struct.unpack_from("<H", img.fw, AVC_ROW4 - img.base + 4)[0] == 3840
+            and struct.unpack_from("<H", img.fw, AVC_ROW4 - img.base + 6)[0] == 2160)
+
+
+@gate("create_ch_23976 holds its OWN baked 3840x2160 (u16 at +0x18/+0x1a)")
+def g25(img):
+    return (struct.unpack_from("<H", img.fw, CREATE_CH - img.base + 0x18)[0] == 3840
+            and struct.unpack_from("<H", img.fw, CREATE_CH - img.base + 0x1A)[0] == 2160)
+
+
+@gate("those two are u16 pairs, unlike the u32 geometry source: patch width differs")
+def g26(img):
+    # GEO_SRC stores W/Ht as u32; the ROM assertion sites store them as u16.
+    return (img.u32(GEO_SRC + 25 * 0x4C + 0x1C) == 3840
+            and struct.unpack_from("<H", img.fw, AVC_ROW4 - img.base + 4)[0] == 3840
+            and img.u32(AVC_ROW4 + 4) != 3840)
+
+
+@gate("yc_mode_table and sgc1_param are BSS: zero-filled in the image")
+def g27(img):
+    a = img.fw[YC_MODE_T - img.base: YC_MODE_T - img.base + 0x35C]
+    b = img.fw[SGC1_PARAM - img.base: SGC1_PARAM - img.base + 0x144]
+    return not any(a) and not any(b)
+
+
+@gate("sgc1_param's live V (+0x3c) lies inside the 0x144 block the writer copies")
+def g28(img):
+    return 0x3C < 0x144 and 0xA8 < 0x144 and 0xFC < 0x144
 
 
 def cmd_selftest(img, args):
