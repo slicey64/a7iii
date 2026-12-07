@@ -461,7 +461,19 @@ def steps(session, camera, step, lib, out):
         if not rec.get("gone"):
             raise c.StopTest("the old library could not be deleted (%s); nothing was written" % rec)
     for k, path in enumerate(RESULT_PATHS):
-        there, old = read(camera, path)
+        # A stalled read of an OLD result must not end the run. 2026-12-07: a 32329-byte answer
+        # from an earlier stalled step was still on the camera, this read stalled on it, and the
+        # step died here -- before sending its library, and without deleting the file, so the
+        # next run tripped over it too. The channel recovers from a stall (the unmount that
+        # followed answered 0), so save whatever arrived, delete the file, and carry on.
+        try:
+            there, old = read(camera, path)
+        except c.StopTest as exc:
+            if getattr(exc, "partial", None) is None:
+                raise
+            there, old = True, exc.partial
+            session.say("Reading the earlier result file stalled; %d bytes of it arrived and the "
+                        "file is deleted anyway so the step can go on" % len(old))
         if there:
             session.save_bytes("old_result_%d.txt" % k, old)
             session.say("An earlier result file was still on the camera (%d bytes): saved as old_result_%d.txt, deleting it" % (len(old), k))

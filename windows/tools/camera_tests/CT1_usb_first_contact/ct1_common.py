@@ -170,6 +170,11 @@ class Session:
         if exc is None:
             self.finish("completed")
             return False
+        partial = getattr(exc, "partial", None)
+        if partial:
+            self.save_bytes("partial_answer.txt", partial)
+            self.say("The answer arrived incomplete; its %d bytes are saved as partial_answer.txt"
+                     % len(partial))
         status = "stopped" if isinstance(exc, StopTest) else "failed"
         self.finish(status, exc_detail(exc))
         return isinstance(exc, StopTest)        # a stop rule is a clean end, not a crash
@@ -438,6 +443,19 @@ def read_service_answer(driver, sequence, log=None):
             raise StopTest("service answer header is %d bytes, expected %d" % (len(raw), SENSER_HEADER_SIZE))
         return struct.unpack(SENSER_HEADER, raw)
 
+    def stalled(out, total):
+        """The partial answer rides on the exception so the session can save it.
+
+        A stalled read is not recoverable -- libusb has cancelled the transfer and whatever the
+        camera put on the wire for that chunk is gone -- but the bytes already in hand are not
+        worthless. The result file is text, and 2026-12-07 cost three runs in a row to this:
+        a 32329-byte vtbias answer that arrived 4096 bytes short was thrown away whole, taking
+        the measurement with it. Now it is written to the session folder as partial_answer.txt.
+        """
+        exc = StopTest("service answer stalled at %d of %d bytes" % (len(out), total))
+        exc.partial = bytes(out)
+        return exc
+
     out = bytearray()
     total = None
     while True:
@@ -462,14 +480,16 @@ def read_service_answer(driver, sequence, log=None):
                     raise
                 empty += 1
                 if log:
-                    log("service_read_stall", got=len(out) + got, total=total, stall=empty)
+                    log("service_read_stall", got=len(out), total=total, stall=empty)
                 if empty > 4:
-                    raise StopTest("service answer stalled at %d of %d bytes" % (len(out) + got, total))
+                    raise stalled(out, total)
                 continue
             if not chunk:
                 empty += 1
+                if log:
+                    log("service_read_stall", got=len(out), total=total, stall=empty)
                 if empty > 4:
-                    raise StopTest("service answer stalled at %d of %d bytes" % (len(out) + got, total))
+                    raise stalled(out, total)
                 continue
             if len(chunk) > want:
                 raise StopTest("service answer overran its part by %d bytes" % (len(chunk) - want))

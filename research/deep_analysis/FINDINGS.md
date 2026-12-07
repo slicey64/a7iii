@@ -5626,3 +5626,66 @@ geometry, and folds `rt_table.py`'s gates into its `--selftest`. `vtotal_bias_st
 So the pending camera run is unchanged, and begins from whatever state the camera is in now: a
 power cycle since then would have cleared the write, and `--write` reports the before-state either
 way.
+
+### Wave 42 (2026-12-07): three runs lost to one bug in the reader, and the stale file it left behind
+
+Three camera runs in a row produced nothing, and the cause is in our own code, not the camera.
+
+| Session | Step | Outcome |
+|---|---|---|
+| `150015Z_vtbias` | vtbias | library sent and loaded (`write_status 0`, `libJit.so` deleted), then `stalled at 58514 of 32329 bytes` |
+| `150222Z_dump` | dump | USB timeout during authentication — the known flake, nothing sent |
+| `150233Z_dump` | dump | mounted, known-answer read passed, then `stalled at 56466 of 32329 bytes` — and **`library_sent: false`** |
+
+**What actually happened in `150015`.** The helper ran and wrote a 32329-byte result. The camera
+sent it; the host's first 4096-byte read timed out after 15 s and libusb cancelled that transfer,
+so the chunk was lost. The remaining 28233 bytes arrived in seven reads. The part was then 4096
+bytes short, so the loop asked five more times, each timing out, and gave up. **`read_service_answer`
+then threw those 28233 bytes away** — the session folder has a manifest and a transcript and no
+result. So we do not know whether the write landed or the interlock refused, even though the
+helper certainly ran.
+
+**And `56466 of 32329` was never the camera over-sending.** The arithmetic in the message was
+wrong: `len(out) + got` double-counts, because `out` already holds the current part. The real
+numbers are **28233 of 32329** in `150233` and **29257 of 32329** in `150015`. The printed figure
+being nearly twice the declared total is what made this look like a camera fault.
+
+**Why the third run never even sent its library.** `150015` left its 32329-byte result on the
+camera at `../../tmp_network/m3og_result.txt`. `m3og.steps()` opens with a pre-flight that reads
+any stale result, saves it, and deletes it — but the read raised from inside `read()` **before**
+the save and the delete. So the step died in the pre-flight, the file stayed, and the next run was
+set up to trip over the same file again. One lost chunk in `150015` was enough to block every
+run after it.
+
+#### Three fixes, with gates
+
+1. **A stalled read no longer discards what arrived.** The partial bytes ride on the `StopTest` as
+   `.partial`, and `Session.__exit__` writes them to the session folder as `partial_answer.txt`.
+   A stalled read genuinely cannot be resumed — the cancelled transfer's bytes are gone — but a
+   32329-byte text answer that is 4096 bytes short is still most of a measurement.
+2. **The message now reports the honest count.** `len(out)`, not `len(out) + got`.
+3. **A stalled read of a *stale* result no longer ends the run.** The pre-flight catches it, saves
+   whatever arrived as `old_result_0.txt`, deletes the file anyway, and goes on to send its
+   library. The channel is known to survive a stall: in `150233` the `JIRITSU_MOUNT` unmount
+   issued right after the five timeouts answered `00000000` on the expected sequence.
+
+`linux/test_partial_answer.py`, 8 gates, all passing. It drives the real `read_service_answer`
+with a fake driver that loses chunk 0 of a 32329-byte body — the exact 2026-12-07 shape — and
+gates the honest `28233 of 32329`, the absence of the double-counted `56466`, the partial bytes on
+the exception and in `partial_answer.txt`, that a stop rule is still a clean end, a negative
+control that a completed stage saves no partial, and a positive control that a whole answer still
+arrives whole. The eighth gate drives the real `m3og.steps()` with a stalling read of the stale
+result path and requires `library_sent is True`, the file deleted, `old_result_0.txt` saved, and
+`Checks passed` said — all four of which fail before the fix.
+
+`m3og.py --selftest`: 0 failed, unchanged. `wave40.py selftest`: 44 passed, 0 failed.
+`vtotal_bias_stage2.sh` now runs the salvage gates in `verify()`, before every camera step.
+
+#### What is recoverable on the camera right now
+
+`150015`'s 32329-byte result should **still be** at `../../tmp_network/m3og_result.txt`:
+`150233` raised before deleting it, and that path is a RAM tmpfs, so its survival also means the
+camera has not been restarted since. With the pre-flight fix, the next step of any kind will read
+it, save it as `old_result_0.txt` and delete it — recovering `150015`'s measurement, including
+whether the bias write landed. If the camera has been power-cycled since, the file is gone and so
+is the write, and the sequence starts again from `--write`.

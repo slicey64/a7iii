@@ -100,6 +100,11 @@ verify() {
   FW="$FW" python3 -I -B "$SCRIPTS/wave40.py" selftest | tail -3
   FW="$FW" python3 -I -B "$SCRIPTS/wave40.py" selftest \
     | grep -q "SELFTEST PASS" || { echo "design verification FAILED; not running" >&2; exit 1; }
+  # The reader's salvage path, which decides whether a stalled answer costs you the whole run.
+  echo "== verifying the partial-answer salvage (reader + pre-flight) =="
+  python3 -B "$HERE/test_partial_answer.py" | tail -2
+  python3 -B "$HERE/test_partial_answer.py" \
+    | grep -q "SELFTEST PASS" || { echo "salvage gates FAILED; not running" >&2; exit 1; }
 }
 
 # The delta between the two most recent dump sessions that carry the bias object.
