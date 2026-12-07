@@ -6103,3 +6103,79 @@ given a chance to act.
 It also raises the standing of the `0x63bb5546` lead (`strh.w r2,[r4,#0x74]`, 4096 as data): a
 value that lives in a resumed RAM image is reachable by the same kind of write, and unlike an
 instruction immediate the camera has no reason to restore it.
+
+### Wave 48 (2026-12-07): the fourth null retires the bias, and the live VTOTAL turns out to be a table cell
+
+Wave 47 predicted that forcing a genuine drive reconfiguration would give the Wave 38 bias its
+first honest chance. The operator did it — **4K 24p → HD 120p → 4K 24p**, bias live at 320
+throughout — and this is the run that settles it.
+
+**The reconfiguration really happened.** The encoder is left configured for `1920x1080 @ 120fps`,
+and 120 fps cannot be served by a 41.708 ms frame. The sensor drive must have been torn down and
+rebuilt, twice. (`dfe_last_mode`, `mov_mode_info` and `yc_mode_table` are byte-identical to the
+previous session, which is exactly right: the camera ended in the mode it started in. Only
+`enc_state_yc` moved, by 41 bytes.)
+
+**And the drive came back to exactly stock.** `sgc1_param` `455 x 3300`; not one cell of
+`rt_t18`/`rt_t40` changed, in any of the 47 rows. That is the **fourth** null, and the first that
+cannot be explained by "nothing recomputed VTOTAL" — because something demonstrably did.
+
+So the Wave 38 lever is retired. The bias at `0x643451a8` is written, read back, persistent across
+boots, and has now survived a real reconfiguration without moving the drive by one line.
+
+#### Where the live VTOTAL actually is
+
+The same dump answers it. In **both** `rt_t18` and `rt_t40`, row 25:
+
+```
+c8 = 3299      c12 = 3300      c13 = 3300
+sgc1_param +0x3c (the camera's own V) = 3300
+```
+
+and the shape holds across the whole table: **`c8 = V-1`, `c12 = c13 = V`** in 37 of 47 rows, with
+four rows (5, 6, 13, 14) using `V-3` and rows 41–46 unused and *marked* as such (`c8 = 0xffff`,
+`c12 = 0`). The distinct V values read exactly like a sensor-drive table — 190, 260, 286, 340, 357,
+462, 572, 660, 715, 1144, 1320, 1430, 1630, 1650, 2250, 2640, 2730, 2860, 3300 — and **V = 3300
+occurs exactly once in all 47 rows, at row 25.** Row 24 is 2640 and row 26 is 2730, each with its
+own `V-1` in c8.
+
+The gate that matters most: **in every one of the nine dump sessions that carry both ranges —
+spanning 2026-12-04 and 2026-12-07, four different boots — `rt_t18` row 25 c12 equals the
+hardware's own V.** The table cell tracks the hardware without exception.
+
+This is a lever that does not involve the generator, the four-way dispatch, the guard byte or the
+descriptor at all. Wave 39's "VTOTAL slots" were column **2** of rows 8–17 and 28, holding 3734 —
+a different column of different rows, never the live drive. Wave 41 said as much; this run names
+the cell that is.
+
+#### The tables are installed by one function
+
+Each table has **exactly one** aligned pointer in the whole image, and it is a GOT slot:
+`rt_t18` → `*0x647594cc`, `rt_t40` → `*0x64756150`, `rt_t14` → `*0x64758200`. All three slots are
+loaded by **the same function, `0x637b2dc0`**, at `0x637b2dec`/`0x637b2df4`/`0x637b2e30`. It is a
+function start, it passes `movs r1, #0x2f` = **47, the row count**, it builds a 13-slot stack
+argument list of pointers with the tables among them, and calls `0x637b4a2c` once. So it is the
+table *installer*, run during initialisation — which fits Wave 47's picture exactly: installed once
+on a cold init that this camera, booting by resume, may never perform again.
+
+It also has `mov.w r7, #0x1000` at `0x637b2e64` — a third 4096, in the installer.
+
+`research/deep_analysis/scripts/wave48.py`, **29 gates, all passing.**
+
+#### The next lever, and why it is a better one
+
+Write `rt_t18` and `rt_t40` row 25 directly: `c12`/`c13` at `+0x52c`/`+0x52e` and `c8` at `+0x524`.
+Same mechanism the kit already uses for the bias — a small write with a read-back and an interlock —
+but aimed at the value the hardware has provably followed in nine sessions across four boots,
+instead of at an addend feeding a generator that may never run.
+
+The honest uncertainty: these tables may be read **only** when a mode is entered, and the write
+would then need a mode change after it to take effect — which Wave 48 has just shown the operator
+can force on demand. That makes the experiment a clean one: write the cells, force 4K 24p → HD 120p
+→ 4K 24p, dump, and read `sgc1_param +0x3c`. If it moves off 3300, open gate has its lever.
+
+Design notes for that level: write **three** halfwords per table (`c8`, `c12`, `c13`), in **both**
+tables, since they agree byte for byte on the live row and it is not yet known which the runtime
+reads; keep `c8 = c12 - 1`; refuse unless the cells still read exactly `3299/3300/3300`, so the
+step cannot fire twice or on an unexpected state; and provide the exact inverse as the undo, since
+Wave 47 established that a restart will not do it.
