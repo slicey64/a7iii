@@ -329,6 +329,14 @@ STEPS = {
              "RT_T14 e22 V ON: changes only entry 22 V from 3300 to 3620. e19 and e25 must be stock; e25 height must be 2160; rt_t18/rt_t40 row 25 must be stock; all eight VTOTAL-bias bytes must be zero. Use after ve19_off if the e19 trial leaves the drive at V3300. Cycle 4K 24p -> HD 120p -> 4K 24p and dump. Undo with ve22_off."),
     "ve22_off": ("libJit_m3og_ve22_off.so", "462ec0d3da15badb12cc200cc5056eab26064ceb612273e06c86103326b2ca05", True,
                  "RT_T14 e22 V OFF: restores only entry 22 V to 3300. The undo for ve22."),
+    "ve19h": ("libJit_m3og_ve19h.so", "a6e4bb0769acabe8cdd162029cf1b57dd52647f4a2cac9839b0bf0343482017d", True,
+              "RT_T14 e19 H liveness ON: changes only w2 at 0x642008f0 from 455 to 456. Requires e19 exactly H455/V3300/2000x1124, e22 and e25 stock (e25 height 2160), rt_t18/rt_t40 row 25 stock, and all eight VTOTAL-bias bytes zero. The live H readout is sgc1_param +0x38. This is a liveness probe; it does not promise a taller recording. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19h_off."),
+    "ve19h_off": ("libJit_m3og_ve19h_off.so", "378db6db0526749568e2de1a398fce927df2b819871fa18c56d53a0af7f279c8", True,
+                  "RT_T14 e19 H liveness OFF: restores only w2 at 0x642008f0 from 456 to 455, and requires the written state plus the same stock sibling-table and zero-bias interlocks. Do not promise a taller recording; the experiment tests e19 field liveness only. The undo for ve19h."),
+    "ve19ht": ("libJit_m3og_ve19ht.so", "b111be8903b9e8120176fd26c211caeffab2919ed41b9cedf375db87c7c9cb3a", True,
+               "RT_T14 e19 height liveness ON: changes w20 1124 -> 1332 and w3 V 3300 -> 3911, two 32-bit words at 0x64200938 and 0x642008f4. Requires e19 exactly H455/V3300/2000x1124, e22 and e25 stock (e25 height 2160), rt_t18/rt_t40 row 25 stock, and all eight VTOTAL-bias bytes zero. Refuses if e19 H=456 from ve19h; run ve19h_off first. This asks whether e19's height is live; it does not promise a taller recording, because output geometry is asserted elsewhere, including baked ROM u16 heights. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19ht_off."),
+    "ve19ht_off": ("libJit_m3og_ve19ht_off.so", "6e9f687fffe51f357be47303f85da43a195aff1565ab8b7cbdae37863e62e3fd", True,
+                   "RT_T14 e19 height liveness OFF: restores only w20 to 1124 and w3 V to 3300, and requires the written state plus the same stock sibling-table and zero-bias interlocks. Do not promise a taller recording; the experiment tests e19 field liveness only. The undo for ve19ht."),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -890,6 +898,48 @@ def canned_result(step, state):
         else:
             lines.append("NOTHING TO DO: e25 already holds this level's values")
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19h", "ve19h_off"):
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        lines.append("== write level %02x" % (70 if step == "ve19h" else 71))
+        lines += ["t14[13] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(2000), hx(1124)),
+                  "t14[16] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(1920), hx(1080)),
+                  "t14[19] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(3840), hx(2160)),
+                  "drive before: H000001c7 V00000ce4",
+                  "WARNING: do not promise a taller recording. Output geometry is asserted in at least six other",
+                  "places this level does not write, including baked ROM u16 heights at avc_row4 0x63e341ea",
+                  "and create_ch_23976 0x63e38a92; the rt_t14 source height word is u32. This level tests e19",
+                  "field liveness only."]
+        if step == "ve19h":
+            lines += ["t14[13] after: H%s V%s W%s Ht%s" % (hx(456), hx(3300), hx(2000), hx(1124)),
+                      "drive after: H000001c7 V00000ce4",
+                      "NOTE: only e19 H changed 455 -> 456. Force 4K 24p -> HD 120p -> 4K 24p, recording",
+                      "in each, then dump sgc1_param +0x38/+0x3c. This does not promise a taller recording.",
+                      "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+        else:
+            lines.append("NOTHING TO DO: e19 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19ht", "ve19ht_off"):
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        lines.append("== write level %02x" % (72 if step == "ve19ht" else 73))
+        lines += ["t14[13] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(2000), hx(1124)),
+                  "t14[16] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(1920), hx(1080)),
+                  "t14[19] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(3840), hx(2160)),
+                  "drive before: H000001c7 V00000ce4",
+                  "WARNING: do not promise a taller recording. Output geometry is asserted in at least six other",
+                  "places this level does not write, including baked ROM u16 heights at avc_row4 0x63e341ea",
+                  "and create_ch_23976 0x63e38a92; the rt_t14 source height word is u32. This level tests e19",
+                  "field liveness only."]
+        if step == "ve19ht":
+            lines += ["t14[13] after: H%s V%s W%s Ht%s" % (hx(455), hx(3911), hx(2000), hx(1332)),
+                      "drive after: H000001c7 V00000ce4",
+                      "NOTE: e19 height/V liveness only; do not promise a taller recording. Geometry is also",
+                      "asserted elsewhere, including baked ROM u16 heights at avc_row4 0x63e341ea and",
+                      "create_ch_23976 0x63e38a92. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then",
+                      "dump. Height=1332 is a 3:2 hypothesis, not proof of recorded output geometry.",
+                      "DONE: 0x00000008 bytes written in 0x00000002 runs, each read back"]
+        else:
+            lines.append("NOTHING TO DO: e19 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
     elif step in ("ve19", "ve19_off", "ve22", "ve22_off"):
         # Levels 66-69, mirroring the single-word rt_t14 experiments. The model camera is stock,
         # so the on levels write exactly one V word and the off levels are no-ops.
@@ -1180,9 +1230,32 @@ def selftest():
                 "vrow_off": "NOTHING TO DO",
                 "vrow14_off": "NOTHING TO DO",
                 "vheight_off": "NOTHING TO DO", "ve19_off": "NOTHING TO DO",
-                "ve22_off": "NOTHING TO DO"}.get(step, "DONE")
+                "ve22_off": "NOTHING TO DO", "ve19h_off": "NOTHING TO DO",
+                "ve19ht_off": "NOTHING TO DO"}.get(step, "DONE")
         check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
+        if step == "ve19h":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19h simulator reports only H=455->456 and the 4K24/HD120/4K24 dump sequence",
+                  "only e19 H changed 455 -> 456" in probe_text and
+                  "does not promise a taller recording" in probe_text and
+                  "4K 24p -> HD 120p -> 4K 24p" in probe_text, "")
+        if step == "ve19h_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19h_off simulator carries the no-taller-recording warning",
+                  all(x in probe_text for x in ("WARNING: do not promise a taller recording",
+                      "avc_row4 0x63e341ea", "create_ch_23976 0x63e38a92", "u16", "u32")), "")
+        if step == "ve19ht":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19ht simulator reports H455/V3911/2000x1332 and no taller-recording promise",
+                  all(x in probe_text for x in ("V0x00000f47", "Ht0x00000534",
+                      "do not promise a taller recording", "avc_row4 0x63e341ea",
+                      "create_ch_23976 0x63e38a92", "4K 24p -> HD 120p -> 4K 24p")), "")
+        if step == "ve19ht_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19ht_off simulator carries the no-taller-recording warning",
+                  all(x in probe_text for x in ("WARNING: do not promise a taller recording",
+                      "avc_row4 0x63e341ea", "create_ch_23976 0x63e38a92", "u16", "u32")), "")
     sim = make_sim(files=files, emulate=emulator())
     trail = []
     for step in ("dump", "test1", "test2", "dump", "test1", "test3", "putback", "test3", "test4", "putback", "test4", "dump", "putback", "dump"):
@@ -1423,7 +1496,7 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name the step: dump, test1 to test24, norestart, nocheck, dfelog or putback")
+        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h or ve19ht (plus matching _off steps)")
     lib = library(args.step)
     if args.dry_run:
         lines, _s, _sim = dry_run_lines(args.step)

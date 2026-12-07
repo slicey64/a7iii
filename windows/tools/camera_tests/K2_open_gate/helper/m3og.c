@@ -116,8 +116,8 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63 or 64 to 69"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 73)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63 or 64 to 73"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
@@ -136,6 +136,8 @@ typedef unsigned long long u64;
 #define VHEIGHT_ONLY (LEVEL == 64 || LEVEL == 65)
 /* Wave 56 experiment: isolate the rt_t14 V word in one of the two same-timing sibling entries. */
 #define T14_SINGLE_ONLY (LEVEL >= 66 && LEVEL <= 69)
+/* e19 liveness probes: H only (70/71), then height plus its matching frame budget (72/73). */
+#define E19_PROBE_ONLY (LEVEL >= 70 && LEVEL <= 73)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
 #endif
@@ -160,6 +162,8 @@ struct range { const char *name; u32 va; u32 len; };
 
 #if T14_SINGLE_ONLY
 #define VERSION "m3og_v15"
+#elif E19_PROBE_ONLY
+#define VERSION "m3og_v16"
 #else
 #define VERSION "m3og_v14"
 #endif
@@ -1328,6 +1332,245 @@ static void write_level(int idok, const int st[N_BLOCKS])
     ps("DONE: "); phex((u32)nwr * 4u, 8); ps(" bytes written in "); phex((u32)nwr, 8);
     ps(" runs, each read back\n");
 }
+#elif E19_PROBE_ONLY
+/* Levels 70/71 test whether e19 H is live with a near-free 455 -> 456 change. Levels 72/73
+ * then test e19 height liveness with the V increase required to give the extra lines room.
+ * Neither pair promises a taller recording: Wave 53 isolated the V lever, Wave 56 confirmed it
+ * twice more, and output geometry is asserted elsewhere, including the baked ROM u16 heights at
+ * avc_row4 0x63e341ea and create_ch_23976 0x63e38a92. */
+struct e19_t14_fields { u32 h, v, w, ht; };
+
+static u32 e19_rd32(u32 va, int *ok)
+{
+    u8 w[4];
+    if (!mem_rd(va - PHYS_DELTA, w, 4)) { *ok = 0; return 0; }
+    return (u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24;
+}
+
+static int e19_wr32(u32 va, u32 value)
+{
+    u8 w[4], back[4];
+    w[0] = (u8)value;
+    w[1] = (u8)(value >> 8);
+    w[2] = (u8)(value >> 16);
+    w[3] = (u8)(value >> 24);
+    return mem_wr(va - PHYS_DELTA, w, 4) && mem_rd(va - PHYS_DELTA, back, 4)
+           && same(w, back, 4);
+}
+
+static int e19_read_t14(u32 ent, struct e19_t14_fields *f)
+{
+    int ok = 1;
+    u32 base = RT_T14_VA + ent * T14_STRIDE;
+    f->h = e19_rd32(base + T14_HMAX_OFF, &ok);
+    f->v = e19_rd32(base + T14_V_OFF, &ok);
+    f->w = e19_rd32(base + T14_W_OFF, &ok);
+    f->ht = e19_rd32(base + T14_H2_OFF, &ok);
+    return ok;
+}
+
+static void e19_show_t14(u32 ent, const char *when)
+{
+    struct e19_t14_fields f;
+    ps("t14["); phex(ent, 2); ps("] "); ps(when); ps(":");
+    if (!e19_read_t14(ent, &f)) { ps(" READ FAILED\n"); return; }
+    ps(" H"); phex(f.h, 8); ps(" V"); phex(f.v, 8);
+    ps(" W"); phex(f.w, 8); ps(" Ht"); phex(f.ht, 8); nl();
+}
+
+static void e19_show_drive(const char *when)
+{
+    u8 w[4];
+    ps("drive "); ps(when); ps(": H");
+    if (mem_rd(SGC1_VA + SGC1_H_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else ps("????????");
+    ps(" V");
+    if (mem_rd(SGC1_VA + SGC1_V_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else ps("????????");
+    nl();
+}
+
+static int e19_state_is(const struct e19_t14_fields *f, u32 h, u32 v, u32 ht)
+{
+    return f->h == h && f->v == v && f->w == 2000u && f->ht == ht;
+}
+
+static int e19_stock_side_tables(int *ok)
+{
+    struct e19_t14_fields e22, e25;
+    if (!e19_read_t14(T14_E_B, &e22) || !e19_read_t14(T14_E_C, &e25)) {
+        ps("NOT DONE: e22 or e25 could not be read\n");
+        return 0;
+    }
+    if (e22.h != T14_STOCK_H || e22.v != T14_STOCK_V || e22.w != 1920u || e22.ht != 1080u) {
+        ps("NOT DONE: e22 is not stock (expected H455 V3300 1920x1080)\n");
+        return 0;
+    }
+    if (e25.h != T14_STOCK_H || e25.v != T14_STOCK_V || e25.w != T14_STOCK_WIDTH ||
+        e25.ht != T14_STOCK_HEIGHT) {
+        ps("NOT DONE: e25 is not stock (expected H455 V3300 3840x2160, including height 2160)\n");
+        return 0;
+    }
+
+    {
+        u8 bias[8];
+        if (!mem_rd(VTBIAS_VA - PHYS_DELTA, bias, sizeof bias)) {
+            ps("NOT DONE: the eight VTOTAL-bias bytes could not be read\n");
+            return 0;
+        }
+        for (int i = 0; i < (int)sizeof bias; i++) {
+            if (bias[i]) {
+                ps("NOT DONE: the eight VTOTAL-bias bytes are not all zero; run --off first\n");
+                return 0;
+            }
+        }
+    }
+
+    {
+        const u32 tables[2] = {RT_T18_VA, RT_T40_VA};
+        for (int i = 0; i < 2; i++) {
+            u32 c8 = e19_rd32(tables[i] + VROW_C8_OFF, ok) & 0xffffu;
+            u32 c12c13 = e19_rd32(tables[i] + VROW_C12_OFF, ok);
+            if (!*ok) {
+                ps("NOT DONE: rt_t18/rt_t40 row 25 could not be read\n");
+                return 0;
+            }
+            if (c8 != T14_STOCK_V - 1u || c12c13 != (T14_STOCK_V | (T14_STOCK_V << 16))) {
+                ps("NOT DONE: rt_t18/rt_t40 row 25 is not stock; run --vrow-off first\n");
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    const u32 base = RT_T14_VA + T14_E_A * T14_STRIDE;
+    struct e19_t14_fields e19;
+    int ok = 1;
+#if LEVEL == 70
+    const u32 need_h = T14_STOCK_H, need_v = T14_STOCK_V, need_ht = 1124u;
+    const u32 want_h = 456u, want_v = T14_STOCK_V, want_ht = 1124u;
+    const int h_only = 1;
+#elif LEVEL == 71
+    const u32 need_h = 456u, need_v = T14_STOCK_V, need_ht = 1124u;
+    const u32 want_h = T14_STOCK_H, want_v = T14_STOCK_V, want_ht = 1124u;
+    const int h_only = 1;
+#elif LEVEL == 72
+    const u32 need_h = T14_STOCK_H, need_v = T14_STOCK_V, need_ht = 1124u;
+    const u32 want_h = T14_STOCK_H, want_v = 3911u, want_ht = 1332u;
+    const int h_only = 0;
+#else
+    const u32 need_h = T14_STOCK_H, need_v = 3911u, need_ht = 1332u;
+    const u32 want_h = T14_STOCK_H, want_v = T14_STOCK_V, want_ht = 1124u;
+    const int h_only = 0;
+#endif
+    (void)st;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    ps("WARNING: do not promise a taller recording. Output geometry is asserted in at least six other\n"
+       "places this level does not write, including baked ROM u16 heights at avc_row4 0x63e341ea\n"
+       "and create_ch_23976 0x63e38a92; the rt_t14 source height word is u32. This level tests e19\n"
+       "field liveness only.\n");
+    if (!idok) { ps("NOT DONE: av-cam identity not confirmed; nothing is written\n"); return; }
+
+    e19_show_t14(T14_E_A, "before");
+    e19_show_t14(T14_E_B, "before");
+    e19_show_t14(T14_E_C, "before");
+    e19_show_drive("before");
+
+    if (!e19_read_t14(T14_E_A, &e19)) {
+        ps("NOT DONE: e19 could not be read\n"); return;
+    }
+#if LEVEL == 72 || LEVEL == 73
+    if (e19.h == 456u) {
+        ps("NOT DONE: e19 H=456 shows the ve19h write is still in place; run --ve19h-off first\n");
+        return;
+    }
+#endif
+    if (!e19_stock_side_tables(&ok)) return;
+
+    if (e19_state_is(&e19, want_h, want_v, want_ht)) {
+        ps("NOTHING TO DO: e19 already holds this level's values\n"); return;
+    }
+    if (!e19_state_is(&e19, need_h, need_v, need_ht)) {
+        ps("NOT DONE: e19 is not in the exact state this level expects; no write was attempted\n");
+        return;
+    }
+
+    if (h_only) {
+        if (!e19_wr32(base + T14_HMAX_OFF, want_h)) {
+            int restored = e19_wr32(base + T14_HMAX_OFF, e19.h);
+            ps("NOT DONE: the H write or read-back failed; original H restore ");
+            ps(restored ? "succeeded\n" : "FAILED\n");
+            e19_show_t14(T14_E_A, "after restore attempt");
+            return;
+        }
+        e19_show_t14(T14_E_A, "after");
+        e19_show_drive("after");
+#if LEVEL == 70
+        ps("NOTE: only e19 H changed 455 -> 456. Force 4K 24p -> HD 120p -> 4K 24p, recording\n"
+           "in each, then dump sgc1_param +0x38/+0x3c.\n");
+#else
+        ps("NOTE: only e19 H was restored 456 -> 455. Force 4K 24p -> HD 120p -> 4K 24p,\n"
+           "recording in each, then dump sgc1_param +0x38/+0x3c.\n");
+#endif
+        ps("DONE: 0x00000004 bytes written in 0x00000001 run, read back\n");
+        return;
+    }
+
+    /* Keep enough frame time for whichever height is present if a mode latch happens between
+     * the two stores: raise V before height, and lower height before V on undo. */
+    if (want_ht > e19.ht) {
+        if (!e19_wr32(base + T14_V_OFF, want_v)) {
+            int restored = e19_wr32(base + T14_V_OFF, e19.v);
+            ps("NOT DONE: the V write or read-back failed; original V restore ");
+            ps(restored ? "succeeded\n" : "FAILED\n");
+            e19_show_t14(T14_E_A, "after restore attempt");
+            return;
+        }
+        if (!e19_wr32(base + T14_H2_OFF, want_ht)) {
+            int h_restored = e19_wr32(base + T14_H2_OFF, e19.ht);
+            int v_restored = e19_wr32(base + T14_V_OFF, e19.v);
+            ps("NOT DONE: the height write or read-back failed; original restores: height ");
+            ps(h_restored ? "succeeded" : "FAILED"); ps(", V ");
+            ps(v_restored ? "succeeded\n" : "FAILED\n");
+            e19_show_t14(T14_E_A, "after restore attempt");
+            return;
+        }
+    } else {
+        if (!e19_wr32(base + T14_H2_OFF, want_ht)) {
+            int restored = e19_wr32(base + T14_H2_OFF, e19.ht);
+            ps("NOT DONE: the height write or read-back failed; original height restore ");
+            ps(restored ? "succeeded\n" : "FAILED\n");
+            e19_show_t14(T14_E_A, "after restore attempt");
+            return;
+        }
+        if (!e19_wr32(base + T14_V_OFF, want_v)) {
+            int v_restored = e19_wr32(base + T14_V_OFF, e19.v);
+            int h_restored = e19_wr32(base + T14_H2_OFF, e19.ht);
+            ps("NOT DONE: the V write or read-back failed; original restores: V ");
+            ps(v_restored ? "succeeded" : "FAILED"); ps(", height ");
+            ps(h_restored ? "succeeded\n" : "FAILED\n");
+            e19_show_t14(T14_E_A, "after restore attempt");
+            return;
+        }
+    }
+
+    e19_show_t14(T14_E_A, "after");
+    e19_show_drive("after");
+#if LEVEL == 72
+    ps("NOTE: e19 height/V liveness ON: V=3911 and height=1332. Force 4K 24p -> HD 120p ->\n"
+       "4K 24p, recording in each, then dump. Height=1332 is a 3:2 hypothesis, not proof of\n"
+       "recorded output geometry.\n");
+#else
+    ps("NOTE: e19 height/V liveness OFF restored V=3300 and height=1124. Force 4K 24p ->\n"
+       "HD 120p -> 4K 24p, recording in each, then dump to verify the reversal.\n");
+#endif
+    ps("DONE: 0x00000008 bytes written in 0x00000002 runs, each read back\n");
+}
 #elif VROW_ONLY
 /* Wave 48: write the table cell the hardware actually follows.
  *
@@ -1721,6 +1964,14 @@ static const char *const LEVEL_NAME =
     "ve22";
 #elif LEVEL == 69
     "ve22_off";
+#elif LEVEL == 70
+    "ve19h";
+#elif LEVEL == 71
+    "ve19h_off";
+#elif LEVEL == 72
+    "ve19ht";
+#elif LEVEL == 73
+    "ve19ht_off";
 #else
     "putback";
 #endif

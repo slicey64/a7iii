@@ -163,6 +163,43 @@
 #   Level ve19 itself refuses unless the bias, rt_t18/rt_t40 row 25, e22 and e25 are stock.
 #   Nothing is flashed; the edits are in camera RAM and the undo levels restore them explicitly.
 #   Build and show the pinned hashes with --build before connecting the camera.
+#
+# WAVE 57 TARGET: e19 H liveness first (levels 70/71), then e19 height plus V (72/73).
+#   These are the only new e19 probes. e22/e25 are retired as live timing-row candidates.
+#   Both pairs require e22/e25 and rt_t18/rt_t40 row 25 stock, e25 height 2160, and all eight
+#   VTOTAL-bias bytes zero. ON levels require exact stock e19; OFF levels require their own
+#   written values. Level ve19ht also refuses if e19 H=456, with a message to undo ve19h first.
+#
+#   Recommended operator sequence, all within one power-on and with no restart between a write,
+#   its recording cycle, and its dump. Keep the full session directories for explicit diffs:
+#
+#     ./linux/vtotal_bias_stage2.sh --baseline --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --ve19h-dry --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --ve19h --firmware-shown 4.04
+#     >>> record 4K 24p, HD 120p, then 4K 24p; record a short clip in each, without restarting
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#     python3 -I -B linux/diff_dump.py <baseline-session> <ve19h-session>
+#     ./linux/vtotal_bias_stage2.sh --ve19h-off --firmware-shown 4.04
+#     >>> repeat the same 4K 24p -> HD 120p -> 4K 24p recording cycle
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#     python3 -I -B linux/diff_dump.py <ve19h-session> <ve19h-off-session>
+#
+#     ./linux/vtotal_bias_stage2.sh --ve19ht-dry --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --ve19ht --firmware-shown 4.04
+#     >>> record 4K 24p, HD 120p, then 4K 24p; record a short clip in each, without restarting
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#     python3 -I -B linux/diff_dump.py <ve19h-off-session> <ve19ht-session>
+#     ./linux/vtotal_bias_stage2.sh --ve19ht-off --firmware-shown 4.04
+#     >>> repeat the same 4K 24p -> HD 120p -> 4K 24p recording cycle
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#     python3 -I -B linux/diff_dump.py <ve19ht-session> <ve19ht-off-session>
+#
+#   H result: compare e19 w2 and sgc1_param +0x38. If the live H changes to 456 after the cycle,
+#   e19 H is live on this path; this does not test H=384. If it stays 455 despite e19 w2=456 in
+#   the dump and a confirmed cycle, no H propagation was observed. Height result: the question is
+#   whether e19 w20=1332 changes any downstream readout geometry. Neither result promises a taller
+#   recording; two independent output assertions are baked ROM u16 values, and these levels do not
+#   write them. Use explicit session-to-session diff paths, never the default stock comparison.
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
@@ -328,6 +365,13 @@ case "${1-}" in
   --ve22-dry) verify; STEP=ve22;     MODE=--dry-run ;;
   --ve22)     verify; STEP=ve22;     MODE=--go ;;
   --ve22-off)         STEP=ve22_off; MODE=--go ;;
+  # Wave 57: first e19 H liveness only, 455 -> 456; then e19 height+V liveness.
+  --ve19h-dry) verify; STEP=ve19h;     MODE=--dry-run ;;
+  --ve19h)     verify; STEP=ve19h;     MODE=--go ;;
+  --ve19h-off)         STEP=ve19h_off; MODE=--go ;;
+  --ve19ht-dry) verify; STEP=ve19ht;     MODE=--dry-run ;;
+  --ve19ht)     verify; STEP=ve19ht;     MODE=--go ;;
+  --ve19ht-off)         STEP=ve19ht_off; MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
 shift
