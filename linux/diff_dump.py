@@ -20,6 +20,7 @@ is a different column (c12/c13) of a different row.
     diff_dump.py <before-session> <after-session>
     diff_dump.py --selftest        check the tool against the two known stock dumps
 """
+import re
 import struct
 import sys
 from pathlib import Path
@@ -136,6 +137,24 @@ def main(argv):
         else:
             print(f"  CHANGED: V {geo[0][1]} -> {geo[1][1]} ({geo[1][1] - geo[0][1]:+d}), "
                   f"H {geo[0][0]} -> {geo[1][0]} ({geo[1][0] - geo[0][0]:+d}).")
+
+    # WAS A MODE CHANGE MADE? This is the confound that cost the 2026-12-07 162213Z run: the
+    # row-25 write had landed, but the operator dumped 76 s later without re-entering a mode, so
+    # the drive could not have followed yet and the run could not answer the question. The kit
+    # already records the encoder's geometry; printing it here makes the omission visible.
+    print("\nwhat the encoder was configured for (from each session's transcript):")
+    enc = []
+    for s_ in (a, b):
+        tx = s_ / "transcript.jsonl"
+        hits = sorted(set(re.findall(r"\d+x\d+ @ \d+fps",
+                                     tx.read_text(errors="replace")))) if tx.exists() else []
+        enc.append(hits)
+        print(f"  {s_.name}: " + (", ".join(hits) if hits else "not reported"))
+    if all(enc) and enc[0] == enc[1]:
+        print("  SAME in both: no mode change is evident between these two sessions.")
+        print("  A write that needs a reconfiguration to take effect has not been given one yet.")
+    elif all(enc):
+        print("  DIFFERENT: the camera was reconfigured between these two sessions.")
 
     # the mode tables, by row and column, whether or not anything changed
     print("\nthe rt_t18/rt_t40 mode tables, cell by cell:")
