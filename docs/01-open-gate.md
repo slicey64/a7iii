@@ -3,11 +3,15 @@
 ## Status
 The K2 kit's **receiver-VTOTAL route is blocked**: test18 showed that the camera restores the executable
 code patch after recording, while its data patch persists. There is no confirmed full-height recording.
-The receiver timing is software-generated, so this is not proof of a hardware limit. The strongest open
-software route is the movie-format aspect request: saved traces show it enters a format-change event, but
-its consumer has not been connected to a native taller sensor mode. REA also decoded a nearby `INT SYS HS`
-mode-state path; its relation to the format event and sensor geometry remains unknown. Film-look menus,
-preview overlays, and the JPEG/AIF work do not currently connect to movie sensor geometry.
+The receiver timing is software-generated, so this is not proof of a hardware limit.
+
+**As of Wave 37 there is no open software route.** The movie-format aspect request — long the strongest
+candidate — is withdrawn: Wave 35 showed that **nothing in this image reads `asp`**. The `0x2044` event
+route is withdrawn (Wave 33: a notification pump). Path B is withdrawn (Wave 37: a reporting path with no
+predicate to invert and no constant to relax). Path A (VTOTAL regeneration at Movie-mode init) is the only
+mechanism identified, and test18 blocked it on camera by restoring the code patch. The open question is no
+longer *which predicate* but **whether any executable change can persist on this camera at all**. Film-look
+menus, preview overlays, and the JPEG/AIF work do not connect to movie sensor geometry.
 
 ## The mechanism (why it freezes)
 - The taller frame *does* arrive whole — a frozen clip is a complete frame, no noise at the bottom.
@@ -50,7 +54,18 @@ or whether `0x1296` comes from a literal or an upstream mode table. That mapping
 separate way to change executable firmware is ever studied. It does not reopen the K2 camera-test plan:
 test18 showed that the K2 code edit reverts, so the proposed K2 tests below this point are superseded.
 
-## Path B — receiver-side SGC checks (unverified; K2 viability doubtful)
+## Path B — receiver-side SGC checks (WITHDRAWN — see §Wave 37 below)
+
+> **WITHDRAWN on evidence (2026-12-06, Wave 37).** Not merely doubtful: empty. The three
+> addresses below are the firmware's *reporting* of the freeze, not its cause. `0x637a8928` reads
+> bit 0 of a software bookkeeping word; its only caller logs a message and then sets that flag
+> **unconditionally**, on both arms of the branch. The `SetZpdPreOutParams` misfire arm logs one
+> line and calls two dumpers that make zero stores outside their own stack frames. `0x637a1e26`
+> is a 29-entry publish loop, not a busy check. And the whole 64 KiB SGC region contains no
+> comparison against any line-count-scale constant. There is no predicate here to invert and no
+> tolerance to relax. See §Wave 37 and `FINDINGS.md` §Wave 37.
+
+
 Instead of growing VTOTAL, make the receiver tolerate the longer frame: patch the SGC frame-start predicate
 (`0x637a8928` / `0x637a8948`, the "is previous frame started" check) or the `SetZpdPreOutParams` resource-busy
 check (`0x637a1e26`) so frame N+1 isn't armed early / the misfire doesn't trigger. No test or trace shows
@@ -433,3 +448,50 @@ Nothing acts on its value. `sizeh`, `proxy`, `proxyfr` and `raw` are in the same
 `0x2044`, snapshotted and marshalled — and never acted on. Of the four candidates this document
 ranked, the `0x2044` event route and the aspect route are both now withdrawn on evidence, Path A
 is blocked on camera, and Path B remains untested.
+
+---
+
+## Wave 37 — Path B is a reporting path, not a control path
+
+Driver: `research/deep_analysis/scripts/wave37.py` (`selftest`, 37 gates, `PASS`). Full record in
+[`research/deep_analysis/FINDINGS.md`](../research/deep_analysis/FINDINGS.md) §Wave 37.
+
+Path B was built from the camlog signature of the freeze — `imgSGC/ZpdPreSGC: Last frame is not
+started.` and `misfire?:Resource61`. Decoding the code that emits those lines shows it is the
+same mistake Wave 33 found for `0x2044`: **the code that prints the symptom was taken for the
+code that decides.**
+
+| Path B target | What it actually is |
+|---|---|
+| `0x637a8928` | returns bit 0 of a plain word at `obj + 0xa1410`; `0x637a8938` sets it with `bfi`. Software bookkeeping, not a status register. |
+| `0x637a8948` | locks, reads the flag, logs if set, unlocks — then `movs r1,#1; b.w 0x637a8938`. The flag-set is a tail call **after** the branch join, so it runs either way. The branch skips only a string load and the logger. |
+| `0x637a3688` (misfire) | logs one line, then calls `0x637a2b50` (`HVcnt`/`Fcnt`) and `0x637a2d5c` (`Satus`/`Start`) — the camlog lines themselves. Both dumpers make **zero** stores outside their stack frames; the only non-accessor function either calls is the logger. |
+| `0x637a1e26` | a 29-entry `{mask, listener}` publish loop calling vtable slot `0xc`, the same shape as Wave 33's `0x6396a2dc`. The `tst` picks a recipient. |
+
+The string `"Last frame is not started."` occurs for ten stages (`LnkSGC`, `LnkSGC sub`, `RcvSGC`,
+`imgSGC`, `nrSGC`, `OfSGC`, `TrsSGC`, `DrvSGC`, `OutSGC`, `ZpdPreSGC`). Across all ten reporters
+there is **exactly one** write outside a stack frame, and nine of the ten have no branch gating
+anything but diagnostics.
+
+**And there is nothing to relax.** The entire 64 KiB SGC region `0x637a0000`..`0x637b0000` holds
+only three distinct immediates in `0x100`..`0x10000`; the only line-count-scale comparison is
+`cmp.w r3,#0x8000`, a range bound. None of 3734, 3826, 3300, 3376, 3468 or 455 appears in it. The
+positive control is in the tool: the same scanner, run over the notification region, finds Wave
+33's two pinned loop bounds at their exact known addresses.
+
+So Path B is not blocked by test18 — it is empty. **Path A (VTOTAL regeneration at Movie-mode
+init) is the only software mechanism this project has identified for the freeze**, and it is
+blocked on camera by test18's code restoration. Of the four candidates this document once
+ranked, all four are now withdrawn or blocked:
+
+| Candidate | State |
+|---|---|
+| format aspect → sensor mode | withdrawn, Wave 35 (no consumer reads `asp`) |
+| `0x2044` event route | withdrawn, Wave 33 (a notification pump) |
+| Path B receiver tolerance | withdrawn, Wave 37 (a reporting path) |
+| Path A VTOTAL generator | identified and understood; blocked on camera by test18 |
+
+The honest next question is therefore not "which other predicate can we patch" but **"can any
+executable change be made to persist on this camera at all"** — the one wall every remaining
+route shares. Until that is answered, the 4-byte sensor-window reposition remains the only
+shippable result.

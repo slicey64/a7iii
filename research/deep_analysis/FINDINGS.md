@@ -4851,3 +4851,105 @@ with any other module — is unchanged, as is Wave 34's copy graph and Wave 35's
 Every wave that quoted a `picxref base` access or offset count before this fix overstates it by
 the number of epilogues that happened to restore a tracked base. The affected numbers above are
 the ones this project's documents cite; others should be re-run rather than trusted.
+
+## Wave 37 — Path B is a reporting path; there is no check to relax
+
+Driver: `research/deep_analysis/scripts/wave37.py` (`selftest` / `flag` / `stages` /
+`misfire` / `publish` / `thresholds` / `verdict`). `SELFTEST PASS` (37 gates).
+
+docs/01 Path B proposes making the receiver tolerate the taller frame by patching "the SGC
+frame-start predicate (`0x637a8928` / `0x637a8948`, the 'is previous frame started' check) or the
+`SetZpdPreOutParams` resource-busy check (`0x637a1e26`) so frame N+1 isn't armed early / the
+misfire doesn't trigger." Those addresses were reached from the camlog signature of the freeze.
+Decoding them shows the **same error Wave 33 found for `0x2044`: the code that prints the symptom
+was taken for the code that decides.**
+
+### Q1 — the "frame started" flag is software bookkeeping
+
+`0x637a8928(obj)` returns bit 0 of a plain word at `obj + 0xa1410`; `0x637a8938(obj, v)`
+read-modify-writes that same word with `bfi`. Both are pinned to bytes in the selftest. Nothing
+here samples a line counter, a frame length or a VTOTAL — it is a flag the firmware sets and
+clears itself (`0x63ce6f16` is the stage reset, which clears this flag and its siblings).
+
+### Q2 — the predicate gates a log call and nothing else
+
+`0x637a8948` is the only in-image user of the getter:
+
+```
+lock(obj+4); if (flag_get(obj)) log("imgSGC:Last frame is not started."); unlock(obj+4)
+movs r1,#1; pop {r4,lr}; b.w 0x637a8938        <-- set the flag, unconditionally
+```
+
+Both arms of the branch converge: the only instructions it skips are a string load and the call
+to the logger `0x6396abc0`, which the selftest gates. The flag-set is a **tail call** after the
+join, so it runs whichever way the branch goes. Inverting this predicate changes no behaviour; it
+only silences a message.
+
+### Q3 — ten stages, one shape
+
+The string `"Last frame is not started."` occurs ten times — `LnkSGC`, `LnkSGC sub`, `RcvSGC`,
+`imgSGC`, `nrSGC`, `OfSGC`, `TrsSGC`, `DrvSGC`, `OutSGC`, `ZpdPreSGC` — each referenced from
+exactly one site, each site inside a reporter of the same shape. Across all ten there is
+**exactly one** write outside a stack frame (`strb r6,[r4,#9]` at `0x637ab9d4`, in the `DrvSGC`
+reporter), and **nine of the ten have no branch that gates anything but diagnostics**. `DrvSGC`
+is the one that does slightly more, and all of it is bookkeeping: its extra branches gate
+`0x637ab648`, `0x637ab6e4` and `0x637ab6f0`, three bit-field setters on `obj + 0xa1108`,
+`+0xa112c` and `+0xa1130`.
+
+### Q4 — the misfire arm writes nothing at all
+
+`0x637a3688` (the `SetZpdPreOutParams` tail) tests `zpd_pre_sgc_check` = `0x63ce98b4`, which is
+the same shape again: bit 0 of `obj + 0x99110`. On the misfire arm it logs
+`"[SetZpdPreOutParams]Last frame misfire?:Resource%d"` and calls two dumpers; the other arm
+returns at once. The two dumpers are `0x637a2b50` (`"HVcnt:D%08x,R%08x…"`, `"Fcnt:…"`) and
+`0x637a2d5c` (`"Satus:D%x,…"`, `"Start:D%x,…"`) — **the camlog lines this project recorded**,
+which confirms the identification. Each makes **zero** stores outside its own stack frame, and
+the only non-accessor function either one calls is the logger. `0x637a3688` itself writes
+nothing. The whole misfire path is a report.
+
+### Q5 — `0x637a1e26` is not a busy check
+
+```
+r3 = got[0x790]; r1 = table[i]; r3 = [obj+0x28]; tst r1, r3; beq skip
+r0 = table[i+4]; blx [[r0]+0xc]          ; i += 8; cmp i,#0xe8; bne
+```
+
+A 29-entry `{mask, listener}` publish loop that calls vtable slot `0xc` — the same shape as Wave
+33's `0x6396a2dc`. The `tst` selects a *recipient*; it does not gate frame arming.
+
+### Q6 — there is no tolerance constant in the region
+
+A tolerance has to be compared against something. Across the whole 64 KiB SGC region
+`0x637a0000`..`0x637b0000` there are only **three distinct immediates** in `0x100`..`0x10000`, and
+the only comparison at line-count scale is `cmp.w r3,#0x8000` — a range bound. **None** of 3734,
+3826, 3300, 3376, 3468, 455, 3840, 2160 or 1080 appears anywhere in it.
+
+**Positive control for that scan:** the same scanner, run over the notification region, finds
+Wave 33's two pinned loop bounds at exactly their known addresses — `0x230` at `0x63bdf410` and
+`0x4a8` at `0x63bdf482`. The scanner does find real bounds; the SGC region has none.
+
+### Verdict
+
+**Path B is withdrawn.** It is not blocked by test18's code-persistence wall — it is empty: there
+is no predicate at these addresses whose outcome changes whether a frame is armed, and no
+constant to relax. The SGC layer tracks per-stage "started" flags and reports when one is still
+set; the line counting it reports on happens elsewhere. That leaves **Path A (VTOTAL) as the only
+software mechanism identified**, and Path A is blocked on camera by test18.
+
+A reusable tool comes out of this: `classify` labels a function *diagnostic-only* when it writes
+nothing outside its stack frame and calls only the logger, pure accessors, or functions that are
+themselves diagnostic; `no_branch_controls_work` is true when no conditional branch in it gates
+anything else. The positive control is `CheckSetMovieFormat` (`0x63be6120`), which the same test
+correctly refuses to call diagnostic.
+
+### Bounds
+
+- `classify` is intraprocedural with recursion depth 3 for the callee test, and reads direct
+  `bl`/`blx` only. A reporter that reached real work through a function pointer would not be
+  caught; none of the ten contains an indirect call.
+- The threshold scan covers Thumb decoding of one 64 KiB region and immediates in
+  `0x100`..`0x10000`. A threshold held in *data* and loaded at runtime would not appear in it —
+  but that is the Path A question (`rt_t18`/`rt_t40`), already answered: VTOTAL is invariant
+  across every capture-side patch.
+- `0x637a8948` has no callers in `functions.json`: these reporters are reached through the
+  per-stage vtables, so the call graph above them is not enumerated here.

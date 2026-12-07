@@ -97,3 +97,18 @@ All VAs for `av-cam.bin` at flat base `0x635C6000`.
 | Per-applier descriptor caches (`0xbc` = 47 slots each) | `0x645f38a8`, `0x6420e0ec`, `0x645ff048`, `0x643b1658`, `0x64360508`, `0x64607ab0`, `0x6460188c`, `0x64346dcc` |
 | Accepted-format shadow group (other AV commands; unmapped) | `0x645ff774+0x144`…`+0x164` |
 | Its writers / readers | `0x63be4138`, `0x63be4178`, `0x63be45dc`, `0x63be467c`, `0x63be46e0` / `0x63be86dc`, `0x63be8710`, `0x63be8744`, `0x63be88b0`, `0x63be8d9c` |
+
+## SGC reporting layer (Wave 37) — diagnostics, not control
+| What | VA |
+|---|---|
+| Frame-started flag getter / setter (`obj + 0xa1410`, bit 0) | `0x637a8928` / `0x637a8938` |
+| Stage reset (clears the flags) | `0x63ce6f16` |
+| `imgSGC` reporter (log-only branch; sets the flag on both arms) | `0x637a8948` |
+| `ZpdPreSGC` getter / reporter (`obj + 0x99110`) | `0x637abd68` / `0x637abd88` |
+| `zpd_pre_sgc_check` (locked bool wrapper) | `0x63ce98b4` |
+| The ten stage reporters | `0x637a7b14`, `0x637a8234`, `0x637a852c`, `0x637a8948`, `0x637a9634`, `0x637aa028`, `0x637ab048`, `0x637ab99c`, `0x637abbcc`, `0x637abd88` |
+| `SetZpdPreOutParams` tail (misfire arm at `0x637a36dc`) | `0x637a3688` |
+| Counter dumper `HVcnt`/`Fcnt` | `0x637a2b50` |
+| Status dumper `Satus`/`Start` | `0x637a2d5c` |
+| 29-entry `{mask, listener}` publish loop (not a busy check) | `0x637a1de4`, loop at `0x637a1e1c` |
+| `DrvSGC` bit-field setters (`+0xa1108`, `+0xa112c`, `+0xa1130`) | `0x637ab648`, `0x637ab6e4`, `0x637ab6f0` |
