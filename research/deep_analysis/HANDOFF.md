@@ -263,13 +263,20 @@ well as what was right; several waves' most useful content is a corrected mistak
 **Claude does the thinking, codex does the doing.** This is the operator's
 instruction, not a suggestion, and it applies to the rest of this project.
 
+**Route by how much reasoning the task actually needs, and offload everything
+else.** The operator sharpened the rule on 2026-12-07: Claude should not grind on
+work codex can do. When it is unclear which side a task falls on, give it to
+codex and verify the result.
+
 | Work | Agent |
 |---|---|
 | Firmware disassembly or decompilation, anything needing REA/Ghidra | **codex** |
+| Helper C, builds, hash re-pinning, simulator branches | **codex** |
+| Wide mechanical sweeps, high-volume or repetitive passes | **codex** |
+| Deciding what the next experiment is, and what the evidence supports | Claude |
 | Reading dumps, findings and transcripts; census and arithmetic over already-extracted data | Claude |
-| Designing the next experiment; deciding what the evidence supports | Claude |
-| Writing the brief that codex runs; evaluating what codex returns | Claude |
-| Building/re-pinning helper libraries, running the camera kit | codex or the operator |
+| Writing the brief that codex runs; verifying what codex returns | Claude |
+| Running the camera kit | the operator |
 
 Why it is split this way: codex has the `rea` MCP server (Ghidra 12.2, 1200s
 tool timeout) and runs at max reasoning effort. Claude has no decompiler, so a
@@ -279,25 +286,35 @@ example: Claude narrowed the target and gated the dead ends statically, codex
 decompiled the installer, then Claude verified the result against the firmware
 and extended it.
 
-How to hand off to codex, from the repo root:
+**Automate the handoff; do not hand-roll it.** Write a task brief saying only
+what is new, then:
 
 ```sh
-codex exec --approve-for-me - < brief.txt
+./research/deep_analysis/scripts/codex_task.sh brief.md        # background
+./research/deep_analysis/scripts/codex_task.sh brief.md --fg   # foreground
 ```
 
-`--approve-for-me` is required: every `rea` tool is `approval_mode = "approve"`
-in `~/.codex/config.toml`, so a non-interactive run stalls on the first tool
-call without it. It cannot be combined with `-s/--sandbox`; it already implies
-workspace-write. Scope the brief explicitly — state what not to touch (camera,
-commits, helper rebuilds), name the one output file, and list the dead ends
-already gated so codex does not re-walk them.
+That script prepends the standing constraints — no camera, no commits, no wave
+file, full §6 suite including `wave56.py` and `trace_rt_t14_selector.py`,
+evidence labelling, gate discipline — so a brief only has to carry the task,
+the verified facts codex should not rediscover, and the dead ends already gated
+so it does not re-walk them. Logs land in `research/deep_analysis/codex-runs/`
+(gitignored) and it prints the codex session id.
+
+Raw form, if the script is unavailable: `codex exec --approve-for-me - <
+brief.txt` from the repo root. `--approve-for-me` is required because every
+`rea` tool is `approval_mode = "approve"` in `~/.codex/config.toml`, so a
+non-interactive run stalls on the first tool call; it already implies
+workspace-write and **cannot** be combined with `-s/--sandbox`.
 
 Two standing rules:
 
 - **Verify, do not relay.** Whatever codex reports, check it against the
-  firmware or the dumps before it becomes a finding. Codex's selector trace was
-  sound, but its build-input address was left unresolved and was found by a
-  stride search afterwards.
+  firmware or the dumps before it becomes a finding. Its selector trace was
+  sound but left the build-input address unresolved, which a stride search then
+  found; it has also twice reported the gate suite inaccurately, once giving a
+  wrong gate count and once omitting the two newest suites entirely. The
+  standing preamble now demands those, but check anyway.
 - **Carry this section into every future handoff.** Any agent writing the next
   handoff copies §7a forward.
 
