@@ -132,9 +132,15 @@ def selftest():
     src = (HELPER / "m3og.c").read_text()
     gate("the branch is selected only by 64/65",
          "#define VHEIGHT_ONLY (LEVEL == 64 || LEVEL == 65)" in src)
-    gate("the guard admits 64-65 without disturbing 51-63 (test12-test24)",
-         "!(LEVEL >= 64 && LEVEL <= 65)" in src
-         and "!(LEVEL >= 51 && LEVEL <= 63)" in src)
+    # Wave 56 prep widened the admitted range to 64-69 for the e19/e22 levels
+    # (66-69). The property this gate exists for is unchanged: the vheight
+    # branch is still exactly 64/65, and 51-63 is still guarded separately.
+    # Assert the range as it now is, plus both untouched facts.
+    gate("the guard admits 64-69, leaving 51-63 and the 64/65 branch intact",
+         "!(LEVEL >= 64 && LEVEL <= 69)" in src
+         and "!(LEVEL >= 51 && LEVEL <= 63)" in src
+         and "#define VHEIGHT_ONLY (LEVEL == 64 || LEVEL == 65)" in src
+         and "#define T14_SINGLE_ONLY (LEVEL >= 66 && LEVEL <= 69)" in src)
     gate("width is read as a check and never written",
          "mem_wr" not in src.split("T14_W_OFF")[1].split("\n")[0])
 

@@ -1,34 +1,107 @@
-# Handoff — Sony A7 III "open gate", as of 2026-12-07 18:10Z
+# Handoff — Sony A7 III "open gate", updated 2026-12-07 19:20Z
 
-HEAD when written: `4cfb77d` (Wave 55). Branch `deep-analysis`. All gates green.
+Base HEAD: `ab81904` (Wave 55). Branch `deep-analysis`; the changes listed in §8 are uncommitted.
+
+**Read §7a before picking up any task.** It sets which agent does what, and it
+is binding: firmware disassembly goes to codex, analysis stays with Claude.
 
 ---
 
-## 0. READ THIS FIRST: the camera is armed and waiting
+## 0. Latest test: e19 moved the live drive timing; confirm by undo
 
-At `180524Z` the `--vheight` run **wrote successfully** and the write is **live in the camera's
-RAM right now**. The helper read both words back:
+The previous e25-only control remains the key negative result: `182648Z_dump` was stock,
+`--vheight` completed at `182716Z`, and the operator confirmed the 4K → 120p → 4K clip cycle before
+`182816Z_dump`. After salvage, e25 still read V=3620/height=2560, e19/e22 were stock, but
+`sgc1_param` remained H455×V3300. No downstream range reflected 2560. e25's patch was no longer
+present in the later `190556Z_dump` (e25 was back to stock there); the later dump has no klog with
+timestamps, so it does not show when or why the table returned to stock.
 
+The latest e19 sequence supplied by the operator:
+
+| Session | Action | Result |
+|---|---|---|
+| `190556Z_dump` | `--baseline` | e19/e22/e25 stock; drive H455×V3300; VTOTAL-bias halfword 320. The result stalled at 349368/352440 bytes and was salvaged. |
+| `190703Z_ve19` | first `--ve19` | refused before writing because the eight bias bytes were not all zero. |
+| `190733Z_vtbias_off` | `--off` | completed; wrote 2 bytes and read back. |
+| `190754Z_ve19` | retry | stopped before camera access because no Sony USB device was present; no write. |
+| `190819Z_ve19` | `--ve19` | completed; wrote one 32-bit word (4 bytes) and read it back. |
+| `190926Z_dump` | `--after` | stalled at 353419/353931 bytes. Salvage recovered the ranges except `reglist` (only 5282/5496 bytes arrived). |
+
+`python3 -I -B linux/diff_dump.py` was run on `190556Z_dump` → `190926Z_dump`. It found:
+
+- `rt_t14` changed only at `+0x8f4/+0x8f5`, e19's V word: 3300 → 3620. Decoding the rows gives
+  e19 `(H455,V3620,2000x1124)`, e22 `(H455,V3300,1920x1080)`, and e25 `(H455,V3300,3840x2160)`.
+- `sgc1_param +0x3c`, the live drive V, changed 3300 → 3620; H stayed 455. The dump's `rt_t18`
+  and `rt_t40` tables did not change.
+- The bias halfword also changed 320 → 0 between these sessions. Therefore this before/after pair
+  is not perfectly single-variable: the bias reset happened after the baseline and before the e19
+  write. Wave 48 had already tested bias=320 across a confirmed 4K24 → HD120 → 4K24 reconfiguration:
+  the encoder showed 1920x1080 @ 120fps, while the live drive stayed H455×V3300 and the timing
+  tables stayed stock. That makes e19 the strong explanation here; still, use the reversal below
+  to close the confound directly.
+- The comparator calls `reglist` “only in the first session” because the after transfer was short;
+  this is missing data, not evidence that the camera removed or changed that range. The sessions
+  have no `klog.txt`, and the transcripts do not report the encoder mode or last frame, so neither
+  a restart nor an explicit 4K/120p recording cycle can be confirmed from these two artifacts.
+
+**Current next action:** the last recovered dump shows e19 patched and the bias at zero. While the
+camera is still in that RAM state, run `--ve19-off`, record short clips in 4K 24p → HD 120p → 4K
+24p, then take `--after`. Compare the new dump directly with `190926Z_dump`. If the live V returns
+to 3300 with e19 restored, that confirms e19 as the active timing entry while the bias stays zero.
+If it does not, verify the mode cycle and dump first; only then restore e19 and consider the e22
+probe. Do not run `--ve22` while e19 is still patched. If the camera has restarted, the guarded
+undo should report the entry's current state; use a new stock dump as the comparison point.
+
+```sh
+./linux/vtotal_bias_stage2.sh --ve19-off --firmware-shown 4.04
+# On camera: record 4K 24p, then HD 120p, then 4K 24p; keep the same power-on.
+./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+python3 -I -B linux/extract_result.py windows/camera_private/<new-after-session>  # if partial
+python3 -I -B linux/diff_dump.py \
+  windows/camera_private/M3K2_20261207T190926Z_dump \
+  windows/camera_private/<new-after-session>
 ```
-e25 before: H=0x1c7 V=0x0ce4 W=0xf00 Ht=0x870      (455, 3300, 3840, 2160)
-e25 after : H=0x1c7 V=0x0e24 W=0xf00 Ht=0xa00      (455, 3620, 3840, 2560)
-drive after: H0x1c7 V0x0ce4                        (not yet latched -- expected)
-DONE: 0x00000008 bytes written in 0x00000002 runs, each read back
-```
 
-The run **reported "stopped"** only because the USB transfer of the *answer* stalled at 28353 of
-32449 bytes. **This is not a failure.** The answer's last line, `== done, bytes before this line:
-0x00007eb2`, is present in `partial_answer.txt`, so the helper ran to completion; the hole is
-mid-file. See §6 on `extract_result.py`.
+The exact commands and salvage path are in §4. This probe only identifies the timing row; it does
+not establish a taller recording. e25's height test remains negative for downstream geometry.
 
-**So the next action needs no write.** If the camera has NOT been powered off since `180524Z`:
+## 0a. Upstream kit update found 2026-12-07
 
-1. Have the operator cycle **4K 24p → HD 120p → 4K 24p**, recording a clip in each.
-2. `./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04`
-3. `./linux/vtotal_bias_stage2.sh --diff`
+Checked again on 2026-12-07: the public [A7 III test kit](https://github.com/ArcaneLantern/a7iii-open-gate-test)
+is at Kit 2 v17. This is a separate, direct open-gate route from the local timing-entry probe:
 
-If the camera HAS been powered off, the table was rebuilt (see §5) and `--vheight` must be re-run
-first, then the cycle, **in the same power-on**.
+- Tests 22/24 keep 3840x2160 output and squeeze a 3:2 picture into it.
+- Tests 23/25 target an exact 3456x2304 recording and update the recorder's `libmpr.so` sites as
+  well as the encoder tables.
+- Tests 26/27 target 3840x2560 and additionally change the kernel memory manager's frame table.
+  They require a fresh start in stills mode before movie mode.
+- Test 20 in that kit is withdrawn: its camera-core values were found wrong after a register-level
+  core emulation. Do not confuse that upstream test number with this local helper's unrelated
+  10-bit test20.
+
+The v17 kit reports 564 emulator checks and says **none of v17 has been run on a camera**; the
+probabilities in its tester guide are estimates, not results. The instructions also require 24p/
+25p full-frame, APS-C off, distortion compensation off, a stock reference clip, and a battery
+pull between parts. The 3840x2560 tests have extra boot-order requirements. Read its current
+[K2_TEST.md](https://github.com/ArcaneLantern/a7iii-open-gate-test/blob/main/K2_TEST.md) before
+using that kit. The repo says test 20 is withdrawn because its camera-core values were wrong, and
+v17's register-level corrections include camera-core modeling. The v17 changes target a complete
+image/recording path; the local e19/e22 levels only diagnose which drive-timing row controls V, so
+the two efforts are complementary. The upstream page documents Windows and macOS launchers; the
+current local workflow is Linux.
+
+The [BIONZ X research repo](https://github.com/ivica00/bionz-x-research) provides useful emulator
+and register-level methods. As of this check, its README labels Open Gate 3:2 emulator-only; the
+ILCE-6400 RAM trial restored cleanly but recorded no 3:2 clip, and the guarded kit run stayed 16:9
+because its MP4 hooks were not on the recording path. It lists ILCE-7M3 among offline reference
+profiles awaiting testers, not as an A7 III camera result. The ArcaneLantern v17 kit separately
+uses an A7 III register-level model for its camera-core corrections. Treat BIONZ X A6400 work as
+methodology only, not evidence that either upstream open-gate approach works on this A7 III.
+
+Local next-step choice: the e19 probe has now moved the live drive V and is awaiting a clean undo
+confirmation. If the priority is trying an actual 3:2 file, use a clean v17 kit folder and follow
+its instructions; do not combine its tests with the local helper stages. Clear the persistent
+local VTOTAL bias with `--off` before switching workflows.
 
 ---
 
@@ -39,10 +112,14 @@ camera's **RAM only**, via a service-mode helper library. **Nothing is ever flas
 
 ## 2. Where the chain stands
 
-The sensor drive's frame geometry comes from **one table**, and we can move it:
+The sensor drive's frame timing comes from **one table**. Wave 51 moved it by changing three
+same-timing entries. The e25-only control did not move it; the e19-only write now tracks a live V
+change, but that before/after comparison also includes clearing the bias:
 
 ```
-rt_t14 entry 25 w3 (V)  ->  sgc1_param +0x3c  ->  the sensor drive      PROVEN (Wave 51)
+rt_t14 e19/e22/e25 w3 (V)  ->  sgc1_param +0x3c  ->  the sensor drive  PROVEN (Wave 51)
+e25 alone                   ->  sgc1_param +0x3c                        NO EFFECT (Wave 55)
+e19 alone                   ->  e19 V 3300->3620; drive V 3300->3620   STRONG, reverse to confirm
 ```
 
 `rt_t14` @ `0x64200000`, 47 entries x `0x78`. Entry layout (Wave 52, `wave52.py`):
@@ -61,16 +138,25 @@ Entries that matter:
 
 | entry | H | V | geometry | fps | note |
 |---|---|---|---|---|---|
-| e19 | 455 | 3300 | 2000x1124 | 23.98 | shares e25's timing, NOT its geometry |
+| e19 | 455 | 3300 | 2000x1124 | 23.98 | likely active 4K24 timing row; e19-only run moved live V |
 | e22 | 455 | 3300 | 1920x1080 | 23.98 | same |
 | e24 | 455 | 2640 | 3840x2160 | 29.97 | 4K 30p — 1.222 line-times/line, the tightest known |
-| **e25** | 455 | 3300 | 3840x2160 | 23.98 | **4K 24p, the one we write** |
+| **e25** | 455 | 3300 | 3840x2160 | 23.98 | 4K geometry row; e25-only V write did not move the drive |
 | e28 | 525 | 2860 | 6000x3376 | 23.98 | full sensor at 24p already exists — see §4 |
 
 ## 3. What is proven (each with a gated selftest)
 
-- **Wave 51** (`wave51.py`, 22 gates): writing `rt_t14` V moved the hardware. V 3300 → 3620,
-  frame 41.708 → 45.753 ms, pixel clock unchanged at 36.000 MHz, `lost sync seen: no`.
+- **Wave 51** (`wave51.py`, 22 gates): writing `rt_t14` V in e19, e22, and e25 together moved the
+  hardware. V 3300 → 3620, frame 41.708 → 45.753 ms, pixel clock unchanged at 36.000 MHz,
+  `lost sync seen: no`. It did not identify which entry was live.
+- **One-entry results:** e25 V/height alone did not move `sgc1_param` (Wave 55). The latest e19
+  write changed its V word from 3300 to 3620 while the after dump's live drive also read V3620;
+  e22 and e25 stayed stock. Since the baseline also had bias 320 and the later dump had bias 0,
+  confirm attribution with e19's guarded undo and another mode cycle.
+- **Wave 48** (`wave48.py`, 29 gates): bias=320 remained in place through a verified 4K24 → HD120
+  → 4K24 reconfiguration. The encoder showed 1920x1080 @ 120fps, yet the live drive and timing
+  tables stayed at V3300/stock. This is why the concurrent bias reset in the e19 comparison is a
+  known confound to close, but not an equally likely cause.
 - **Wave 53** (`wave53.py`, 15 gates): **that lever is isolated.** All 23 encoder/readout ranges
   byte-identical. The chain is exactly three links. **So more frame time buys no more picture.**
 - **Wave 53**: the height is **independent** of V — e24 and e25 share height 2160 with different
@@ -85,24 +171,28 @@ Entries that matter:
 
 ## 4. What is open
 
-1. **Is `rt_t14` e25 w20 (height) live?** THE CURRENT EXPERIMENT. Awaiting only a mode cycle.
-   - **Do not expect a taller recording.** `3840x2160` is asserted in at least six other places
-     this does not write (`enc_state_yc` x3, `yc_mode_table`, `avc_row4`, `create_ch_23976`).
-     Expect readout and encoder to disagree. **The question is liveness only.**
-   - Read: does anything reflect **2560**? Check `dfe_img0`/`dfe_img1`, `size_rt_ntsc`,
-     `sgc1_param`'s untouched fields. Wave 53 proved a V change alone moves **nothing** in 23
-     ranges, so **any** downstream movement is attributable to the height.
-2. **Is e25 actually the live entry?** Wave 51 wrote e19, e22 **and** e25 (all share 455x3300),
-   so its attribution was never airtight. This run writes **e25 alone** — so the same cycle
-   settles it. **If the drive reaches 3620, e25 is confirmed. If it stays 3300 after a genuine
-   cycle, the live entry is e19 or e22 and Wave 51 needs correcting.**
-3. **How far can V go?** Cheap and safe; bounds what a height change costs in frame time. Nobody
+1. **Confirm e19 as the active timing entry for 4K 24p.** The e19-only write and the live V both
+   read 3620, with e22/e25 unchanged; bias also changed 320→0 in the comparison. The next test is
+   the guarded `--ve19-off`, then an explicit 4K 24p → HD 120p → 4K 24p recording cycle and dump.
+   New local levels `ve19`/`ve19_off` and `ve22`/`ve22_off` each check that bias, sibling entries,
+   e25, and the `rt_t18`/`rt_t40` row are stock before changing one word. Do not test e22 until e19
+   has been put back.
+2. **Which height field feeds the active 4K readout?** Raising e25's height to 2560 produced no
+   downstream geometry change in this cycle. It was stock again in the `190556Z_dump`; resolve e19's
+   height consumer after confirming the timing-row reversal. Keep the encoder/readout mismatch
+   warning: `3840x2160` is asserted in at least six other places this helper does not write
+   (`enc_state_yc` x3, `yc_mode_table`, `avc_row4`, `create_ch_23976`).
+3. **How far can V go?** This bounds what a height change costs in frame time. Nobody
    has found the edge. Widen `--vheight`/`--vrow14` to take a target.
 4. **e28 is a 6000x3376 readout at 23.98 fps that already exists** (H525 x V2860 = 1,501,500
    clocks, identical to e25's 455 x 3300). Pointing the 4K 24p path at e28's geometry may be a
    better route than growing e25. Unexplored. `w0` is a mode id (77 for e25, 31 for e28) —
    what selects an entry is not yet known and is worth tracing.
 5. `rt_t18`'s real role: it feeds `sgc1_param +0xa8`/`+0xfc` row copies that are **stale**.
+6. **Direct 3:2 recording:** upstream v17 tests 23/25 change encoder and recorder output sizes;
+   tests 26/27 also change the memory manager's allocation table. These are emulator-checked but
+   camera-unverified. See §0a and its tester instructions; its test numbers differ from this local
+   helper's.
 
 ## 5. Pitfalls that have each cost a run
 
@@ -119,6 +209,10 @@ Entries that matter:
   now reports it separately with the reason.
 - **Confirm a mode change actually happened** before concluding anything from a null. Two runs
   were wasted on this. `--diff` prints the encoder configuration from each transcript.
+- **A partial dump can still answer most questions.** `190926Z_dump` stalled only 512 bytes short;
+  salvage recovered all relevant table and drive ranges, while `reglist` was incomplete and must
+  be ignored in the diff. No klog or explicit encoder/last-frame summary was captured in these two
+  sessions, so their restart status and mode-cycle completion remain unverified.
 - **Do not use `pkill -f`** — it has killed this shell's own ancestor (exit 144). Use
   `until ! pgrep -f ...; do sleep 5; done`. Foreground `sleep N; cmd` is blocked by the harness.
 - **Gate discipline.** Four separate gates have failed by asserting *"in EVERY session"* about a
@@ -152,7 +246,8 @@ export FW=/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/
 
 **LEVEL map** (`m3og.c`): 1 dump, 11 test1, 21-30 test2-11, 31 putback, 41 norestart, 42 nocheck,
 43 dfelog, 44 vtbias, 45 vtbias_off, 46 vrow, 47 vrow_off, 48 vrow14, 49 vrow14_off,
-**51-63 test12-test24** (so 50/51 were NOT free), **64 vheight, 65 vheight_off**.
+**51-63 test12-test24** (so 50/51 were NOT free), **64 vheight, 65 vheight_off**,
+**66/67 e19 V on/off, 68/69 e22 V on/off**.
 
 ## 7. Working rhythm
 
@@ -162,3 +257,79 @@ waveNN.py` with a `selftest` subcommand. Gates assert things that are **true and
 firmware or the dumps** — negative and disconfirming results are recorded as carefully as positive
 ones (Waves 50 and 55 are both largely negative and both valuable). Record what was *wrong* as
 well as what was right; several waves' most useful content is a corrected mistake.
+
+## 7a. Division of labour — binding, set by the operator 2026-12-07
+
+**Claude does the thinking, codex does the doing.** This is the operator's
+instruction, not a suggestion, and it applies to the rest of this project.
+
+| Work | Agent |
+|---|---|
+| Firmware disassembly or decompilation, anything needing REA/Ghidra | **codex** |
+| Reading dumps, findings and transcripts; census and arithmetic over already-extracted data | Claude |
+| Designing the next experiment; deciding what the evidence supports | Claude |
+| Writing the brief that codex runs; evaluating what codex returns | Claude |
+| Building/re-pinning helper libraries, running the camera kit | codex or the operator |
+
+Why it is split this way: codex has the `rea` MCP server (Ghidra 12.2, 1200s
+tool timeout) and runs at max reasoning effort. Claude has no decompiler, so a
+question that a decompiler answers in one call costs Claude a long detour
+through byte patterns. The `trace_rt_t14_selector.py` work is the worked
+example: Claude narrowed the target and gated the dead ends statically, codex
+decompiled the installer, then Claude verified the result against the firmware
+and extended it.
+
+How to hand off to codex, from the repo root:
+
+```sh
+codex exec --approve-for-me - < brief.txt
+```
+
+`--approve-for-me` is required: every `rea` tool is `approval_mode = "approve"`
+in `~/.codex/config.toml`, so a non-interactive run stalls on the first tool
+call without it. It cannot be combined with `-s/--sandbox`; it already implies
+workspace-write. Scope the brief explicitly — state what not to touch (camera,
+commits, helper rebuilds), name the one output file, and list the dead ends
+already gated so codex does not re-walk them.
+
+Two standing rules:
+
+- **Verify, do not relay.** Whatever codex reports, check it against the
+  firmware or the dumps before it becomes a finding. Codex's selector trace was
+  sound, but its build-input address was left unresolved and was found by a
+  stride search afterwards.
+- **Carry this section into every future handoff.** Any agent writing the next
+  handoff copies §7a forward.
+
+## 8. Work completed in this continuation
+
+### Local e19/e22 diagnostic steps
+
+Prepared guarded helper levels 66–69:
+
+| Level | CLI step | Action | SHA-256 pinned in `m3og.py` |
+|---|---|---|---|
+| 66 | `ve19` | Set only `rt_t14` e19 V to 3620 | `75333a606df3071c8c3500ad2e99cd575ec07b8d9d8b1d2da1d1b73d91c13f7b` |
+| 67 | `ve19_off` | Restore only e19 V to 3300 | `56e32aad60c9e9e097d628982e3fc2118572176e3afb72c31417c0bd7f433b76` |
+| 68 | `ve22` | Set only `rt_t14` e22 V to 3620 | `f9560b21aba09ab8c580c8f6c835579d3e58186a96c114f9b21610cefe4eaf26` |
+| 69 | `ve22_off` | Restore only e22 V to 3300 | `462ec0d3da15badb12cc200cc5056eab26064ceb612273e06c86103326b2ca05` |
+
+The C helper checks the selected row's geometry, sibling V, e25 geometry/V, stock `rt_t18` and
+`rt_t40` row 25, and all eight bias bytes before writing. It writes one 32-bit V word, reads it
+back, and attempts to restore the original word if verification fails. `m3og.py` now has pinned
+hashes and dry-run simulation for each step; `build_m3og.sh` includes all four libraries; and
+`linux/vtotal_bias_stage2.sh` exposes `--ve19[-dry/-off]` and `--ve22[-dry/-off]` with the current
+reversal sequence in its operator notes. Only the new levels use helper version `m3og_v15`.
+
+The helper build completed. Existing helper libraries were rebuilt from the changed shared source
+as well, so several tracked `.so` files have changed and the new hashes are pinned; these generated
+library changes are part of the working tree. No firmware image was edited and no commit was made.
+
+The operator's supplied run output shows the wrapper's Wave 40 checks (47 passed), Wave 45 checks
+(25 passed), and partial-answer gates (13/13 passed). The successful `190819Z_ve19` camera run
+then wrote and read back the one e19 word. This continuation's dump evaluation was read-only; the
+assistant did not run the camera or the repository test suites. A final `git diff --check` passed.
+
+This is still probe preparation/evidence, not a formal Wave 56 finding: there is no committed
+`wave56.py` or new section in `FINDINGS.md` yet. Add those only after the e19 reversal gives a
+clean, mode-cycled comparison and the result can be asserted from named sessions.

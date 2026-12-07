@@ -67,6 +67,9 @@
  *   level 63  TEST 24 (gate 4). Test 23 plus test 19's six image-stage cells (img output 8 -> 10 bit). Thirteen bytes.
  *             Compare with test 23 on a smooth gradient: does the 10-bit file carry more than 8 bits of picture?
  *             Tests 9 to 24 also set the no-restart bit (level 41) and the status-print bits (level 43) themselves.
+ *   level 64  VHEIGHT ON. Raises rt_t14 e25's height 2160 -> 2560 and V 3300 -> 3620; level 65 restores both.
+ *   levels 66/67 VE19 ON/OFF. Changes only rt_t14 e19's V 3300 <-> 3620, with stock-state interlocks.
+ *   levels 68/69 VE22 ON/OFF. Changes only rt_t14 e22's V 3300 <-> 3620, with stock-state interlocks.
  *   level 31  PUT BACK. Writes the 4.04 bytes back wherever a test changed them, and clears the switch bits below.
  *   level 41  NO RESTART (v4). Sets bit 0x40 of the firmware's own switch byte for its output-sync refresh loop: the loop
  *             keeps retrying but never forces the restart. One byte.
@@ -113,8 +116,8 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 65)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63 or 64 to 65"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63 or 64 to 69"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
@@ -131,6 +134,8 @@ typedef unsigned long long u64;
 /* Wave 54: 64 raises the 4K entry's HEIGHT (and V with it), 65 puts both back. 64/65 rather than
  * 50/51 because 51 to 63 are already test12 to test24. Level 65 is the only undo. */
 #define VHEIGHT_ONLY (LEVEL == 64 || LEVEL == 65)
+/* Wave 56 experiment: isolate the rt_t14 V word in one of the two same-timing sibling entries. */
+#define T14_SINGLE_ONLY (LEVEL >= 66 && LEVEL <= 69)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
 #endif
@@ -153,7 +158,11 @@ struct block { const char *name; u32 va; u32 len; const u8 *stock; u16 poff[24];
 struct range { const char *name; u32 va; u32 len; };
 #include "m3og_design.h"
 
+#if T14_SINGLE_ONLY
+#define VERSION "m3og_v15"
+#else
 #define VERSION "m3og_v14"
+#endif
 #define KLOG_PHYS 0x035A5000u
 #define KLOG_LEN 0x20000u
 #define RESULT_CAP (900u * 1024u)        /* /tmp_network is a 1024 KB tmpfs: the log copies stop here */
@@ -839,6 +848,176 @@ static void write_level(int idok, const int st[N_BLOCKS])
     if (w == 0xffffffffu) ps("NOT DONE: the switch byte could not be written; it was put back\n");
     else if (!w) ps("NOTHING TO DO: the switch bit is already set\n");
     else ps("DONE: 0x00000001 bytes written in 0x00000001 runs, each read back\n");
+}
+#elif T14_SINGLE_ONLY
+/* Wave 56: isolate the timing word in one rt_t14 entry at a time.
+ *
+ * Wave 55 showed that e25 alone is not the active 4K timing source. Wave 51 changed e19, e22 and
+ * e25 together, so this pair of steps tests e19 and e22 independently. Each step writes one 32-bit
+ * V word only. The matching *_off level is the only undo; a restart is not relied on to undo it.
+ *
+ * Interlocks keep this a one-variable experiment: the other same-timing entry and e25 must have
+ * stock V; e25 must also have stock 4K geometry; rt_t18/rt_t40 row 25 must be stock; and the old
+ * VTOTAL bias object's eight bytes must be zero. The selected entry's H/width/height must match
+ * its known row. Every check happens before the write, then the one V word is read back and put
+ * back if verification fails.
+ */
+#if LEVEL == 66 || LEVEL == 67
+#define T14_SINGLE_ENTRY T14_E_A
+#define T14_SINGLE_SIBLING T14_E_B
+#define T14_SIBLING_WIDTH 1920u
+#define T14_SIBLING_HEIGHT 1080u
+#define T14_SINGLE_WIDTH 2000u
+#define T14_SINGLE_HEIGHT 1124u
+#define T14_SINGLE_LABEL "e19"
+#elif LEVEL == 68 || LEVEL == 69
+#define T14_SINGLE_ENTRY T14_E_B
+#define T14_SINGLE_SIBLING T14_E_A
+#define T14_SIBLING_WIDTH 2000u
+#define T14_SIBLING_HEIGHT 1124u
+#define T14_SINGLE_WIDTH 1920u
+#define T14_SINGLE_HEIGHT 1080u
+#define T14_SINGLE_LABEL "e22"
+#endif
+#if LEVEL == 66 || LEVEL == 68
+#define T14_SINGLE_NEED T14_STOCK_V
+#define T14_SINGLE_WANT T14_VALUE
+#else
+#define T14_SINGLE_NEED T14_VALUE
+#define T14_SINGLE_WANT T14_STOCK_V
+#endif
+
+struct t14_fields { u32 h, v, w, ht; };
+
+static u32 rd32(u32 va, int *ok)
+{
+    u8 w[4];
+    if (!mem_rd(va - PHYS_DELTA, w, 4)) { *ok = 0; return 0; }
+    return (u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24;
+}
+
+static int read_t14(u32 ent, struct t14_fields *f)
+{
+    int ok = 1;
+    u32 base = T14_VA + ent * T14_STRIDE;
+    f->h = rd32(base + T14_HMAX_OFF, &ok);
+    f->v = rd32(base + T14_V_OFF, &ok);
+    f->w = rd32(base + T14_W_OFF, &ok);
+    f->ht = rd32(base + T14_H2_OFF, &ok);
+    return ok;
+}
+
+static int write_t14_v(u32 ent, u32 v)
+{
+    u8 w[4], back[4];
+    u32 va = T14_VA + ent * T14_STRIDE + T14_V_OFF;
+    w[0] = (u8)v;
+    w[1] = (u8)(v >> 8);
+    w[2] = (u8)(v >> 16);
+    w[3] = (u8)(v >> 24);
+    return mem_wr(va - PHYS_DELTA, w, 4) && mem_rd(va - PHYS_DELTA, back, 4)
+           && same(w, back, 4);
+}
+
+static void show_t14_entry(u32 ent, const char *when)
+{
+    struct t14_fields f;
+    ps("t14["); phex(ent, 2); ps("] "); ps(when); ps(":");
+    if (!read_t14(ent, &f)) { ps(" READ FAILED\n"); return; }
+    ps(" H"); phex(f.h, 8); ps(" V"); phex(f.v, 8);
+    ps(" W"); phex(f.w, 8); ps(" Ht"); phex(f.ht, 8); nl();
+}
+
+static void show_t14_entries(const char *when)
+{
+    show_t14_entry(T14_E_A, when);
+    show_t14_entry(T14_E_B, when);
+    show_t14_entry(T14_E_C, when);
+}
+
+static void show_drive(const char *when)
+{
+    u8 w[4];
+    ps("drive "); ps(when); ps(": H");
+    if (mem_rd(SGC1_VA + SGC1_H_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else ps("????????");
+    ps(" V");
+    if (mem_rd(SGC1_VA + SGC1_V_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else ps("????????");
+    nl();
+}
+
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    struct t14_fields selected, sibling, e25;
+    u8 bias[8];
+    int ok = 1;
+    (void)st;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    if (!idok) { ps("NOT DONE: av-cam identity not confirmed; nothing is written\n"); return; }
+
+    show_t14_entries("before");
+    show_drive("before");
+
+    if (!mem_rd(VTBIAS_VA - PHYS_DELTA, bias, sizeof bias)) {
+        ps("NOT DONE: the VTOTAL bias fields could not be read\n"); return;
+    }
+    for (int i = 0; i < (int)sizeof bias; i++) {
+        if (bias[i]) {
+            ps("NOT DONE: the VTOTAL bias fields are not all zero; run --off first\n"); return;
+        }
+    }
+
+    /* The sibling entry and the 4K geometry row must be stock, so a drive change can be assigned
+     * to this selected V word alone. */
+    if (!read_t14(T14_SINGLE_ENTRY, &selected) || !read_t14(T14_SINGLE_SIBLING, &sibling) ||
+        !read_t14(T14_E_C, &e25)) {
+        ps("NOT DONE: an rt_t14 entry could not be read\n"); return;
+    }
+    if (selected.h != T14_STOCK_H || selected.w != T14_SINGLE_WIDTH ||
+        selected.ht != T14_SINGLE_HEIGHT ||
+        (selected.v != T14_SINGLE_NEED && selected.v != T14_SINGLE_WANT)) {
+        ps("NOT DONE: "); ps(T14_SINGLE_LABEL); ps(" does not match its known geometry or V state\n"); return;
+    }
+    if (sibling.h != T14_STOCK_H || sibling.v != T14_STOCK_V ||
+        sibling.w != T14_SIBLING_WIDTH || sibling.ht != T14_SIBLING_HEIGHT ||
+        e25.h != T14_STOCK_H || e25.v != T14_STOCK_V || e25.w != T14_STOCK_WIDTH ||
+        e25.ht != T14_STOCK_HEIGHT) {
+        ps("NOT DONE: the other timing entry or e25 is not stock; clear prior table edits first\n"); return;
+    }
+
+    /* rt_t18/rt_t40 are an independently disproven path, but keep their Wave 48 write undone so
+     * the experiment has no stale table edit alongside the rt_t14 change. */
+    {
+        const u32 tables[2] = {RT_T18_VA, RT_T40_VA};
+        for (int i = 0; i < 2; i++) {
+            u32 c8 = rd32(tables[i] + VROW_C8_OFF, &ok) & 0xffffu;
+            u32 c12c13 = rd32(tables[i] + VROW_C12_OFF, &ok);
+            if (!ok) { ps("NOT DONE: rt_t18/rt_t40 row 25 could not be read\n"); return; }
+            if (c8 != T14_STOCK_V - 1u || c12c13 != (T14_STOCK_V | (T14_STOCK_V << 16))) {
+                ps("NOT DONE: rt_t18/rt_t40 row 25 is not stock; run --vrow-off first\n"); return;
+            }
+        }
+    }
+
+    if (selected.v == T14_SINGLE_WANT) {
+        ps("NOTHING TO DO: "); ps(T14_SINGLE_LABEL); ps(" already holds this level's V\n"); return;
+    }
+    if (!write_t14_v(T14_SINGLE_ENTRY, T14_SINGLE_WANT)) {
+        if (write_t14_v(T14_SINGLE_ENTRY, selected.v))
+            ps("NOT DONE: the V write or read-back failed; the original word was put back\n");
+        else
+            ps("!! UNDO INCOMPLETE: the V write failed and the original word could not be verified\n");
+        show_t14_entry(T14_SINGLE_ENTRY, "after the put-back");
+        return;
+    }
+    show_t14_entries("after");
+    show_drive("after");
+    ps("NOTE: only "); ps(T14_SINGLE_LABEL); ps(" V changed. Force 4K 24p -> HD 120p -> 4K 24p,\n"
+       "recording in each, then dump. If the drive stays at V3300, undo this entry before trying the other.\n");
+    ps("DONE: 0x00000004 bytes written in 0x00000001 run, read back\n");
 }
 #elif VHEIGHT_ONLY
 /* Wave 54: is rt_t14's HEIGHT word live, as its V word turned out to be?
@@ -1534,6 +1713,14 @@ static const char *const LEVEL_NAME =
     "vheight";
 #elif LEVEL == 65
     "vheight_off";
+#elif LEVEL == 66
+    "ve19";
+#elif LEVEL == 67
+    "ve19_off";
+#elif LEVEL == 68
+    "ve22";
+#elif LEVEL == 69
+    "ve22_off";
 #else
     "putback";
 #endif

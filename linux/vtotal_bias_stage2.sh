@@ -144,6 +144,25 @@
 #   write. The readout and the encoder will disagree. The question is whether the drive follows
 #   the height at all -- the same question V faced, and the answer decides whether open gate is a
 #   short list of fields or something else entirely.
+#
+# e19 REVERSAL (latest captured result, 2026-12-07)
+#   The successful --ve19 wrote e19 V=3620; the salvaged after-dump read drive V=3620 too. e22/e25
+#   remained stock. That comparison also includes clearing the bias from 320 to 0, so confirm by
+#   undoing e19 while bias remains zero:
+#
+#     ./vtotal_bias_stage2.sh --ve19-off --firmware-shown 4.04
+#     >>> record 4K 24p, HD 120p, then 4K 24p, without restarting
+#     ./vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#     python3 -I -B linux/extract_result.py <new-after-session>   # only if the result stalled
+#     python3 -I -B linux/diff_dump.py \
+#       windows/camera_private/M3K2_20261207T190926Z_dump <new-after-session>
+#
+#   A return to drive V3300 with e19 restored confirms e19's role. If it stays at 3620, first
+#   verify that the mode cycle happened; then dump again before considering e22. Do not run --ve22
+#   while e19 is still patched. The levels each change one 32-bit V word and have an explicit undo.
+#   Level ve19 itself refuses unless the bias, rt_t18/rt_t40 row 25, e22 and e25 are stock.
+#   Nothing is flashed; the edits are in camera RAM and the undo levels restore them explicitly.
+#   Build and show the pinned hashes with --build before connecting the camera.
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
@@ -282,7 +301,7 @@ case "${1-}" in
     exec python3 -I -B "$HERE/diff_dump.py" "$BASE" "$NEW" ;;
   --build)
     cd "$HERE/../windows/tools/camera_tests/K2_open_gate/helper" || exit 1
-    PATH="/home/brennan/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias|vrow"
+    PATH="/home/brennan/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias|vrow|ve19|ve22"
     exit $? ;;
   --dry-run)  verify; STEP=vtbias;     MODE=--dry-run ;;
   --write)    verify; STEP=vtbias;     MODE=--go ;;
@@ -302,6 +321,13 @@ case "${1-}" in
   --vheight-dry) verify; STEP=vheight;     MODE=--dry-run ;;
   --vheight)     verify; STEP=vheight;     MODE=--go ;;
   --vheight-off)         STEP=vheight_off; MODE=--go ;;
+  # Wave 56: isolate the timing V word in e19 or e22 of rt_t14.
+  --ve19-dry) verify; STEP=ve19;     MODE=--dry-run ;;
+  --ve19)     verify; STEP=ve19;     MODE=--go ;;
+  --ve19-off)         STEP=ve19_off; MODE=--go ;;
+  --ve22-dry) verify; STEP=ve22;     MODE=--dry-run ;;
+  --ve22)     verify; STEP=ve22;     MODE=--go ;;
+  --ve22-off)         STEP=ve22_off; MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
 shift

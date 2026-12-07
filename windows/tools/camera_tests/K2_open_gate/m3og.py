@@ -206,41 +206,41 @@ KNOWN = json.loads((HERE.parent / "K1_readonly" / "expected_404.json").read_text
 STEPS = {
     "dump": ("libJit_m3og_dump.so", "54186c7f4b7a36f361b66e8ce6b7b4c7315f75f78ea2963faaadc20d0309a16e", False,
              "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table, live sfmc_enc_timing fileformat, the live VTOTAL bias object (vt_bias_obj, deep_analysis Wave 38) and the mode selector byte that decides whether the Path A VTOTAL generator runs at all (mode_sel +6, deep_analysis Wave 45)"),
-    "test1": ("libJit_m3og_test1.so", "f46ffe4cddbe69c78c5e1f314aed56c090bc66e06b4bcfa46f498b8f99db845b", True,
+    "test1": ("libJit_m3og_test1.so", "c8e683f7d4bd04330151d7b081be198499a32173c22a083fa039800284901234", True,
               "TEST 1: the 4K 24p/25p full-frame sensor mode reads the whole sensor height (7 bytes)"),
-    "test2": ("libJit_m3og_test2.so", "b3e92029d975461dc1d82eef28e879d1505d48ea207097132d86f6c7c002ea2a", True,
+    "test2": ("libJit_m3og_test2.so", "a9248f9e8f2409626c4f3f6e67d4848403d3ed62d743f50aceb8c4e4e15dc97c", True,
               "TEST 2: sensor + front end + timing: the whole 3:2 height squeezed into the stock 4K file"),
-    "test3": ("libJit_m3og_test3.so", "cf49d386dd9391aab824892c8c9d5f3f4e2fe82f25532e9fe7616b8f55d3ce39", True,
+    "test3": ("libJit_m3og_test3.so", "09553497d689ae14eb4802e3aaa890a066f8477979ba9a0f23c9da92ba102380", True,
               "TEST 3: 92 more rows with the stock line period (picture 3468 rows; 59.94 system)"),
-    "test4": ("libJit_m3og_test4.so", "f80c513f65a5ee788b4057f39597be9a627af7621487c29c79789c43813013c2", True,
+    "test4": ("libJit_m3og_test4.so", "9f379dc068f44fcfc7c5262f91e34b2edd8c91971394e108a0c50704793974ec", True,
               "TEST 4: as test 2 for a quarter of the extra height (picture 3532 rows)"),
-    "test5": ("libJit_m3og_test5.so", "0959892b3821b55e41a4996c23cea12c3caec4ab63c011a7ac1528d8c09584b5", True,
+    "test5": ("libJit_m3og_test5.so", "7146be5a7609b37ca0f4c0aec422a16547d6fdac232c7f4d01fb04ed92e5c0b9", True,
               "TEST 5: test 3 plus the size row (inner height 3468): does the whole taller picture arrive?"),
-    "test6": ("libJit_m3og_test6.so", "0e636eb0c83e84475181ae9a682007183fe9005e4cc5ed9362dcc911943a9ade", True,
+    "test6": ("libJit_m3og_test6.so", "77556bb9e68a98036d04bf76c2037663369eda416580b9ddefe8ac55e2b141f2", True,
               "TEST 6: test 3 with the first sensor row moved up by all 92 rows (row 281): is the frame whole?"),
-    "test7": ("libJit_m3og_test7.so", "0c49cd45291dca5d0de9aaf773dfc6e69c82393b8a9fdb143ae6946a4ce8b41e", True,
+    "test7": ("libJit_m3og_test7.so", "6a42297d55acb27351f8e9b6acc9dfa92459f0568914206ecb831d807e3dd7da", True,
               "TEST 7: test 3 with the timing pair's line count raised twice as far (1810): is the frame whole?"),
-    "test8": ("libJit_m3og_test8.so", "329403a9f6af2eaab404722dfcfe30fea2e035a13d0bce13d123ec98a9891a23", True,
+    "test8": ("libJit_m3og_test8.so", "15d171d7dd4eee59c1fe1c7f805f3836ccad891b8662082538840660b8374701", True,
               "TEST 8: test 3 with the sensor's row count raised twice as far (3596 rows): is the frame whole?"),
-    "test9": ("libJit_m3og_test9.so", "874ad05ad965a38d4fbccc4428c5353f474f9a2bf088133d2aef690d314a3fec", True,
+    "test9": ("libJit_m3og_test9.so", "35f8b7455658cb6c237a353b2a40cd0c2ce7b074e3cce0df6783db7f1c10ee68", True,
               "TEST 9: test 3 plus the front end's own line counts (45 fields); also sets no-restart and the front-end log"),
-    "test10": ("libJit_m3og_test10.so", "56af785167810c23ff740621b5cf06d89a7e861b45e7f620c1c04242f32b82d1", True,
+    "test10": ("libJit_m3og_test10.so", "da0a44cd5335aae94ef01702e144c99e64b5130df435599ae38bb677f094c0e8", True,
                "TEST 10: test 9 plus the front end's geometry table (12 height words); also sets no-restart and the front-end log"),
-    "test11": ("libJit_m3og_test11.so", "99a3e5066a65f973175ca5d732eabaeacb8451dc1ee215345674aa7454deaa70", True,
+    "test11": ("libJit_m3og_test11.so", "b7648e248666ead94259f061f2f90f08a7cd126e60660b6edee01aca8e3c59fc", True,
                "TEST 11: test 9 with the line period 814 so the taller frame ends in time; also sets no-restart and the front-end log"),
-    "test12": ("libJit_m3og_test12.so", "684976d64875304acf5ddb83913d35ef9ced3496de2dc2e981dc0cbcb3907d22", True,
+    "test12": ("libJit_m3og_test12.so", "66b52f9f8a73493112e09f845137a82916cd61531319024ad62a3bb732c4ea01", True,
                "TEST 12: test 11 plus the front end's three frame-memory ports at 3529 lines; also sets no-restart and the front-end log"),
-    "test13": ("libJit_m3og_test13.so", "31ebc89a13f883e34214b4499caeabe9b033969b6dd992e71f851843ca7f7ee2", True,
+    "test13": ("libJit_m3og_test13.so", "de923b4966f19506f8031abe195cb0f508d15f62c88aa779d0a26ea67c4677af", True,
                "TEST 13: test 9 plus the same three ports (stock line period); also sets no-restart and the front-end log"),
-    "test14": ("libJit_m3og_test14.so", "27b867de53a1eb2771f27a3bfd0838142504dbe9bef5f0d000e3a9af5bf159a4", True,
+    "test14": ("libJit_m3og_test14.so", "f34a417a3d9f960dd08ab4c79a7a70136f04395bb761e244be5b64560dee2984", True,
                "TEST 14: test 12 plus the front end's geometry table at the taller height (12 height words); also sets no-restart and the front-end log"),
-    "test15": ("libJit_m3og_test15.so", "a4e1a05079214a26ba9d313bbfadb272315075c96d6e5f154740cbb99003024e", True,
+    "test15": ("libJit_m3og_test15.so", "a5330fd554945ea25343afbc4ad3682f1853f53124688e21c67eccff34a97d99", True,
                "TEST 15: test 12 plus ten of those height words (the two inner heights stay stock); also sets no-restart and the front-end log"),
-    "test16": ("libJit_m3og_test16.so", "b0445f43cea6a194052f645758c3cf27077745a6ad7c790e46d7df58e5ff34ce", True,
+    "test16": ("libJit_m3og_test16.so", "a301e7cfa1ea8769d9b4404fe58a2a701da1df0403f778bd5bca53021ba36d33", True,
                "TEST 16: test 12 with the sensor window from row 329 and the sensor's block registers left stock; also sets no-restart and the front-end log"),
-    "test17": ("libJit_m3og_test17.so", "8a7992574d25637934951faefc2420e5d3ebe171acacc6649135f8b9add793ca", True,
+    "test17": ("libJit_m3og_test17.so", "c6b3b3812f7fe35e9d5e5c9022c232289a1b73218ac2eae6159a711aba253d83", True,
                "TEST 17: test 12 with the sensor window from row 281 and matching block registers; also sets no-restart and the front-end log"),
-    "test18": ("libJit_m3og_test18.so", "8e532a2727dc2fc1ab40cc8620ec0f86e33ba35b8f68e4335adcd633ce8a93a0", True,
+    "test18": ("libJit_m3og_test18.so", "fbd97387e1db1eb3b07d3e72e1ad5ae085f11e395b77a4ba1aa324e014b5077e", True,
                "TEST 18 (VTOTAL bias): adds +320 lines to the receiver V-total baseline (code at 0x63b65f48/0x63b66126); confirmation step, no capture patch; sets no-restart+front-end log so the patch survives movie re-init"),
     "test19": ("libJit_m3og_test19.so", "b5c4bdf251f88bc751d73ff590921ca682acdb489a34d85d67ac79c9a3bbda95", True,
                "TEST 19 (10-bit): the image stage's output format 8 -> 10 bit in both pipes (6 bytes: clamp 0x1e68 0xff->0x3ff, depth 0x1eac/0x1eb4 8->10); open-gate blocks stay stock; sets no-restart and the front-end log"),
@@ -256,11 +256,11 @@ STEPS = {
                "TEST 24 (gate 4): test 23 plus test 19's image-stage cells, img output 8 -> 10 bit (13 bytes); sets no-restart and the front-end log"),
     "putback": ("libJit_m3og_putback.so", "618b07a27772f47a679c1008498b9b3201bbf3a94e6986e6808cff7e90c1eca1", True,
                 "PUT BACK: the 4.04 bytes again wherever a test changed them; the switches and the front-end log cleared"),
-    "norestart": ("libJit_m3og_norestart.so", "a5c6e88009e8f2ce4eb16781fbc9c74d7213da1893ccd000de49262cb2848477", True,
+    "norestart": ("libJit_m3og_norestart.so", "beffd583012e30d59f8b33a273b5cb497d07d937dcd4f9d9aa4f9615fca6d7c0", True,
                   "NO RESTART: the camera's refresh loop keeps retrying but never forces a restart (1 bit)"),
-    "nocheck": ("libJit_m3og_nocheck.so", "c5e09c862302cc16587f7185d3437c741da679c1f260b40c1cf1ef72b32fe6bd", True,
+    "nocheck": ("libJit_m3og_nocheck.so", "3cd71cad860e95cac6c814815e7e4f1cf63d20f8b883f81b30c0a89b70c85330", True,
                 "NO CHECK: the camera's refresh loop is switched off (1 bit)"),
-    "dfelog": ("libJit_m3og_dfelog.so", "24d5ce72d7512698377b8185a1cbee39462e0c0d91b2431bb4f3e792b06d8ad4", True,
+    "dfelog": ("libJit_m3og_dfelog.so", "afd2dd4b39a17c3277d6a8403d80cc17caf0aee7ecdcc92cdca625be26d7ffcf", True,
                "FRONT-END LOG: the firmware's own status print for its front end is switched on (4 bits of one byte)"),
     "vtbias": ("libJit_m3og_vtbias.so", "a5de7a1d4519bfac47c098ad7cd04f2032449aca888c8860a61ee3db34a06cb0", True,
                "VTOTAL BIAS ON: sets the dormant bias halfword at 0x643451a8 to 320 (2 bytes of .bss, read back). "
@@ -321,6 +321,14 @@ STEPS = {
                 "(deep_analysis FINDINGS Wave 54)"),
     "vheight_off": ("libJit_m3og_vheight_off.so", "bc1f76ea7b56a83cb6bd40ad69353fa6730194f06cc67efafc5de2bc98c73999", True,
                     "RT_T14 HEIGHT OFF: puts rt_t14 entry 25 back to height 2160 and V 3300. The undo for vheight"),
+    "ve19": ("libJit_m3og_ve19.so", "75333a606df3071c8c3500ad2e99cd575ec07b8d9d8b1d2da1d1b73d91c13f7b", True,
+             "RT_T14 e19 V ON: changes only entry 19 V from 3300 to 3620. e22 and e25 must be stock; e25 height must be 2160; rt_t18/rt_t40 row 25 must be stock; all eight VTOTAL-bias bytes must be zero. Cycle 4K 24p -> HD 120p -> 4K 24p and dump. Undo with ve19_off."),
+    "ve19_off": ("libJit_m3og_ve19_off.so", "56e32aad60c9e9e097d628982e3fc2118572176e3afb72c31417c0bd7f433b76", True,
+                 "RT_T14 e19 V OFF: restores only entry 19 V to 3300. The undo for ve19."),
+    "ve22": ("libJit_m3og_ve22.so", "f9560b21aba09ab8c580c8f6c835579d3e58186a96c114f9b21610cefe4eaf26", True,
+             "RT_T14 e22 V ON: changes only entry 22 V from 3300 to 3620. e19 and e25 must be stock; e25 height must be 2160; rt_t18/rt_t40 row 25 must be stock; all eight VTOTAL-bias bytes must be zero. Use after ve19_off if the e19 trial leaves the drive at V3300. Cycle 4K 24p -> HD 120p -> 4K 24p and dump. Undo with ve22_off."),
+    "ve22_off": ("libJit_m3og_ve22_off.so", "462ec0d3da15badb12cc200cc5056eab26064ceb612273e06c86103326b2ca05", True,
+                 "RT_T14 e22 V OFF: restores only entry 22 V to 3300. The undo for ve22."),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -882,6 +890,26 @@ def canned_result(step, state):
         else:
             lines.append("NOTHING TO DO: e25 already holds this level's values")
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19", "ve19_off", "ve22", "ve22_off"):
+        # Levels 66-69, mirroring the single-word rt_t14 experiments. The model camera is stock,
+        # so the on levels write exactly one V word and the off levels are no-ops.
+        ent = 0x13 if step in ("ve19", "ve19_off") else 0x16
+        sibling = 0x16 if ent == 0x13 else 0x13
+        width, height = (2000, 1124) if ent == 0x13 else (1920, 1080)
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        lines.append("== write level %02x" % {"ve19": 66, "ve19_off": 67, "ve22": 68, "ve22_off": 69}[step])
+        for e, w, h in ((0x13, 2000, 1124), (0x16, 1920, 1080), (0x19, 3840, 2160)):
+            lines.append("t14[%02x] before: H%s V%s W%s Ht%s" % (e, hx(455), hx(3300), hx(w), hx(h)))
+        lines.append("drive before: H000001c7 V00000ce4")
+        if not step.endswith("_off"):
+            lines.append("t14[%02x] after: H%s V00000e24 W%s Ht%s" % (ent, hx(455), hx(width), hx(height)))
+            lines.append("drive after: H000001c7 V00000ce4")
+            lines.append("NOTE: only t14[%02x] V changed. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump." % ent)
+            lines.append("If the drive stays at V3300, undo this entry before trying t14[%02x]." % sibling)
+            lines.append("DONE: 0x00000004 bytes written in 0x00000001 run, read back")
+        else:
+            lines.append("NOTHING TO DO: the selected rt_t14 V is already stock")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
     elif step in ("norestart", "nocheck", "dfelog"):
         bit = {"norestart": 0x40, "nocheck": 0x02, "dfelog": 0x100}[step]
         lines.append("NOTHING TO DO: the switch bit is already set" if guard & bit
@@ -1151,7 +1179,8 @@ def selftest():
         want = {"dump": None, "putback": "NOTHING TO DO", "vtbias_off": "NOTHING TO DO",
                 "vrow_off": "NOTHING TO DO",
                 "vrow14_off": "NOTHING TO DO",
-                "vheight_off": "NOTHING TO DO"}.get(step, "DONE")
+                "vheight_off": "NOTHING TO DO", "ve19_off": "NOTHING TO DO",
+                "ve22_off": "NOTHING TO DO"}.get(step, "DONE")
         check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
     sim = make_sim(files=files, emulate=emulator())
