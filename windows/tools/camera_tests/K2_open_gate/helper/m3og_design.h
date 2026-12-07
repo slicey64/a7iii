@@ -761,7 +761,7 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #define CAMLOG_LAST_SIZE 0x2024u
 #define CAMLOG_FIRST_PHYS 0x031c412cu
 #define CAMLOG_FIRST_SIZE 0xa044u
-#define N_DUMP 24
+#define N_DUMP 25
 static const struct range DUMP[N_DUMP] = {
     {"staging", 0x64745700u, 0x740u},
     {"drvp_ids_cols", 0x63e20220u, 0x9f0u},
@@ -786,5 +786,12 @@ static const struct range DUMP[N_DUMP] = {
     {"enc_state_yc", 0x64134f20u, 0x80u},   /* encoder state +0x780..+0x800: +0x798 input picture info (+0x7ac depth flag, +0x7b0 compress, +0x7b4 chroma), +0x7e0 AVC row pointer */
     {"yc_mode_table", 0x6433a2ecu, 0x35cu}, /* .bss, built at boot (zero in ROM). 0x24-byte entries at +0x68..+0x338, copied into the movie state by 0x63d41680: +0x00 size, +0x04 pool A, +0x08, +0x0a w/h, +0x10 pool B, +0x14 comp, +0x15, +0x16 w/h, +0x1c pool C, +0x20, +0x21. hd_comp0 patches +0xb0/+0xf8/+0x11c entries' +0x10/+0x14 */
     {"mov_mode_info", 0x64356f70u, 0x120u}, /* .bss, returned by 0x63959620, written by 0x6395ab3c, packed into the codec message by 0x6395a644: +0xca..+0xd1 geometry -> msg+0x1a..+0x21, +0xd8/+0xdc u32 pair -> msg+0x30..+0x37 (so +0xde -> msg+0x36, the input_image_bit_depth slot), +0xe4 -> msg+0x2f (input_image_compress). Read-only check of what the encoder was actually handed. */
+    {"vt_bias_obj", 0x643450f8u, 0x100u},   /* .bss, *(r9+0x53b4) with r9 = 0x647538b4 (deep_analysis FINDINGS Wave 38).
+       0x63b74e18 reads +0xb0 and +0xb4 and, only if either is non-zero, stores their sum through its first outgoing
+       stack argument; 0x63b652d0 sets that argument to sp+0x114 and then builds VTOTAL as
+       h[sp+0x114] + h[sp+0x10a] + h[sp+0x108] + 0x1000 at 0x63b65f30..0x63b65f50 -- the 0x1000 being the immediate
+       test18 patched in code. +0xb2/+0xb6 feed the second output the same way. Zero in ROM, and no write to this
+       object was found on any addressing channel; this range is here to learn whether it is zero LIVE, which would
+       make the pair a dormant additive bias on VTOTAL that can be set in RAM instead of patching code. */
     {"pin_param_table", 0x6461ad46u, 0x400u}, /* .bss, *(r9+0x1c64) with r9 = 0x647538b4; 0x63d48764 builds the 0x68-byte encoder pin from it. +0x38 -> pin+0x2f = input_image_compress (1/2/3 kept by 0x636898d0, else 0). +0x10..+0x1e maps mode index 0..0xe to a class 0..3 (clamped to 3). +0x2c0 + class*4 is the 4-byte curve whose interpolated value (0x6396c9e0) becomes pin+0x36 = input_image_bit_depth. Also +0x280/+0x290/+0x2d0/+0x2e0/+0x310 + class*4 curves -> pin+0x32/+0x31/+0x3f/+0x3e/+0x42. */
 };

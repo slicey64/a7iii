@@ -5060,3 +5060,90 @@ change — which is the one thing known to survive a recording on this camera.
    `0x63b652d0`'s output reaches them.
 3. The other out-parameters — `sp+0x116`, `+0xec`, `+0xee`, `+0xf2` — have the same shape and are
    filled by `0x63b74c5c`, `0x63b75b08`, `0x63dbc474`, `0x63dbc3f8`. Map them too.
+
+## Wave 39 — the camera test for the Wave 38 bias: stage 1, read-only
+
+Driver: `research/deep_analysis/scripts/wave39.py` (`selftest` / `plan`). `SELFTEST PASS` (23 gates).
+Runner: `linux/vtotal_bias_test.sh`. Kit change: one `DUMP` range, `vt_bias_obj`.
+
+### Why the experiment measures before it perturbs
+
+`0x63b74e18` **replaces** VTOTAL's first addend; it does not add to it. Writing `h[obj+0xb0] = N`
+does not make VTOTAL `normal + N` — it makes the first addend exactly `N`. The normal value of
+`sp+0x114` is a stack slot, invisible to a RAM dump, so **the effect of a write is not predictable
+from the image**. Writing blind could set VTOTAL to any value, including one that needs a battery
+pull to clear. Hence two stages.
+
+### Stage 1 (shipped)
+
+A new read-only range in the kit's dump library:
+
+```c
+{"vt_bias_obj", 0x643450f8u, 0x100u},   /* .bss, *(r9+0x53b4) with r9 = 0x647538b4 */
+```
+
+`N_DUMP` 24 → 25. The dump writes nothing to the camera. It reports the live halfwords at
+`+0xb0`/`+0xb2`/`+0xb4`/`+0xb6`, and `rt_t18`/`rt_t40` (the receiver VTOTAL, 3734 stock) were
+already in the table.
+
+Reading the result:
+
+- **all four zero** → the pair is dormant live as well as in ROM, `0x63b74e18` skips its store,
+  and nothing maintains these fields. Stage 2 is worth building.
+- **any non-zero** → something does fill the object, so Wave 38's "written by nothing on any
+  channel" bound is incomplete. Find the writer first; stage 2 must preserve the live value.
+
+### Stage 2 (specified, deliberately not shipped)
+
+Set `h[obj+0xb0] = N`, `h[obj+0xb4] = 0`, dump `rt_t18`/`rt_t40` again. The informative quantity
+is the delta:
+
+```
+VTOTAL_after - VTOTAL_before  =  N - h[sp+0x114]_normal
+```
+
+One run both proves the chain is live and measures the addend's normal value. If VTOTAL does not
+move at all, this path does not feed `rt_t18`/`rt_t40` and the Wave 38 lever is capture-side —
+which is the open caveat Wave 38 recorded.
+
+### Build provenance, and a repo finding
+
+`libJit_m3og_dump.so` was rebuilt with the kit's own pinned toolchain (`ziglang` 0.13.0 from the
+project venv) and the kit's exact flags. New SHA-256
+`8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b`, 37456 bytes (+32), still
+inside the 65520-byte single-packet limit; `m3og.py`'s declared hash was updated to match.
+
+**The control for that build:** rebuilding the *unmodified* source reproduced the committed
+`libJit_m3og_dump.so` **bit for bit**, and its hash matched the one declared in `m3og.py`. So the
+toolchain is right and the only difference in the new library is this change.
+
+That control also turned up something worth recording: of the 29 committed libraries, **only 8
+reproduce from the committed source** — `dump`, `putback`, `test19`..`test24`. The other 21,
+`test1`..`test18`, `norestart`, `nocheck` and `dfelog`, do not, and building from the
+`.pre_test19` sources reproduces only 1, so a stale source is not the explanation; they were
+evidently built with an earlier `zig`. **`libJit_m3og_test18.so` is therefore a binary that
+cannot be reproduced from this repo at this zig version** — worth knowing before test18's result
+is cited again, though it does not affect what that run measured.
+
+### Validation performed
+
+- `m3og.py --selftest`: **0 failed**, including its own gate "every step's library is the pinned
+  build and fits one packet", which checks the updated hash.
+- `m3og.py dump --dry-run`: sends the new 37456-byte library with the new hash.
+- The built library contains **no FP/SIMD instruction** (the kit's flags exist because the core
+  may lack NEON). Positive control in `wave39.py`: the same scanner finds >1000 FP mnemonics in
+  the camera's own code at `0x63cc6000`, with one pinned instance (`vpush {d8}` at `0x63cca9e0`).
+  `0x637a0000`, the SGC code, has none at all — which is why the control names a region instead of
+  assuming one.
+- `wave39.py` gates the design entry, that the 24 pre-existing ranges survive, the library's
+  embedded address and name, the declared-hash match, and a decoy-address negative control.
+- The runner's `--decode` parser was tested on synthetic result files in the dump's exact format
+  (`== mem <name> va .. len ..`, `0xVA <hex>`, `== end`) for all three branches: all-zero,
+  non-zero, and a pre-Wave-39 library with the range absent.
+
+### Not validated
+
+`emu_m3og.py`, the kit's Unicorn harness, needs `windows/tools/modding/designs/og_m3_v2.json` and
+an extracted firmware tree under `work/extracted/`, neither of which is in this repo. So the
+library has **not** been run, even emulated. What is checked is the design, the build, the
+instruction-set constraint, the packet size, and the kit's own selftest.

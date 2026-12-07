@@ -495,3 +495,39 @@ The honest next question is therefore not "which other predicate can we patch" b
 executable change be made to persist on this camera at all"** — the one wall every remaining
 route shares. Until that is answered, the 4-byte sensor-window reposition remains the only
 shippable result.
+
+---
+
+## Wave 39 — a camera test for the Wave 38 bias (stage 1 shipped, read-only)
+
+Runner: `linux/vtotal_bias_test.sh`. Verifier: `research/deep_analysis/scripts/wave39.py`
+(`selftest`, 23 gates, `PASS`). Full record in
+[`research/deep_analysis/FINDINGS.md`](../research/deep_analysis/FINDINGS.md) §Wave 39.
+
+```
+bash linux/vtotal_bias_test.sh                 # what it does, and does not do
+bash linux/vtotal_bias_test.sh --dry-run       # sends nothing; shows the packets
+sudo bash linux/vtotal_bias_test.sh --go --firmware-shown 4.04     # read-only
+bash linux/vtotal_bias_test.sh --decode <result.txt>               # read the numbers
+```
+
+**Stage 1 writes nothing to the camera.** It adds one read-only `DUMP` range,
+`vt_bias_obj` at `0x643450f8`, and reports the live halfwords at `+0xb0`/`+0xb2`/`+0xb4`/`+0xb6`
+alongside `rt_t18`/`rt_t40` (the receiver VTOTAL, 3734 stock), which the dump already carried.
+
+The experiment is two-staged for a specific reason: `0x63b74e18` **replaces** VTOTAL's first
+addend rather than adding to it, and that addend's normal value is a stack slot no RAM dump can
+see. So the effect of a write is not predictable from the firmware image, and writing blind could
+set VTOTAL to anything. Stage 2 — set `h[+0xb0] = N`, re-dump, and read
+`VTOTAL_after - VTOTAL_before = N - h[sp+0x114]_normal` — is specified in FINDINGS and gets built
+once stage 1 returns numbers.
+
+Build provenance: `libJit_m3og_dump.so` rebuilt with the kit's pinned `ziglang` 0.13.0 and its
+exact flags; new SHA-256 `8bcb061b…`, 37456 bytes, inside the single-packet limit, `m3og.py`
+updated. The control is that rebuilding the **unmodified** source reproduces the committed library
+bit for bit. `m3og.py --selftest` reports `0 failed`.
+
+One caveat that came out of that control and matters for citing past results: of the 29 committed
+kit libraries only 8 reproduce from the committed source (`dump`, `putback`, `test19`..`test24`).
+**`libJit_m3og_test18.so` is not reproducible from this repo at this zig version.** It does not
+change what the test18 run measured, but the binary cannot be rebuilt from what is committed here.

@@ -204,8 +204,8 @@ KNOWN = json.loads((HERE.parent / "K1_readonly" / "expected_404.json").read_text
 
 # step -> (library, SHA-256, writes?, what it does)
 STEPS = {
-    "dump": ("libJit_m3og_dump.so", "6c4dd52f44998bf9a38e03eaeb1b5d5d717cd520cc302fb4f4e7678c1f2b70d7", False,
-             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table, and live sfmc_enc_timing fileformat"),
+    "dump": ("libJit_m3og_dump.so", "8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b", False,
+             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table, live sfmc_enc_timing fileformat, and the live VTOTAL bias object (vt_bias_obj, deep_analysis Wave 38)"),
     "test1": ("libJit_m3og_test1.so", "f46ffe4cddbe69c78c5e1f314aed56c090bc66e06b4bcfa46f498b8f99db845b", True,
               "TEST 1: the 4K 24p/25p full-frame sensor mode reads the whole sensor height (7 bytes)"),
     "test2": ("libJit_m3og_test2.so", "b3e92029d975461dc1d82eef28e879d1505d48ea207097132d86f6c7c002ea2a", True,
