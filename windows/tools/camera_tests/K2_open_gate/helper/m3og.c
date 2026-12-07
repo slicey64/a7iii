@@ -113,8 +113,8 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && LEVEL != 41 && LEVEL != 42 && LEVEL != 43 && LEVEL != 44 && LEVEL != 45 && !(LEVEL >= 51 && LEVEL <= 63)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41, 42, 43, 44, 45 or 51 to 63"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 47) && !(LEVEL >= 51 && LEVEL <= 63)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 47 or 51 to 63"
 #endif
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
@@ -122,6 +122,10 @@ typedef unsigned long long u64;
  * not clear the write. The camera warm-boots by resuming a saved RAM image, and the write was read
  * back as 320 on two later boots, one after a 10-second battery pull (Wave 47). */
 #define VTBIAS_ONLY (LEVEL == 44 || LEVEL == 45)
+/* Wave 48 stage 1: 46 raises the live drive row's VTOTAL, 47 puts the stock value back. Neither
+ * touches a design block, so `putback` does not undo them, and a restart does not either (Wave
+ * 47: this camera warm-boots by resuming a saved RAM image). Level 47 is the only undo. */
+#define VROW_ONLY (LEVEL == 46 || LEVEL == 47)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
 #endif
@@ -831,6 +835,137 @@ static void write_level(int idok, const int st[N_BLOCKS])
     else if (!w) ps("NOTHING TO DO: the switch bit is already set\n");
     else ps("DONE: 0x00000001 bytes written in 0x00000001 runs, each read back\n");
 }
+#elif VROW_ONLY
+/* Wave 48: write the table cell the hardware actually follows.
+ *
+ * rt_t18/rt_t40 row 25 is the live 4K 24p drive row, and its c12/c13 have equalled the hardware's
+ * own V (sgc1_param +0x3c) in every dump session on record -- two days, four boots, nine
+ * sessions. c8 is V-1, the register form. This level writes all three, in BOTH tables, because
+ * they agree byte for byte on that row and which one the runtime reads is not yet known.
+ *
+ * THE INTERLOCK. Level 46 reads all six halfwords first and refuses unless every one is exactly
+ * the stock 3299/3300/3300. So it cannot fire twice, cannot run on a camera in another mode, and
+ * cannot half-apply: nothing is written until all six have been read and checked. Level 47
+ * requires the six to hold the written values and declines if they are already stock. Every write
+ * is read back, and if any read-back fails every byte already written in this run is put back.
+ *
+ * WHAT TO EXPECT. The tables are installed once, by 0x637b2dc0, during initialisation, so the
+ * runtime may only consult them when a mode is entered. If the drive does not move immediately,
+ * force a mode change (4K 24p -> HD 120p -> 4K 24p) and read the drive again -- Wave 48 showed
+ * that really does tear the sensor drive down and rebuild it.
+ */
+#define NVCELL 3
+
+static void show_row(const char *when)
+{
+    static const u32 tbl[2] = {RT_T18_VA, RT_T40_VA};
+    static const u16 off[NVCELL] = {VROW_C8_OFF, VROW_C12_OFF, VROW_C13_OFF};
+    for (int t = 0; t < 2; t++) {
+        ps("row25 ");
+        ps(t ? "rt_t40 " : "rt_t18 ");
+        ps(when);
+        ps(":");
+        for (int k = 0; k < NVCELL; k++) {
+            u8 h[2];
+            ps(" ");
+            if (!mem_rd(tbl[t] + off[k] - PHYS_DELTA, h, 2)) { ps("????"); continue; }
+            phex((u32)(h[0] | (u32)h[1] << 8), 4);
+        }
+        nl();
+    }
+}
+
+static void show_drive(const char *when)
+{
+    u8 w[4];
+    ps("drive ");
+    ps(when);
+    ps(": H");
+    if (mem_rd(SGC1_VA + SGC1_H_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else
+        ps("????????");
+    ps(" V");
+    if (mem_rd(SGC1_VA + SGC1_V_OFF - PHYS_DELTA, w, 4))
+        phex((u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24, 8);
+    else
+        ps("????????");
+    nl();
+}
+
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    static const u32 tbl[2] = {RT_T18_VA, RT_T40_VA};
+    static const u16 off[NVCELL] = {VROW_C8_OFF, VROW_C12_OFF, VROW_C13_OFF};
+    const u16 stock[NVCELL] = {VROW_STOCK_V - 1u, VROW_STOCK_V, VROW_STOCK_V};
+    const u16 set[NVCELL] = {VROW_VALUE - 1u, VROW_VALUE, VROW_VALUE};
+    u8 cur[2][NVCELL][2];
+    const u16 *want;
+    const u16 *need;
+    int nwr = 0;
+    (void)st;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    if (!idok) { ps("NOT DONE: av-cam identity not confirmed; nothing is written\n"); return; }
+
+    /* Read all six cells BEFORE deciding anything, so a half-written row is impossible. */
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < NVCELL; k++)
+            if (!mem_rd(tbl[t] + off[k] - PHYS_DELTA, cur[t][k], 2)) {
+                ps("NOT DONE: the row-25 cells could not all be read; nothing is written\n");
+                return;
+            }
+    show_row("before");
+    show_drive("before");
+
+#if LEVEL == 46
+    need = stock; want = set;
+#else
+    need = set; want = stock;
+#endif
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < NVCELL; k++) {
+            u16 v = (u16)(cur[t][k][0] | (u16)cur[t][k][1] << 8);
+            if (v == want[k]) continue;                 /* already where this level wants it */
+            if (v != need[k]) {
+                ps("NOT DONE: ");
+                ps(t ? "rt_t40" : "rt_t18");
+                ps(" cell +"); phex(off[k], 4);
+                ps(" reads "); phex(v, 4);
+                ps(" and this level only acts on "); phex(need[k], 4);
+                ps("; nothing is written\n");
+                return;
+            }
+        }
+
+    for (int t = 0; t < 2; t++)
+        for (int k = 0; k < NVCELL; k++) {
+            u8 w[2], back[2];
+            u16 v = (u16)(cur[t][k][0] | (u16)cur[t][k][1] << 8);
+            if (v == want[k]) continue;
+            w[0] = (u8)(want[k] & 0xffu);
+            w[1] = (u8)((want[k] >> 8) & 0xffu);
+            if (mem_wr(tbl[t] + off[k] - PHYS_DELTA, w, 2) &&
+                mem_rd(tbl[t] + off[k] - PHYS_DELTA, back, 2) &&
+                back[0] == w[0] && back[1] == w[1]) { nwr++; continue; }
+            /* put back every byte this run has written, newest first */
+            for (int bt = 1; bt >= 0; bt--)
+                for (int bk = NVCELL - 1; bk >= 0; bk--)
+                    if (bt * NVCELL + bk <= t * NVCELL + k)
+                        mem_wr(tbl[bt] + off[bk] - PHYS_DELTA, cur[bt][bk], 2);
+            ps("NOT DONE: a write or its read-back failed; every byte written in this run was "
+               "put back\n");
+            show_row("after the put-back");
+            return;
+        }
+
+    if (!nwr) { ps("NOTHING TO DO: the row already holds this level's values\n"); return; }
+    show_row("after");
+    show_drive("after");
+    ps("NOTE: the drive above may not have moved yet -- the tables are installed once, so force a\n"
+       "mode change (4K 24p -> HD 120p -> 4K 24p) and dump to see whether the hardware follows.\n");
+    ps("DONE: "); phex((u32)nwr * 2u, 8); ps(" bytes written in "); phex((u32)nwr, 8);
+    ps(" runs, each read back\n");
+}
 #elif VTBIAS_ONLY
 /* Stage 2 of the Wave 38/39 experiment.
  *
@@ -1073,6 +1208,10 @@ static const char *const LEVEL_NAME =
     "vtbias";
 #elif LEVEL == 45
     "vtbias_off";
+#elif LEVEL == 46
+    "vrow";
+#elif LEVEL == 47
+    "vrow_off";
 #else
     "putback";
 #endif

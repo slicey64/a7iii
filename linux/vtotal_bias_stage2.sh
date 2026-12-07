@@ -87,6 +87,25 @@
 #   ./extract_result.py <session>            turn a stalled run's partial_answer.txt into the
 #                                            kit's mem_*.bin files, so --diff works on it
 #   ./vtotal_bias_stage2.sh --table [sess]   print a session's mode table, 47 rows x 26 columns
+#
+# THE ROW-25 LEVER (Wave 48/49), which supersedes the bias above
+#   The bias is retired. It was written, read back, persistent across boots, and survived a forced
+#   drive reconfiguration (4K 24p -> HD 120p -> 4K 24p) without moving the drive by one line --
+#   four nulls, the last of which cannot be explained by "nothing recomputed VTOTAL".
+#
+#   What the hardware does follow is a TABLE CELL: rt_t18/rt_t40 row 25, c12 at +0x52c (and c13 at
+#   +0x52e, with c8 at +0x524 holding V-1). In every one of the nine dump sessions on record --
+#   two days, four boots -- row 25 c12 has equalled sgc1_param +0x3c, the camera's own V.
+#
+#     ./vtotal_bias_stage2.sh --vrow-dry        show what it would send, no camera write
+#     ./vtotal_bias_stage2.sh --vrow            write 3300 -> 3620 (+320), six halfwords
+#     (then force 4K 24p -> HD 120p -> 4K 24p, because the tables are installed once)
+#     ./vtotal_bias_stage2.sh --after           dump
+#     ./vtotal_bias_stage2.sh --diff            read sgc1_param +0x3c
+#     ./vtotal_bias_stage2.sh --vrow-off        the ONLY undo; a restart does not undo it
+#
+#   It refuses unless all six cells still read exactly 3299/3300/3300, and nothing is written
+#   until all six have been read and checked, so a half-written row is not possible.
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
@@ -225,7 +244,7 @@ case "${1-}" in
     exec python3 -I -B "$HERE/diff_dump.py" "$BASE" "$NEW" ;;
   --build)
     cd "$HERE/../windows/tools/camera_tests/K2_open_gate/helper" || exit 1
-    PATH="/home/brennan/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias"
+    PATH="/home/brennan/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias|vrow"
     exit $? ;;
   --dry-run)  verify; STEP=vtbias;     MODE=--dry-run ;;
   --write)    verify; STEP=vtbias;     MODE=--go ;;
@@ -233,6 +252,10 @@ case "${1-}" in
   --baseline) verify; STEP=dump;       MODE=--go ;;
   --after)    verify; STEP=dump;       MODE=--go ;;
   --off)              STEP=vtbias_off; MODE=--go ;;
+  # Wave 48/49: the lever that writes the cell the hardware actually follows.
+  --vrow-dry) verify; STEP=vrow;       MODE=--dry-run ;;
+  --vrow)     verify; STEP=vrow;       MODE=--go ;;
+  --vrow-off)         STEP=vrow_off;   MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
 shift

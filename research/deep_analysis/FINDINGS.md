@@ -6179,3 +6179,85 @@ tables, since they agree byte for byte on the live row and it is not yet known w
 reads; keep `c8 = c12 - 1`; refuse unless the cells still read exactly `3299/3300/3300`, so the
 step cannot fire twice or on an unexpected state; and provide the exact inverse as the undo, since
 Wave 47 established that a restart will not do it.
+
+### Wave 49 (2026-12-07): levels 46/47 — writing the cell the hardware follows
+
+Wave 48 named the lever; this builds it. Two new helper levels:
+
+| level | step | what it does |
+|---|---|---|
+| 46 | `vrow` | `rt_t18` and `rt_t40` row 25: `c8 = 3619`, `c12 = c13 = 3620` (3300 **+320**) |
+| 47 | `vrow_off` | puts back the stock `3299/3300/3300` — the **only** undo |
+
+Six halfwords in all, each read back. `+320` is the step test18 and the Wave 38 bias both used, so
+the three experiments are comparable, and **a larger VTOTAL is the safe direction**: it lengthens
+the frame (41.708 ms → about 45.76 ms, 21.9 fps) rather than overclocking the sensor.
+
+**The interlock.** Level 46 reads all six cells *before deciding anything* and refuses unless every
+one reads exactly `3299/3300/3300`. So it cannot fire twice, cannot act on a camera in another
+mode, and cannot half-apply — nothing is written until all six have been read and checked. Each
+write is read back, and if any read-back fails, every byte written in that run is put back, newest
+first, and the row is printed again. Level 47 requires the six to hold what 46 wrote and says
+`NOTHING TO DO` if they are already stock. Both levels print the live drive geometry
+(`sgc1_param +0x38/+0x3c`) either side of the write, so the measurement rides in the step's own
+small result instead of needing a 352 KB dump read back.
+
+Level 46 also prints, in its own result, the thing most likely to be misread as failure:
+
+> `NOTE: the drive above may not have moved yet -- the tables are installed once, so force a mode
+> change (4K 24p -> HD 120p -> 4K 24p) and dump to see whether the hardware follows.`
+
+Operator flags: `--vrow-dry`, `--vrow`, `--vrow-off`, documented in the script's header under a
+section that states plainly that the bias is retired and why.
+
+#### Verification
+
+`research/deep_analysis/scripts/wave49.py`, **33 gates**, and `diffbuild`, **5 gates**, all passing.
+
+The gates check the design against the **camera**, not against themselves: each offset is checked
+as `25*52 + 2*c` for its column, the header's stock V against the dumps, and — the one that would
+catch a transcription slip — **in all nine dump sessions both tables read exactly the
+`3299/3300/3300` that level 46 demands, and the hardware's own V equals that cell in every one.**
+
+The two libraries are pinned at `e514ab20…` (`vrow`, 62752 bytes) and `34a9c287…` (`vrow_off`,
+62768 bytes), both within one 65,520-byte packet, both reproducible bit for bit, and both audited
+through `emu_m3og.audit`: **no FP/SIMD instruction and no import** (9818 instructions). The
+interlock is checked in the *built bytes*, not the source: the refusal text, the roll-back text,
+the drive read-out, the mode-change note, all three offsets in both libraries, and a negative
+control that a decoy offset 0x40 past c12 is in neither.
+
+`diffbuild` proves the addresses are baked in — moving c12's offset changes both libraries — and it
+does so by copying the helper directory to a temporary folder and building **there**. The first
+version patched `m3og_design.h` in place and restored it with `git checkout`, which is a
+destructive way to ask a read-only question: a crash mid-build would leave the repo holding a moved
+offset. The scratch copy answers the same question and cannot damage anything. A gate confirms the
+repo's own libraries were never touched.
+
+**The repo hazard, handled as in Wave 45.** The build rebuilds all 33 libraries; the same 21 that
+do not reproduce from this repo were restored, and `dump`, `putback`, `vtbias` and `vtbias_off`
+rebuilt to their committed hashes untouched. Only the two new libraries are added.
+
+#### A stale gate in `wave40.py`, fixed properly
+
+Widening the level guard from a list to a range (`!(LEVEL >= 41 && LEVEL <= 47)`) broke the gate
+"levels 44 and 45 are both accepted by the level guard", which matched the old spelling literally
+and so failed on a *correct* guard. It now **evaluates** the guard's condition: 44 and 45 must be
+accepted, and 2, 12, 48 and 100 must all still be rejected. That tests what it means to test and
+survives the next rewording. `wave40.py` is **46 passed, 0 failed**.
+
+#### The experiment
+
+```
+./linux/vtotal_bias_stage2.sh --vrow --firmware-shown 4.04
+  (then 4K 24p -> HD 120p -> 4K 24p on the camera)
+./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+./linux/vtotal_bias_stage2.sh --diff
+```
+
+`sgc1_param +0x3c` moving from 3300 to 3620 is the result that matters, and `--diff` prints it
+first. If the row reverts to 3300 instead, that is also informative: it would mean something
+rewrites the table on a mode change, and the write would need to be made *while* the new mode is
+being configured rather than before it.
+
+The honest uncertainty remains that these tables may be read only when a mode is entered — which
+is why the mode change is part of the procedure rather than an afterthought.

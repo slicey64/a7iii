@@ -110,8 +110,23 @@ def selftest():
     gate("PHYS_DELTA is unchanged", "#define PHYS_DELTA 0x60000000u" in design)
     gate("the default written value is 320, test18's bias",
          f"#define VTBIAS_VALUE {VALUE}u" in src)
-    gate("levels 44 and 45 are both accepted by the level guard",
-         "LEVEL != 44 && LEVEL != 45" in src)
+    # Wave 49 widened the guard from a list of levels to a range, and this gate -- which matched
+    # the old spelling literally -- failed on a correct guard. It now EVALUATES the guard's
+    # condition, so it tests what it means to test and survives the next rewording.
+    cond = re.search(r"^#if (LEVEL != 1 &&.*)$", src, re.M)
+
+    def rejected(level):
+        """True if the #error fires for this LEVEL, i.e. the guard rejects it."""
+        expr = cond.group(1).replace("&&", " and ").replace("||", " or ")
+        expr = re.sub(r"!\(", " not (", expr).replace("!=", "__NE__")
+        expr = expr.replace("__NE__", "!=").replace("LEVEL", str(level))
+        return bool(eval(expr))                                   # noqa: S307 -- our own text
+
+    gate("the level guard accepts 44 and 45",
+         bool(cond) and not rejected(44) and not rejected(45), cond.group(1)[:58] + "..." if cond else "absent")
+    gate("and still rejects levels that do not exist",
+         bool(cond) and all(rejected(x) for x in (2, 12, 48, 100)),
+         "2, 12, 48, 100 all rejected")
     gate("VTBIAS_ONLY covers exactly those two levels",
          "#define VTBIAS_ONLY (LEVEL == 44 || LEVEL == 45)" in src)
     gate("the interlock is in the source: level 44 refuses non-zero fields",

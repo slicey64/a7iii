@@ -763,6 +763,31 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
  * reports both the bias field and the live VTOTAL, with no 352 KB dump to read back. */
 #define RT_T18_VA 0x641fece8u
 #define RT_T40_VA 0x641ff674u
+/* deep_analysis FINDINGS Wave 48. rt_t18/rt_t40 are the same 47 x 52-byte per-mode drive table
+ * (Wave 41). Row 25 is the LIVE 4K 24p row: c8 = 3299, c12 = c13 = 3300, and sgc1_param +0x3c --
+ * the hardware's own V -- reads 3300. Across all 47 rows the shape is c8 = V-1, c12 = c13 = V
+ * (37 rows exactly; rows 5/6/13/14 use V-3, rows 41-46 are unused and marked c8 = 0xffff), and
+ * V = 3300 occurs exactly ONCE in the table, at row 25. In every one of the nine dump sessions
+ * carrying both ranges -- two days, four boots -- row 25 c12 has equalled the hardware's V.
+ * Levels 46/47 write that cell, which is a lever on VTOTAL that does not involve the Path A
+ * generator 0x63b652d0, the four-way dispatch 0x63b7081c, its guard byte or its descriptor at
+ * all. Wave 44/46/48 showed the Wave 38 bias moves nothing, even across a forced reconfiguration.
+ * Row 25 offsets: c8 = 25*52 + 2*8 = 0x524, c12 = 0x52c, c13 = 0x52e. */
+#define VROW_C8_OFF 0x524u
+#define VROW_C12_OFF 0x52cu
+#define VROW_C13_OFF 0x52eu
+#define VROW_STOCK_V 3300u
+/* +320, the same step test18 and the Wave 38 bias used, so the three experiments are comparable.
+ * A LARGER VTOTAL is the safe direction: it lengthens the frame (41.708 ms -> about 45.76 ms,
+ * 21.9 fps) rather than overclocking the sensor. */
+#ifndef VROW_VALUE
+#define VROW_VALUE 3620u
+#endif
+/* The live drive geometry, so the measurement rides in this level's own small result instead of
+ * needing a 352 KB dump read back (FINDINGS Wave 39 run 1, Wave 42). */
+#define SGC1_VA 0x64326dc4u
+#define SGC1_H_OFF 0x38u
+#define SGC1_V_OFF 0x3cu
 #define DFELOG_BITS 0x0fu
 #define ULOG_SUB_PHYS 0x03162054u
 #define ULOG_SUB_TOTAL 0xb68b8u

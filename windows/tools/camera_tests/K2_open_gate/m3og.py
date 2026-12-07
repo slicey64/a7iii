@@ -275,6 +275,23 @@ STEPS = {
     "vtbias_off": ("libJit_m3og_vtbias_off.so", "f6a3e92fe29ab0d0f9a437bedf8750fb52634020b7c957bca5d343d4be01fb7f", True,
                    "VTOTAL BIAS OFF: puts the bias halfword at 0x643451a8 back to zero (2 bytes, read back), "
                    "which is what the camera boots with. The undo for vtbias"),
+    "vrow": ("libJit_m3og_vrow.so", "e514ab201af21b7701e5a160b3b38cf5048f4f3052098e4c7acb64c84331955b", True,
+             "VTOTAL ROW ON: raises the live drive row's VTOTAL from 3300 to 3620 (+320) by writing "
+             "rt_t18 and rt_t40 row 25 -- c8 at +0x524 (V-1), c12 at +0x52c and c13 at +0x52e (V) -- "
+             "six halfwords in all, each read back. This is the cell the hardware has provably "
+             "followed: row 25 c12 equals sgc1_param +0x3c, the camera's own V, in every one of the "
+             "nine dump sessions on record, across two days and four boots. Unlike the Wave 38 bias "
+             "it does not involve the Path A generator, the four-way dispatch or its guard byte at "
+             "all. REFUSES unless all six cells still read exactly 3299/3300/3300, so it cannot fire "
+             "twice or act on a camera in another mode, and nothing is written until all six have "
+             "been read and checked. Prints the live drive geometry either side of the write. The "
+             "tables are installed once (0x637b2dc0), so the hardware may not follow until a mode is "
+             "re-entered: force 4K 24p -> HD 120p -> 4K 24p and dump. Undo with vrow_off, the ONLY "
+             "undo -- a restart does not clear it (Wave 47) and putback does not either "
+             "(deep_analysis FINDINGS Wave 48/49)"),
+    "vrow_off": ("libJit_m3og_vrow_off.so", "34a9c2874c2c1c341863b2ed0b244f825195b0be2bdfb7c5ba1a530ec97cd627", True,
+                 "VTOTAL ROW OFF: puts rt_t18/rt_t40 row 25 back to the stock 3299/3300/3300 (six "
+                 "halfwords, each read back). Refuses unless they hold what vrow wrote. The undo for vrow"),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -780,6 +797,25 @@ def canned_result(step, state):
         else:
             lines.append("NOTHING TO DO: the bias halfword is already zero")
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vrow", "vrow_off"):
+        # Levels 46/47 touch no design block either, so the verdict is unchanged. These lines
+        # mirror write_level() in m3og.c for a camera whose row 25 is still the stock
+        # 3299/3300/3300: vrow writes all six halfwords, vrow_off finds nothing to do.
+        lines.append("== write level " + ("2e" if step == "vrow" else "2f"))
+        row = lambda w, v: ["row25 rt_t18 %s: %04x %04x %04x" % (w, v - 1, v, v),      # noqa: E731
+                            "row25 rt_t40 %s: %04x %04x %04x" % (w, v - 1, v, v)]
+        drv = lambda w, v: "drive %s: H000001c7 V%08x" % (w, v)                        # noqa: E731
+        lines += row("before", 3300) + [drv("before", 3300)]
+        if step == "vrow":
+            lines += row("after", 3620) + [drv("after", 3300)]
+            lines.append("NOTE: the drive above may not have moved yet -- the tables are installed "
+                         "once, so force a")
+            lines.append("mode change (4K 24p -> HD 120p -> 4K 24p) and dump to see whether the "
+                         "hardware follows.")
+            lines.append("DONE: 0x0000000c bytes written in 0x00000006 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: the row already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
     elif step in ("norestart", "nocheck", "dfelog"):
         bit = {"norestart": 0x40, "nocheck": 0x02, "dfelog": 0x100}[step]
         lines.append("NOTHING TO DO: the switch bit is already set" if guard & bit
@@ -1046,7 +1082,8 @@ def selftest():
               and [p for n, p in sent(s) if n == "SET_FILE2"][0][3:] == library(step))
         check("%s: result read and deleted; unmount last; stop sent" % step,
               k2.get("result_found") == RESULT_PATHS[0].decode() and "/tmp_network/m3og_result.txt" not in sim.fs and ends_cleanly(s, sim))
-        want = {"dump": None, "putback": "NOTHING TO DO", "vtbias_off": "NOTHING TO DO"}.get(step, "DONE")
+        want = {"dump": None, "putback": "NOTHING TO DO", "vtbias_off": "NOTHING TO DO",
+                "vrow_off": "NOTHING TO DO"}.get(step, "DONE")
         check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
     sim = make_sim(files=files, emulate=emulator())
