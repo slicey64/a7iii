@@ -52,8 +52,20 @@
 #   The answer is the VTOTAL in --check against the VTOTAL in --write's "before" line.
 #   Stock is 3734 (0x0e96) in all ten slots.
 #
-#   ./vtotal_bias_stage2.sh --compare        optional: delta between the last two full dumps
-#   sudo ./vtotal_bias_stage2.sh --baseline  optional: a full read-only dump
+# THE STRONGER MEASUREMENT (use this once a clip has been recorded with the bias set)
+#   The ten slots the --check line prints are only ten halfwords. The live drive at dump time was
+#   455 x 3300, while those slots hold 3734 -- so they are a mode table entry that the recorded
+#   mode need not touch. A full dump compares ALL 52 ranges, and the noise floor is near zero:
+#   two independent stock dumps agree byte for byte in 49 of 52, varying only in sync_stamps,
+#   cam_core_state and image_page. Outside those three, any difference at all is signal.
+#
+#   sudo ./vtotal_bias_stage2.sh --write     set the bias
+#        >>> record a clip, without switching the camera off <<<
+#   sudo ./vtotal_bias_stage2.sh --after     a full read-only dump
+#        ./vtotal_bias_stage2.sh --diff      every range, against the stock baseline
+#
+#   ./vtotal_bias_stage2.sh --compare        the ten VTOTAL slots of the last two full dumps
+#   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
 #
 # If a step ends with "service answer stalled", that is the known intermittent read-back flake
 # (FINDINGS Wave 39 run 1): run the same step again. Note the write may ALREADY have happened --
@@ -133,6 +145,22 @@ PYEOF
 case "${1-}" in
   ""|-h|--help) usage; exit 0 ;;
   --compare) compare; exit $? ;;
+  --diff)
+    # Every range of the newest dump against a stock baseline; the default baseline is the one
+    # whose noise floor is measured in diff_dump.py's own selftest.
+    BASE=${2:-"$PRIVATE/M3K2_20261207T043521Z_dump"}
+    [ $# -ge 2 ] && BASE="$(resolve "$2")"
+    NEW=${3:-}
+    if [ -n "$NEW" ]; then NEW="$(resolve "$3")"; else
+      NEW=$(ls -dt "$PRIVATE"/M3K2_*_dump 2>/dev/null | while read -r d; do
+              [ "$(cd "$d" && pwd)" = "$(cd "$BASE" && pwd)" ] && continue
+              [ -f "$d/mem_vt_bias_obj_0x643450f8.bin" ] && { printf '%s\n' "$d"; break; }; done)
+    fi
+    [ -n "$NEW" ] || { echo "no dump session other than the baseline holds the bias object." >&2
+                       echo "Take a dump after the write and the recording, then run --diff." >&2
+                       exit 1; }
+    python3 -I -B "$HERE/diff_dump.py" --selftest | tail -3
+    exec python3 -I -B "$HERE/diff_dump.py" "$BASE" "$NEW" ;;
   --build)
     cd "$HERE/../windows/tools/camera_tests/K2_open_gate/helper" || exit 1
     PATH="/home/brennan/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias"

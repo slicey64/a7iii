@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Diff every extracted range of two kit dump sessions.
+
+The point of this tool is the noise floor. Two independent dumps of a stock camera
+(M3K2_20261207T041816Z_dump and M3K2_20261207T043521Z_dump) agree byte for byte in 49 of their
+52 ranges; only three vary on their own:
+
+    sync_stamps      free-running timestamps
+    cam_core_state   31 of 15616 bytes
+    image_page       live pixel data
+
+So outside those three, ANY difference is signal, not drift. In particular rt_t18, rt_t40 and
+vt_bias_obj are perfectly stable between sessions, which is what makes a VTOTAL change readable.
+
+    diff_dump.py <before-session> <after-session>
+    diff_dump.py --selftest        check the tool against the two known stock dumps
+"""
+import struct
+import sys
+from pathlib import Path
+
+VOLATILE = ("sync_stamps", "cam_core_state", "image_page")
+VTOTAL_SLOTS = (0x1A4, 0x1D8, 0x20C, 0x240, 0x274, 0x2A8, 0x2DC, 0x310, 0x378, 0x5B4)
+REPO = Path(__file__).resolve().parents[1]
+PRIVATE = REPO / "windows" / "camera_private"
+STOCK_A, STOCK_B = "M3K2_20261207T041816Z_dump", "M3K2_20261207T043521Z_dump"
+
+
+def label(name):
+    """mem_rt_t18_0x641fece8.bin -> ('rt_t18', 0x641fece8)"""
+    core = name[4:-4]
+    va = core.rsplit("_0x", 1)
+    return (va[0], int(va[1], 16)) if len(va) == 2 else (core, None)
+
+
+def compare(a: Path, b: Path):
+    rows = []
+    for p in sorted(a.glob("mem_*.bin")):
+        q = b / p.name
+        if not q.exists():
+            rows.append((label(p.name)[0], None, None, "only in the first session"))
+            continue
+        x, y = p.read_bytes(), q.read_bytes()
+        nm, va = label(p.name)
+        if len(x) != len(y):
+            rows.append((nm, va, None, f"different lengths {len(x)} vs {len(y)}"))
+            continue
+        d = [i for i in range(len(x)) if x[i] != y[i]]
+        if d:
+            rows.append((nm, va, d, f"{len(d)} of {len(x)} bytes differ"))
+    return rows
+
+
+def main(argv):
+    if argv and argv[0] == "--selftest":
+        a, b = PRIVATE / STOCK_A, PRIVATE / STOCK_B
+        if not (a.exists() and b.exists()):
+            print("the two reference stock dumps are not both present")
+            return 2
+        rows = compare(a, b)
+        names = sorted(r[0] for r in rows)
+        ok = names == sorted(VOLATILE)
+        print(f"  [{'PASS' if ok else 'FAIL'}] two stock dumps differ in exactly the three "
+              f"volatile ranges  got {names}")
+        stable = [n for n in ("rt_t18", "rt_t40", "vt_bias_obj") if n not in names]
+        ok2 = len(stable) == 3
+        print(f"  [{'PASS' if ok2 else 'FAIL'}] rt_t18, rt_t40 and vt_bias_obj are stable "
+              f"between stock dumps  {stable}")
+        print("\n" + ("SELFTEST PASS" if ok and ok2 else "SELFTEST FAIL"))
+        return 0 if ok and ok2 else 1
+
+    if len(argv) != 2:
+        print(__doc__)
+        return 2
+    a, b = Path(argv[0]), Path(argv[1])
+    for d in (a, b):
+        if not d.exists():
+            print(f"not found: {d}")
+            return 2
+    if a.resolve() == b.resolve():
+        print(f"both arguments are the same session ({a.name}).")
+        print("There is nothing to compare: take a dump AFTER the write and the recording.")
+        return 2
+    print(f"before : {a.name}\nafter  : {b.name}\n")
+    rows = compare(a, b)
+    real = [r for r in rows if r[0] not in VOLATILE]
+    drift = [r for r in rows if r[0] in VOLATILE]
+
+    if not real:
+        print("NO CHANGE in any range outside the three that vary on their own.")
+        print("Given the measured noise floor, the write had no effect any dump range can see.")
+    else:
+        print(f"{len(real)} range(s) changed outside the known-volatile set — this is signal:\n")
+        for nm, va, d, why in real:
+            print(f"  {nm} ({va:#010x})" if va else f"  {nm}")
+            print(f"    {why}")
+            if d:
+                for off in d[:12]:
+                    print(f"      +0x{off:04x}")
+    if drift:
+        print("\nranges that vary on their own (expected, not signal):")
+        for nm, _va, _d, why in drift:
+            print(f"  {nm:<18} {why}")
+
+    # the VTOTAL slots, always, whether or not they changed
+    print("\nVTOTAL slots:")
+    for nm in ("rt_t18", "rt_t40"):
+        pa = next(iter(a.glob(f"mem_{nm}_0x*.bin")), None)
+        pb = next(iter(b.glob(f"mem_{nm}_0x*.bin")), None)
+        if not (pa and pb):
+            print(f"  {nm}: missing from one session")
+            continue
+        x, y = pa.read_bytes(), pb.read_bytes()
+        bef = [struct.unpack_from("<H", x, o)[0] for o in VTOTAL_SLOTS]
+        aft = [struct.unpack_from("<H", y, o)[0] for o in VTOTAL_SLOTS]
+        print(f"  {nm} before {bef}")
+        print(f"  {nm} after  {aft}")
+        if bef != aft:
+            print(f"  {nm} DELTA  {[q - p for p, q in zip(bef, aft)]}")
+    for nm, lbl in (("vt_bias_obj", "bias halfword"),):
+        pa = next(iter(a.glob(f"mem_{nm}_0x*.bin")), None)
+        pb = next(iter(b.glob(f"mem_{nm}_0x*.bin")), None)
+        if pa and pb:
+            print(f"\n{lbl}: {struct.unpack_from('<H', pa.read_bytes(), 0xB0)[0]}"
+                  f" -> {struct.unpack_from('<H', pb.read_bytes(), 0xB0)[0]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

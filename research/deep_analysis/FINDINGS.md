@@ -5461,3 +5461,45 @@ Two further notes:
 - `044629Z_vtbias` failed with "the camera did not come back as a service device", the same mode
   I had logged on 4 December. It is a third intermittent failure mode, distinct from the
   read-back stall.
+
+### Wave 40 run 3 (2026-12-07): a clip WAS recorded — and my instrument was too narrow
+
+The user confirms a clip was recorded between `044710Z_vtbias` (the write) and `044754Z_vtbias`
+(the check). So the premise of run 2's caveat is settled: **the bias was in place while the camera
+recorded**, and `044754`'s refusal proves it was still `4001` afterwards. That is a stronger
+result than run 2 could claim — the data write survives not just a service-mode round trip but an
+actual recording.
+
+**But the measurement I printed was ten halfwords, and that is not enough to close the question.**
+Those ten slots hold 3734. The dump's own frame line reads `cycle 455 x 3300` — the live drive is
+**V3300**, not 3734 — and 3300 sits elsewhere in the same table (`rt_t18 +0x52c`, `+0x52e`). So
+the ten slots are a mode-table entry that the recorded mode need not touch. Their staying at 3734
+is consistent both with an inert lever and with a live lever writing a different row. **This was
+my error of instrument design, not a camera result:** I pinned ten offsets from Wave 39 and read
+only those, when the table has 1222 halfwords and the relevant row was never identified.
+
+**The fix is to compare everything, and the noise floor turns out to be almost zero.** Two
+independent dumps of a stock camera (`041816Z_dump` and `043521Z_dump`) were compared across all
+52 extracted ranges:
+
+| | |
+|---|---|
+| ranges byte-identical | **49 of 52** |
+| `sync_stamps` | 71 of 1248 bytes differ (free-running timestamps) |
+| `cam_core_state` | 31 of 15616 bytes differ |
+| `image_page` | 6 of 4096 bytes differ (live pixel data) |
+
+`rt_t18`, `rt_t40` and `vt_bias_obj` are **byte-identical between independent sessions**. So
+outside those three volatile ranges, any difference whatsoever is signal. This makes a full dump a
+far better instrument than the ten slots: it would catch a VTOTAL change in *any* row, and also
+in `timing_*`, `size_*`, `readout_*`, `pin_param_table` and the rest.
+
+`linux/diff_dump.py` (new, with its own `--selftest` gating exactly this noise floor) diffs every
+range of two sessions, separates the three known-volatile ranges from real signal, and refuses a
+self-comparison. Wired into the runner as `--diff`, which defaults the baseline to `043521Z_dump`
+and will not auto-select that same session as the "after".
+
+**So the state of the question is:** the write lands, reads back, persists through a recording,
+and undoes cleanly — all established. Whether it reaches VTOTAL is **still open**, because the
+only post-recording measurement taken so far covered ten of 1222 halfwords in a row the recorded
+mode need not use. The next run is `--write`, record, `--after` (a full dump), `--diff`.
