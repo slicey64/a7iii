@@ -5147,3 +5147,41 @@ is cited again, though it does not affect what that run measured.
 an extracted firmware tree under `work/extracted/`, neither of which is in this repo. So the
 library has **not** been run, even emulated. What is checked is the design, the build, the
 instruction-set constraint, the packet size, and the kit's own selftest.
+
+### Wave 39 run 1 (2026-12-07): the result read-back stalled — a known flake, not the change
+
+First `--go` of stage 1. Everything up to the read-back worked: the camera took the library and
+loaded it (`status 0x00000000`), the known-answer `DeviceInfo.xml` check passed, and the library
+was confirmed deleted afterwards. The **result read-back** then stalled and the step stopped:
+
+```
+StopTest: service answer stalled at 706510 of 353767 bytes
+```
+
+**This is pre-existing and intermittent, not caused by the Wave 39 change.** From the session
+folders under `windows/camera_private/`:
+
+| Session | Library | Outcome |
+|---|---|---|
+| `M3K2_20261204T160324Z_dump` | stock, 37424 bytes | **same stall**, `434176 of 350952` |
+| `M3K2_20261204T160423Z_dump` | stock, 37424 bytes | **completed**, 351442-byte result |
+| `M3K2_20261207T041416Z_dump` | Wave 39, 37456 bytes | same stall, `706510 of 353767` |
+
+The stock library hit the identical failure on 4 December and the retry **one minute later
+completed**. So the remedy is to run the step again.
+
+What the transcript actually shows, which the error message obscures: the payload arrived
+**exactly 512 bytes short** — 85 reads of 4096, then 3584, then 1511, totalling 353255 against a
+declared 353767 — followed by nine zero-length reads. The `got` figure in the message
+(`706510 ≈ 2 × 353255`) is an over-count in the reader's accounting, not bytes on the wire; it is
+misleading to read it as "more data than expected".
+
+Two practical notes for the next run:
+
+- The failed run unmounted without deleting `/tmp_network/m3og_result.txt`, so a retry may find a
+  stale result file. The 4 December retry was not blocked by this, but if the preflight check
+  ("no library, no result file, not busy") fails, that is why.
+- The five stalls were 15 s apart in this run (75 s of waiting) versus instant on 4 December, so a
+  stalled run may sit for over a minute before it gives up.
+
+No conclusion about `vt_bias_obj` yet: the dump never returned. The experiment is unchanged.
