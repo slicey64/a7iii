@@ -262,13 +262,14 @@ STEPS = {
                 "NO CHECK: the camera's refresh loop is switched off (1 bit)"),
     "dfelog": ("libJit_m3og_dfelog.so", "24d5ce72d7512698377b8185a1cbee39462e0c0d91b2431bb4f3e792b06d8ad4", True,
                "FRONT-END LOG: the firmware's own status print for its front end is switched on (4 bits of one byte)"),
-    "vtbias": ("libJit_m3og_vtbias.so", "19cc4fc6e023e6c44d5723399eb63851ef040c0cb82a46f548293cd090aa3781", True,
+    "vtbias": ("libJit_m3og_vtbias.so", "a5de7a1d4519bfac47c098ad7cd04f2032449aca888c8860a61ee3db34a06cb0", True,
                "VTOTAL BIAS ON: sets the dormant bias halfword at 0x643451a8 to 320 (2 bytes of .bss, read back). "
                "0x63b74e18 then REPLACES VTOTAL's first addend with it instead of leaving it alone, so VTOTAL "
                "changes by 320 minus that addend's normal value, which is unknown until this is run. Refuses "
                "unless all eight bytes there are still zero. Undo with vtbias_off, a restart or a battery pull; "
-               "putback does NOT undo it (deep_analysis FINDINGS Wave 38/39)"),
-    "vtbias_off": ("libJit_m3og_vtbias_off.so", "68e5dfffc34ecbcf2c78f0f7e0d3009b0f727420e237bc3bc3404d674e36b5fd", True,
+               "putback does NOT undo it. Also prints the live VTOTAL from rt_t18/rt_t40 either side of the write, so the measurement is in this step's own small result "
+               "(deep_analysis FINDINGS Wave 38/39/40)"),
+    "vtbias_off": ("libJit_m3og_vtbias_off.so", "f6a3e92fe29ab0d0f9a437bedf8750fb52634020b7c957bca5d343d4be01fb7f", True,
                    "VTOTAL BIAS OFF: puts the bias halfword at 0x643451a8 back to zero (2 bytes, read back), "
                    "which is what the camera boots with. The undo for vtbias"),
 }
@@ -749,8 +750,11 @@ def canned_result(step, state):
         # These lines mirror write_level() in m3og.c for a camera whose bias fields are still zero.
         lines.append("== write level " + ("2c" if step == "vtbias" else "2d"))
         lines.append("bias fields before: 0x643451a8 0000000000000000")
+        vt = lambda w: ["vtotal rt_t18 %s:" % w + " 0e96" * 10, "vtotal rt_t40 %s:" % w + " 0e96" * 10]  # noqa: E731
+        lines += vt("before")                                   # 0x0e96 = 3734, the stock VTOTAL
         if step == "vtbias":
             lines.append("bias halfword after:  4001")
+            lines += vt("after")
             lines.append("DONE: 0x00000002 bytes written in 0x00000001 runs, each read back")
         else:
             lines.append("NOTHING TO DO: the bias halfword is already zero")

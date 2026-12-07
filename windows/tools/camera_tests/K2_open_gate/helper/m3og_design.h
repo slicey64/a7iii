@@ -758,6 +758,11 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
  * (0x643450f8 + 0xb0 and + 0xb4). Both were read as zero on a running camera (Wave 39 stage 1), so
  * setting one activates a dormant path rather than disturbing a live value. */
 #define VTBIAS_VA 0x643451a8u
+/* The two runtime drive tables, and the ten slots in each that hold the receiver's VTOTAL
+ * (3734 stock; deep_analysis FINDINGS Wave 39). Levels 44/45 print these so one small session
+ * reports both the bias field and the live VTOTAL, with no 352 KB dump to read back. */
+#define RT_T18_VA 0x641fece8u
+#define RT_T40_VA 0x641ff674u
 #define DFELOG_BITS 0x0fu
 #define ULOG_SUB_PHYS 0x03162054u
 #define ULOG_SUB_TOTAL 0xb68b8u

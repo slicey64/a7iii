@@ -5353,3 +5353,58 @@ touches the camera first runs `wave40.py selftest` and refuses unless it prints 
 `--compare` reads the two most recent dump sessions and prints the delta. Both of the stage-1
 runner's bugs are already avoided here: it resolves user paths against `$CALLER_PWD`, and it
 reads the kit's extracted `.bin` files rather than re-parsing dump text.
+
+### Wave 40 run 1 (2026-12-07): the write works, the interlock works, and two things change the protocol
+
+Six sessions. Read in order they are decisive even though two of them stalled.
+
+| Session | Step | Outcome |
+|---|---|---|
+| `043521Z_dump` | dump | **completed** — baseline: bias `0`, VTOTAL `3734` in all ten slots, code stock |
+| `043606Z_vtbias` | vtbias | stalled on read-back, **no result file** |
+| `043646Z_vtbias` | vtbias | **completed** — `bias fields before: 4001…`, **NOT DONE: not all zero** |
+| `043734Z_vtbias` | vtbias | **completed** — before all zero, after `4001`, **DONE** |
+| `043801Z_dump` | dump | stalled on read-back |
+| `043943Z_vtbias` | vtbias | interrupted by the user |
+
+**The write mechanism is sound.** `043734` wrote `0x0140` = 320 to `0x643451a8` and read it back:
+`DONE: 0x00000002 bytes written in 0x00000001 runs, each read back`.
+
+**The interlock fired on real hardware.** `043646` found `4001 0000 0000 0000` already there and
+refused. That value came from `043606`, the session that produced *no result file* — so **the
+write had already happened** even though the read-back stalled. Worth remembering: the write
+completes before the result is read, so a stall does not mean the write did not happen.
+
+**Two findings that change the protocol:**
+
+1. **A re-plug clears the write.** The bias survived from `043606` to `043646`, 40 s and one whole
+   session later. By `043734` it read zero again, the camera having been re-plugged in between.
+   So the write and the measurement must be in the **same power cycle**. This is expected for a
+   RAM-only write, but it is now measured rather than assumed.
+2. **An immediate re-read would prove nothing.** The runtime tables are only rebuilt when the
+   camera reconfigures the drive — docs/01 records that test18 was judged from a dump taken
+   **after recording**. So something must make the generator re-run while the bias is in place.
+   The protocol now says: write, then record a short clip, then check.
+
+**The stall is not a size effect.** I thought it might be, since the 352 KB dumps stalled and the
+32 KB `vtbias` results completed — but `043606` stalled with a ~32 KB result too. It is
+intermittent at both sizes. Retrying the step is still the remedy.
+
+### Levels 44/45 now report the live VTOTAL themselves
+
+Both levels print the ten VTOTAL slots of `rt_t18` and `rt_t40` either side of the write, so the
+measurement rides in the step's own ~32 KB result and no 352 KB dump is needed at all. The
+refusal arm prints them too — which makes a second `vtbias` run the natural "check" step: it
+refuses (proving the bias survived) *and* reports the current VTOTAL.
+
+New gates in `wave40.py` (**44 total, all PASS**): both table addresses agree with the kit's own
+dump ranges, the ten slot offsets are in the source, the readout runs on both sides, and — the
+control that matters — **those ten offsets really do read 3734 in the live baseline dump**, while
+offsets shifted by two bytes read `0`. `diffbuild` still passes. `m3og.py --selftest`: 0 failed.
+
+Only `libJit_m3og_vtbias.so` and `libJit_m3og_vtbias_off.so` were rebuilt, so the Wave 40 repo
+hazard was avoided this time: no committed library that fails to reproduce was touched.
+
+**One bug of mine, found by its own crash:** the new negative-control gate bound its result to
+`off`, shadowing the `vtbias_off` library bytes, so the later FP scan was handed a list of
+integers. Renamed.

@@ -27,16 +27,38 @@
 #   The library refuses to write unless all eight bytes at 0x643451a8 are still zero, so if a
 #   future boot ever fills them it declines rather than destroying live state.
 #
-# Steps, in order. Each is a separate camera session on purpose, so you stay in control.
+# TWO THINGS THE FIRST REAL RUNS TAUGHT (2026-12-07), both of which shape the order below
+#   1. A re-plug or power cycle CLEARS the write. Proven: the bias was still 320 from one session
+#      to the next 40 s later, then read back as zero after the camera was re-plugged. So the
+#      write and the measurement must happen in the SAME power cycle.
+#   2. The tables are only rebuilt when the camera reconfigures the drive. test18 was judged from
+#      a dump taken AFTER RECORDING, not straight after the patch. So a write followed immediately
+#      by a read shows nothing even if the lever works: something must make the generator re-run
+#      with the bias in place. Record a short clip between the write and the check.
+#
+# Both levels now print the live VTOTAL from rt_t18/rt_t40 either side of the write, so the
+# measurement rides in this step's own ~32 KB result. No 352 KB dump is needed, which also dodges
+# the intermittent read-back stall -- though note that stall hits small results too, so it is not
+# a size effect; just run the step again.
+#
+# Steps, in order.
 #   ./vtotal_bias_stage2.sh --dry-run        packets only, nothing is sent
-#   sudo ./vtotal_bias_stage2.sh --baseline  read VTOTAL before (the kit's read-only dump)
-#   sudo ./vtotal_bias_stage2.sh --write     the write
-#   sudo ./vtotal_bias_stage2.sh --after     read VTOTAL again
-#        ./vtotal_bias_stage2.sh --compare   print the delta from the last two dump sessions
+#   sudo ./vtotal_bias_stage2.sh --write     the write; prints VTOTAL before and after
+#        >>> now, WITHOUT re-plugging: put the camera in movie mode and record a few seconds <<<
+#   sudo ./vtotal_bias_stage2.sh --check     runs the same step again: it REFUSES, which proves
+#                                            the bias survived, and prints the current VTOTAL
 #   sudo ./vtotal_bias_stage2.sh --off       put the zeros back
 #
+#   The answer is the VTOTAL in --check against the VTOTAL in --write's "before" line.
+#   Stock is 3734 (0x0e96) in all ten slots.
+#
+#   ./vtotal_bias_stage2.sh --compare        optional: delta between the last two full dumps
+#   sudo ./vtotal_bias_stage2.sh --baseline  optional: a full read-only dump
+#
 # If a step ends with "service answer stalled", that is the known intermittent read-back flake
-# (FINDINGS Wave 39 run 1): run the same step again.
+# (FINDINGS Wave 39 run 1): run the same step again. Note the write may ALREADY have happened --
+# it is done before the result is read back, so check with --check rather than repeating --write.
+#
 set -u
 CALLER_PWD="$PWD"
 cd "$(dirname "$0")" || exit 1
@@ -115,10 +137,11 @@ case "${1-}" in
     cd "$HERE/../windows/tools/camera_tests/K2_open_gate/helper" || exit 1
     PATH="/home/brennan/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias"
     exit $? ;;
-  --dry-run) verify; STEP=vtbias; MODE=--dry-run ;;
+  --dry-run)  verify; STEP=vtbias;     MODE=--dry-run ;;
+  --write)    verify; STEP=vtbias;     MODE=--go ;;
+  --check)    verify; STEP=vtbias;     MODE=--go ;;   # same step; it refuses if the bias is set
   --baseline) verify; STEP=dump;       MODE=--go ;;
   --after)    verify; STEP=dump;       MODE=--go ;;
-  --write)    verify; STEP=vtbias;     MODE=--go ;;
   --off)              STEP=vtbias_off; MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac

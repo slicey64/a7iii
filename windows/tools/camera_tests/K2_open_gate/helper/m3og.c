@@ -844,6 +844,28 @@ static void write_level(int idok, const int st[N_BLOCKS])
  * Note it REPLACES the addend, it does not add to it, so the quantity to read afterwards is the
  * delta in rt_t18/rt_t40: VTOTAL_after - VTOTAL_before = VTBIAS_VALUE - the addend's normal value.
  */
+/* The ten slots per runtime table that hold the receiver's VTOTAL. Reading them here means the
+ * measurement rides in this level's own small result, instead of needing a separate dump whose
+ * 352 KB read-back fails intermittently (FINDINGS Wave 39 run 1). */
+static void show_vtotal(const char *when)
+{
+    static const u32 tbl[2] = {RT_T18_VA, RT_T40_VA};
+    static const u16 slot[10] = {0x1a4, 0x1d8, 0x20c, 0x240, 0x274, 0x2a8, 0x2dc, 0x310, 0x378, 0x5b4};
+    for (int t = 0; t < 2; t++) {
+        ps("vtotal ");
+        ps(t ? "rt_t40 " : "rt_t18 ");
+        ps(when);
+        ps(":");
+        for (int k = 0; k < 10; k++) {
+            u8 h[2];
+            ps(" ");
+            if (!mem_rd(tbl[t] + slot[k] - PHYS_DELTA, h, 2)) { ps("????"); continue; }
+            phex((u32)(h[0] | (u32)h[1] << 8), 4);
+        }
+        nl();
+    }
+}
+
 static void write_level(int idok, const int st[N_BLOCKS])
 {
     u8 b[8], w[2], back[2];
@@ -854,11 +876,13 @@ static void write_level(int idok, const int st[N_BLOCKS])
         ps("NOT DONE: the bias fields could not be read\n"); return;
     }
     ps("bias fields before: "); px(VTBIAS_VA); ps(" "); pbytes(b, 8); nl();
+    show_vtotal("before");
 #if LEVEL == 44
     for (int i = 0; i < 8; i++) {
         if (b[i]) {
             ps("NOT DONE: the bias fields are not all zero, so something live owns them;"
                " nothing is written\n");
+            ps("(the fields holding a value is how an EARLIER vtbias run proves it survived)\n");
             return;
         }
     }
@@ -877,6 +901,7 @@ static void write_level(int idok, const int st[N_BLOCKS])
         return;
     }
     ps("bias halfword after:  "); pbytes(back, 2); nl();
+    show_vtotal("after");
     ps("DONE: 0x00000002 bytes written in 0x00000001 runs, each read back\n");
 }
 #elif WRITES

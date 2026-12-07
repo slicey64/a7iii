@@ -121,6 +121,31 @@ def selftest():
     gate("the build script builds both levels",
          "44:vtbias 45:vtbias_off" in BUILD.read_text())
 
+    print("\n== the live VTOTAL readout the levels now print ==")
+    gate("design.h names both runtime tables",
+         "#define RT_T18_VA 0x641fece8u" in design and "#define RT_T40_VA 0x641ff674u" in design)
+    for nm, va in (("rt_t18", 0x641FECE8), ("rt_t40", 0x641FF674)):
+        gate(f"{nm}'s address matches the kit's own dump range for it",
+             f'{{"{nm}", {va:#010x}u,' in design, f"{va:#010x}")
+    gate("the ten VTOTAL slots are in the source",
+         "0x1a4, 0x1d8, 0x20c, 0x240, 0x274, 0x2a8, 0x2dc, 0x310, 0x378, 0x5b4" in src)
+    gate("the readout runs both before and after the write",
+         src.count('show_vtotal("before")') == 1 and src.count('show_vtotal("after")') == 1)
+    # Positive control for those ten offsets: in the live baseline dump they really do hold 3734.
+    base = REPO / "windows" / "camera_private" / "M3K2_20261207T043521Z_dump"
+    f18 = next(iter(base.glob("mem_rt_t18_0x*.bin")), None) if base.exists() else None
+    if f18:
+        bb = f18.read_bytes()
+        vals = [struct.unpack_from("<H", bb, o)[0]
+                for o in (0x1A4, 0x1D8, 0x20C, 0x240, 0x274, 0x2A8, 0x2DC, 0x310, 0x378, 0x5B4)]
+        gate("positive control: those ten slots read 3734 in the live baseline dump",
+             vals == [3734] * 10, str(vals[:3]) + " ...")
+        shifted = [struct.unpack_from("<H", bb, o)[0] for o in (0x1A6, 0x1DA, 0x20E)]
+        gate("negative control: shifting the slots by two bytes does NOT give 3734",
+             shifted != [3734] * 3, str(shifted))
+    else:
+        gate("a baseline dump is present for the slot control", False, "none found")
+
     print("\n== the two libraries ==")
     for nm, lib, p in (("vtbias", on, LIB_ON), ("vtbias_off", off, LIB_OFF)):
         gate(f"{nm}: fits one upload packet", len(lib) <= PACKET_LIMIT,
