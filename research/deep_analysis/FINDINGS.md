@@ -7021,3 +7021,133 @@ holding the camera fixed for the next pair.
 **[Note] The dump stalled** at 350,845 of 353,917 bytes — the known Wave 39
 flake. `linux/extract_result.py` salvaged **43 of 44** ranges; only `dfe_mux0`
 (40 of 200 bytes) was dropped, and it does not bear on this result.
+
+### Wave 62 (2026-12-08): **the patched timing survives a 16 s recording — and my `rt_t24`/`rt_t28` prediction is falsified**
+
+Two results from one session, one positive and one a correction of my own work.
+
+#### 1. [Proven-from-camera] e19 V=3620 is sustained through a full 4K 24p recording
+
+Sequence, all on one power-on: `--baseline` (stock) → 10 s 4K24 clip (`C0222`)
+→ `--ve19` (`M3K2_20261208T223800Z_ve19`, `identity 3 same / 0 differ`,
+`DONE: 0x00000004 bytes written in 0x00000001 run, read back`) → **16 s 4K24
+clip** (`C0223`, 384 frames) → `--after`
+(`M3K2_20261208T224629Z_dump`, salvaged, 53 ranges).
+
+After the recording:
+
+```
+rt_t14[19] +0x0c (V) = 3620      rt_t14[22] +0x0c (V) = 3300
+sgc1_param +0x3c  (V) = 3620     sgc1_param +0x38  (H) = 455
+```
+
+**The firmware did not revert the patch.** `m3og.py:85` records that the loop
+raises `S-Ele Refresh ng force exception` after ten refreshes of a lost output
+sync and *puts the 4.04 bytes back*. At the observed rate that threshold is
+about a second. Sixteen seconds of recording passed without it firing.
+
+**[Proven-from-camera] The refresh loop shows no distress.** Comparing the stock
+baseline against the post-recording dump:
+
+| range | result |
+|---|---|
+| `refresh_latch` (`0x64688a80`) | **0 of 24 words differ** — no fault latched |
+| `refresh_state +0x14` | `0x180` → `0x244a` (**+8906**) |
+| `refresh_state +0x48` | `0x181` → `0x244b` (**+8906**) |
+
+The two counters advanced by the same 8,906 and remain **exactly one apart** —
+the healthy signature `m3og.py:66` documents. So roughly 8,900 refresh
+iterations ran across the patched recording with no latched error and no
+divergence. (8,906 counts over the 612 s between dumps is ~14.6/s, somewhat
+above the "about nine times a second" in `m3og.py:66`; the rate may vary with
+mode. Noted, not resolved.)
+
+This is positive evidence the patched timing was **accepted**, not merely
+tolerated for an instant. It still does **not** show the sensor readout changed:
+that needs the clips, and `C0222` (stock, 10 s) versus `C0223` (patched, 16 s)
+is the controlled pair for it, shot back to back on one power-on. The operator
+confirms the only flicker is Christmas lighting, not the sensor.
+
+#### 2. [Falsified] `sgc1_param +0x0fc` and `+0x130` do NOT come from `0x63e4e79c` / `0x63e22724`
+
+Wave 60 predicted these two offsets were sourced from context fields `+0x24` and
+`+0x28`, with bases `0x63e4e79c` and `0x63e22724`. Stage F added both as
+read-only ranges and this session dumped them. **The prediction is wrong:**
+
+```
+sgc1_param +0x0fc (0x34 bytes) searched in rt_t24 (2444 bytes): 0 occurrences
+sgc1_param +0x130 (0x12 bytes) searched in rt_t28  (846 bytes): 0 occurrences
+```
+
+Not at row boundaries and **not at any alignment**. Both tables hold live data
+(68.4% and 41.3% nonzero), so the addresses are real — they are simply not these
+sources.
+
+**The error was mine and it was a sourcing error, not a codex one.** I took the
+two bases from a *single* session's context dump (`M3K2_20261208T025348Z_context`)
+and wrote in Wave 60 that the values were "constant across all 22 sessions". The
+context object `0x641fec38` is dumped in only that one session, so that claim had
+no support. The stage-E and stage-F briefs inherited it and codex implemented it
+faithfully.
+
+**So Wave 60 stands at five of seven, with the remaining two now disproven rather
+than merely untested.** The fix is one more read-only range: **dump the context
+object `0x641fec38` in the same session as `sgc1_param`**, so its fields are read
+instead of assumed.
+
+#### 3. The five proven offsets reproduce in two further sessions
+
+Both of today's dumps re-tested, bringing the total to 24 sessions:
+
+| `sgc1_param` | source | rows matched | unique to 19 |
+|---|---|---|---|
+| `+0x000` | `rt_t10[19]` | {18, 19} | no |
+| `+0x030` | `rt_t14[19]` | {19} | **yes** |
+| `+0x0a8` | `rt_t18[19]` | {19} | **yes** |
+| `+0x0dc` | `rt_t1c[19]` | {19} | **yes** |
+
+Identical in the stock baseline and the patched session.
+
+#### Operational notes
+
+`sudo ./linux/vtotal_bias_stage2.sh --baseline` leaves its session folder
+**root-owned**, which blocks `extract_result.py`. `linux/run.sh` restores
+ownership only when it invokes `sudo` itself; invoked as root it takes the direct
+`exec` path at `run.sh:34-36` and the `chown -R` never runs. Worth fixing to
+chown back via `SUDO_UID` even when already root.
+
+Both dumps stalled near the end again (359,462 of 362,534 and 356,304 of
+~356,695) and both salvaged cleanly — 53 and 55 ranges, losing only `reglist`
+and nothing load-bearing.
+
+#### 4. The clip pair: clean footage, no distortion, FOV not measurable
+
+`C0222` (stock, 10 s) and `C0223` (patched, 16 s). Container parameters are
+identical: 3840x2160 coded 3840x2160, 24000/1001, 240 frames / 10.010 s versus
+384 frames / 16.016 s, 98.4 Mb/s versus 97.2 Mb/s.
+
+**[Proven-from-camera] The patched clip is clean.** No tearing, banding or
+corruption; frame count matches duration exactly; `ffmpeg` reports no dropped or
+duplicated frames. A 16-second 4K 24p recording completed normally with
+`rt_t14` e19 V = 3620 live.
+
+**[Proven-from-camera] Neither clip shows aspect distortion.** Both frame the
+same subject with normal proportions. Had the *active* readout height changed
+while the output kept 2160 lines, vertical squash or stretch is the expected
+artefact. None is present.
+
+**[NOT established] Field of view.** Framing differs between takes -- the
+subject is larger and higher in `C0223` -- because the camera was repositioned
+after `C0221` was re-shot for focus. The pair is not a controlled FOV
+comparison and no readout-height conclusion can be drawn from it.
+
+**This is the expected outcome, not a null result.** V is VTOTAL, total lines
+including blanking; active height is the separate `T14_HEIGHT_VALUE 2560`.
+Raising VTOTAL adds blanking, not scene, so unchanged FOV is what this patch
+should produce. What the clips establish is that the sensor accepted ~9.7% more
+total lines for 16 seconds of continuous 4K 24p with no latched fault -- the
+timing headroom a taller active readout would require.
+
+A decisive FOV test needs the *active height* moved, not VTOTAL, with a
+controlled pair: tripod, identical framing and focus, ideally a ruled target in
+frame so vertical coverage can be measured rather than eyeballed.
