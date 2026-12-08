@@ -258,6 +258,44 @@ firmware or the dumps** — negative and disconfirming results are recorded as c
 ones (Waves 50 and 55 are both largely negative and both valuable). Record what was *wrong* as
 well as what was right; several waves' most useful content is a corrected mistake.
 
+## 6b. Reading a zero: R14, R15, and the static-analysis tools
+
+**Carried into the live handoff on 2026-12-08.** These rules and this tool list
+were recorded in `HANDOFF_ANTIGRAVITY.md` and this file never pointed at them,
+so a full day's work was done without them. That is a documentation failure, not
+a research one, and this section exists so it does not repeat.
+
+**R14 (wave 23). A control must be able to fail.** It must be falsifiable *for
+the reason you care about*. State what result would falsify it; if noise
+satisfies it, it is decoration.
+
+**R15 (wave 24). A control must be able to succeed.** Before you read a zero,
+write down concretely what a passing control would look like. If you cannot
+produce that artefact, you do not have a control and the zero means nothing.
+
+**Wave 24's standing warning.** The GOT channel is large — 33,358 slot loads,
+29,540 through the anchor `0x647538b4`. Four waves of "no code references X"
+negatives were taken while roughly thirty thousand pointer loads were invisible,
+and every such pre-wave-24 negative is flagged for re-examination before reuse.
+A naive scan for words equal to a function address is sound for *stored*
+pointers and says nothing about GOT-indirect call sites.
+
+Tools for this, all in `research/deep_analysis/scripts/`:
+
+| tool | state | what it is for |
+|---|---|---|
+| `gotxref.py` | 6 gates, PASS | GOT-indirect slot loads; finds **loaders, not dispatchers** |
+| `vdispatch.py` | 8 gates, PASS | anchored virtual-dispatch shapes. Its gates 1/2/4 are shape gates, **not R15 positives** |
+| `enumtab.py` | 9 gates, PASS | `tbb`/`tbh` decoder; distinguishes "no name" from "names X" |
+| `ptrslice.py` | 5 gates, PASS | backward slicer; reports `depth_exceeded` distinctly |
+| `recscan.py` | 15 gates, PASS | records with no resolvable base |
+| `litmap.py` | 16 gates, PASS | — |
+| `picmap.py` | prints PASS, **enumerates no gates** | weak; do not lean on it |
+| `ptrtrack.py` | **FAIL 1 of 4** | **do not cite its output** |
+
+Before asking "is X reachable/dispatched", pick the tool that matches the
+channel, and state the positive control first.
+
 ## 7a. Division of labour — binding, set by the operator 2026-12-07
 
 **Claude does the thinking, codex does the doing.** This is the operator's
