@@ -1,0 +1,111 @@
+# CODEX KICKOFF — Wave 32: Close the Two Wave 31b Coverage Limits (`av-cam.bin` 4.04)
+
+Read-only reverse engineering ONLY on A7 III (`ILCE-7M3`) FW 4.04 `av-cam.bin` (`BASE = 0x635C6000`, `GOT = 0x647538B4`). NO `.so`/camera patches, NO `git push`.
+
+Wave 31b (commit `2a545cf`) corrected Wave 31 and was independently re-verified: the callback/vtable
+attribution, the two-slot setter vtables, the Q7 preimages, and the 36 master gamma curves all hold.
+It closed those items but **left two coverage limits open by its own admission**, and a third
+methodological gap was found afterwards in `litmap.py` itself. Close all three. Re-verify every
+item below directly from `av-cam.bin`; do not carry forward any Wave 31/31b number without
+re-measuring it.
+
+## Mandatory Startup Check
+```bash
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/picxref.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/litmap.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/gotxref.py selftest
+```
+(All four require `$FW`; the runner exports it.)
+
+## Pre-Measured Seeds (verify, do not trust)
+
+A session probe already established the following. Re-derive each from the image before citing it.
+
+1. The **only** literal-pool formation of `0xF3015000` is at site `0x63A57230` (file `0x491230`),
+   pool word `0x63A57250` (file `0x491250`). Its owning function is a 30-byte (`0x1E`) register-init
+   stub `0x63A57230..0x63A5724C` whose complete body is:
+   `str #1 -> [0xF3015000]`; `movw r3,#0xFFFF`; `str r3 -> [0xF3000338]` (pool `0x63A57254`);
+   `str r3 -> [0xF3010304]` (pool `0x63A57258`); `adds r2,#0x40` then `str r3 -> [0xF3010344]`;
+   `str #2 -> [0xF500E000]` (pool `0x63A5725C`); `bx lr`.
+   **Therefore `0xF3015000` is accessed at offset `+0` only, and the Thumb-2 `[rB, #imm12]`
+   base-plus-offset hypothesis that Wave 31b left open is FALSIFIED at this site.** Wave 31b's
+   docs/11 and FINDINGS.md wording implies this path is merely unsearched; correct it to say it was
+   searched at the one existing base formation and found not to reach `+0xA00..+0xBA4`.
+2. `litmap`'s value index holds **118 distinct literals** in `0xF3000000..0xF3020000`, and **none**
+   in `0xF3015900..0xF3015C00`. Nearby clusters that do exist: `0xF3015E00` (3 load sites:
+   `0x63B0E128`, `0x63B0E372`, `0x63B0E39E`), `0xF3015E1C/E24/E2C/E34` (2 sites each),
+   `0xF3014A00`/`0xF3014A0C` (2 sites each), `0xF3010200/0240/0250`, `0xF3010500/0540/0550`,
+   `0xF3010700/0740/0750`. Function `0x63B0E128` (file `0x548128`; 22 bytes) is a bitfield
+   read-modify-write on `[0xF3015E00]` using `bfi r2,r0,#0x10,#1` / `orr r2,r2,#0x10000`.
+3. **`litmap.py` inherits the exact defect Wave 31b fixed elsewhere.** `iter_literal_loads()`
+   decodes `img[off:off+sz]` from `f.get("size")` raw extents, not `structural_map.trace_cfg_lite`
+   CFG spans. Every "zero literals found" negative in Waves 30/31/31b — including the
+   `0xF3015900..0xF3015C00` negative and the per-candidate `litmap u32 LE` column — rests on that
+   truncating scan.
+
+## Required Verifications & Corrections
+
+### 1. Bound the 53 Unresolved Register-Indexed Accesses (Track A, highest value)
+Wave 31b counted 54 register-indexed loads through bases in `0x63E45000..0x63E47000`, bounded
+exactly one (`0x63E46A94`, `r2 <= 10`), and recorded the other 53 as an explicit coverage limit.
+`picxref.analyse` marks these with `offset: None` (see the `record()` helper and the
+`None if idx else ops[1].mem.disp` branch in `scripts/picxref.py`).
+1. Enumerate all 54 with `{base VA, access site VA, op, width, owning function VA}`, each with its
+   file offset and `test18` verdict. Report the full list, not a count.
+2. For each of the 53, resolve the index register's reachable range from the enclosing function:
+   dominating `CMP`/`CMP.W` + conditional branch bounds, `UXTB`/`UXTH`/`AND #imm` masks, table-size
+   constants, and loop induction limits. Use CFG spans, not raw extents.
+3. Classify each as (a) **proven non-overlapping** with the delimiter-inclusive DEV span
+   `0x63E46564..0x63E46970` (file `0x880564..0x880970`), (b) **proven overlapping** — disassemble
+   and report the consumer in full, or (c) **still unbounded**, with the specific reason the bound
+   could not be established. Give the final tally for all three classes. If any land in class (b),
+   that is the Track A result and must be traced to its writer.
+
+### 2. Correct and Finish the MMIO Base-Plus-Offset Search (Track A)
+1. Record seed 1 above as a measured falsification, with the stub's full disassembly, every pool
+   word, and the `{field order, widths, endianness}` of the pool.
+2. The genuinely open path is a DEV MMIO base that is **never a pool literal**: one arriving in a
+   struct field, as a function parameter, or from a GOT-loaded global. Search it. For every store
+   instruction whose base register is traceable to a value in `0xF3010000..0xF3016000`, report
+   whether its effective address can land in `0xF3015A00..0xF3015BA4` (the 128 DEV rows' device
+   addresses). Cover `str/strb/strh/strd/stm` and register-indexed forms.
+3. Disassemble the `0xF3015E00` cluster (`0x63B0E128`, `0x63B0E372`, `0x63B0E39E`, `0x63B0E428`,
+   `0x63B0E506`) and the `0xF3014A00` sites (`0x6397CD98`, `0x6397CEA6`). State for each whether it
+   is a plausible YC/luma register block or an unrelated peripheral, and why. These are the nearest
+   measured neighbours of the DEV rows; do not assert a relationship that the image does not show.
+4. MMIO addresses have no firmware file offset and `test18` persistence is N/A — say so each time.
+
+### 3. Rebuild `litmap` Over CFG Spans and Re-Run Every Literal Negative (Track B)
+1. Add a CFG-span mode to `scripts/litmap.py` (keep `selftest` passing and keep the existing
+   positive control green) that walks `structural_map.trace_cfg_lite` spans with per-function
+   address deduplication, matching `picxref.py` and the Wave 31b immediate scan.
+2. Report `total_loads` and `distinct_values` for both modes, with the delta.
+3. Re-run, under the CFG build, every literal negative that Waves 30/31/31b relied on:
+   the `0xF3015900..0xF3015C00` MMIO negative; `litmap.py who-loads 0x63E4656C`; the zero-literal
+   result for the DEV span; and the per-candidate `litmap u32 LE` column for
+   `0xE2, 0xE3, 0xEB, 0xF0, 0x386..0x38C, 0x377, 0x1C2, 0x1FF, 0x334..0x33B`.
+   State explicitly, per item, whether the negative survives. Any newly recovered hit must be
+   disassembled and triaged like the Wave 31b `CMP.W` hits.
+4. If the rebuild changes no negative, say that plainly — a confirmed negative under a corrected
+   method is a real result and must not be dressed up as a new finding.
+
+## Hard Requirements On Reporting
+- Every table claim must state `{field order, widths, endianness}` and cite evidence.
+- Every VA must carry its file offset (`VA - 0x635C6000`) and `test18` persistence verdict
+  (`CODE/restored` vs `DATA/persistent`; MMIO N/A).
+- Keep A6400 donor hypotheses strictly separated from A7 III measured facts.
+- Preserve Track C intact (the 828-function Movie closure and `0x63BCD014` limits); re-verify
+  nothing breaks.
+- Do not restate a Wave 31b number as new work. Where Wave 31b was right, say it was re-verified.
+- Where this wave narrows a claim rather than proving one, label it a falsification or a coverage
+  limit, not a discovery.
+
+## Deliverables & Local Commit Protocol
+1. Update `docs/11-bionzx-targets-map.md` (§1, Wave 31 section — add a Wave 32 subsection), the
+   Wave 31b entry in `research/deep_analysis/FINDINGS.md`, and the banner in
+   `research/deep_analysis/HANDOFF_ANTIGRAVITY.md`. Correct the Wave 31b
+   "base-plus-offset writes remain unsearched" wording in both docs.
+2. Re-run all four selftests plus `git diff --check`.
+3. Commit **locally** on branch `deep-analysis` ONLY (`NO git push`, `NO` `.json`/binary outputs
+   inside the repo; `litmap.json` stays local/ignored). Keep intermediate `.py`/`.c` files in `/tmp`.

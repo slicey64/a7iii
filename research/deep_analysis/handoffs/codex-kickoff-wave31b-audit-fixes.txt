@@ -1,0 +1,49 @@
+# CODEX KICKOFF — Wave 31b: Audit Corrections for Wave 31 (`av-cam.bin` 4.04)
+
+Read-only reverse engineering ONLY on A7 III (`ILCE-7M3`) FW 4.04 `av-cam.bin` (`BASE = 0x635C6000`, `GOT = 0x647538B4`). NO `.so`/camera patches, NO `git push`.
+
+An independent audit of commit `7f9978c` (Wave 31) confirmed the main qualitative findings (`0x63E4656C` is PQD0 snapshot/dump metadata, not an MMIO writer; Track C ISP-tag closure `828` functions and `0x63BCD014` limits are accurate), **but caught one factual misattribution in Track A and four methodological/accounting gaps in Track B** (plus two unclosed Track A scan checks). Re-verify every item below directly from `av-cam.bin` and the repo scripts, then patch the Wave 31 docs cleanly.
+
+## Mandatory Startup Check
+```bash
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/picxref.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/litmap.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/gotxref.py selftest
+```
+
+## Required Verifications & Corrections
+
+### 1. Track A — Correct `0x63ACD120` / `0x63CE0540` and Record Real `DevYcSetter` Constructors
+Wave 31 currently claims `0x63ACD120` is a virtual dispatch wrapper and that the `DevYcSetter` vtable entry resolves to `0x63CE0540`. Verify directly from `av-cam.bin` that this is wrong, and replace it with the measured facts:
+1. Disassemble `0x63ACD120` (file `0x507120`) and `0x635E3778` (file `0x1D778`), and resolve `0x635E3778`'s GOT load (`GOT+0x6964`, `0x6475A218`). Confirm `0x63ACD120` is `if (r0 != 0) free(r0)` (`operator delete`) calling vtable slot `+0x1B0` on a **global allocator object**, NOT on `param_1`'s vtable.
+2. Dump words and RTTI around `0x646BA060..0x646BA240` (and RTTI structs `0x646EDF1C`, `0x646EDF28`, `0x646EE468`). Confirm:
+   - Adding `+0x1B0` to `0x646BA068` (`0x646BA218`) lands inside an **unrelated class's vtable** (`0x646BA210`, RTTI `0x646EE468`, `N6Camera2FC11FunctionCamE`), which holds `0x63CE0541` (`0x63CE0540`).
+   - `DevYcSetter` (`N6Camera7CamCore11DevYcSetterE`, vtable `0x646BA068`) and `DevYcpSetter` (`N6Camera7CamCore12DevYcpSetterE`, vtable `0x646BA078`) each have **only two vtable slots**: complete destructor (`0x6378197C` / `0x6378199C`) and deleting destructor (`0x63CDDBC0` / `0x63CDDBD2`). Note also that Wave 30/31 previously mislabeled `0x6378197C`/`0x6378199C` as constructor wrappers.
+3. Run `gotxref.py slot 0x6475C0E4` (`GOT+0x8830`) and `gotxref.py slot 0x64759A10` (`GOT+0x615C`), and disassemble the real constructors `0x637820C0` (`DevYcSetter`), `0x637820E0` (`DevYcpSetter`), base `0x63781BDC` → `0x6377F508` (vtable `0x646B9A68`, also 2-slot dtor-only), and caller `0x63CDDD56` (initializes 12-byte `{vptr, +4=0, +8=0}` descriptor handles). Record the verified structure in `docs/11` and `FINDINGS.md`.
+
+### 2. Track A — Close `picxref` Coverage Gaps & Note `0xF3015000 + #imm12`
+1. Re-run `picxref.analyse` across `picxref.funcs_index()` **with `getters=getters` passed in**, and check **both** `r['target']` and `r['target'] + a['offset']` across *all* formed PIC bases against `0x63E46564..0x63E46970` (plus register-indexed accesses on nearby bases `0x63E45000..0x63E47000`). Confirm whether any getter, arg thunk, or outside-base access resolves into the DEV span.
+2. Check `litmap.json` and `MOVW`/`MOVT` for `0xF3015900..0xF3015C00` vs `0xF3015000` (`litmap`). Note explicitly if `0xF3015000` is formed in `.text` while `0xF3015A00..0xF3015BA4` sits within Thumb-2 `[rB, #imm12]` (`+0xA00..+0xBA4`), so base+offset MMIO writes remain an unsearched path.
+
+### 3. Track B — CFG-Aware Thumb Scan + `CMP.W` / `MOVS.W` / `litmap`
+The Wave 31 script disassembled raw `img[off:off+sz]` extents instead of CFG spans, causing it to miss instructions after inline literal pools/jump tables (`2,868,087` vs `~2,891,039` CFG instructions), produce false-positive immediate hits in inline data (e.g., `0xE2 CMP8` counted `5` instead of `3`), and omit `CMP.W` (`x.size == 4`).
+1. Re-run the candidate immediate scan over `picxref.funcs_index()` using `structural_map.trace_cfg_lite` code spans (matching `picxref.py`), deduplicating visited instruction addresses per function.
+2. Count and report separately for every candidate (`0xE2`, `0xE3`, `0xEB`, `0xF0`, `0x386..0x38C`, `0x377`, `0x1C2`, `0x1FF`, `820..827`):
+   - `MOVW`, `MOV`/`MOVS` imm8 (`size == 2`), `CMP` imm8 (`size == 2`), **`CMP.W`** (`size == 4`), **`MOV.W`/`MOVS.W`** (`size == 4`), `MVN` operand + complemented low 8/9/10 bits, and **`litmap.json` 32-bit literal pool hits**.
+3. Disassemble and triage the `CMP.W` hits (`0xF0`, `0x388`, `0x38C`, `0x334`, `0x338` — check `0x639284F8`, `0x63BB531C`, `0x63DC0CA8`, `0x637E4FBC`, `0x63AF4BB0`) and `litmap` hits (`0xF0`, `0x388`, `0x38C`, `0x334`, `0x338`), and note why the newly recovered CFG hits (e.g. in `0x639E09B0` and `0x63BB6554`) are or are not luma clamps.
+
+### 4. Track B — Fix Q7 Preimage Prose & Dereference `0x647293A0` Master Gamma Curves
+1. Correct the arithmetic note in `docs/11` and `FINDINGS.md`: for `Y = 8 + floor((C >> 2) * 136 / 128)`, `C = 824..827` maps to `Y = 226` while `C = 820..823` maps to `Y = 225` (`820..823` only hit `226` under `+64` rounding, where `824..827` hit `227`). State clearly that `820..827` is scanned to cover both floor and rounded Q7 variants.
+2. Dereference the 72-pointer `gamma_ptrs` vector at `0x647293A0..0x647294BF` (file `0x11633A0..0x11634BF`; `.data`, DATA/persistent) to its unique non-null `.rodata` curves (verify their stride/entry count, e.g., 109 `u16` LE = `0xDA` bytes, excluding already-tabulated S-Log3 `0x63E7D90C` or reporting all 36 explicitly). Report candidate byte/u16 and Q6 (`* 64`) halfword hits in those master gamma curves separately from the 14 BlackGamma curves so the EC parameter data coverage has no unfollowed pointer gap.
+
+## Hard Requirements On Reporting
+- Every table claim must state `{field order, widths, endianness}` and cite evidence.
+- Every VA must carry its file offset (`VA - 0x635C6000`) and `test18` persistence verdict (`CODE/restored` vs `DATA/persistent`; MMIO N/A).
+- Keep A6400 donor hypotheses strictly separated from A7 III measured facts.
+- Preserve Track C intact (re-verify nothing breaks).
+
+## Deliverables & Local Commit Protocol
+1. Update the Wave 31 section in `docs/11-bionzx-targets-map.md`, the Wave 31 entry in `research/deep_analysis/FINDINGS.md`, and the Wave 31 banner in `research/deep_analysis/HANDOFF_ANTIGRAVITY.md` (with a brief audit-correction note where numbers/claims changed).
+2. Re-run `bionzx_presearch.py`, `picxref.py`, `litmap.py`, and `gotxref.py` selftests, plus `git diff --check`.
+3. Commit **locally** on branch `deep-analysis` ONLY (`NO git push`, `NO` `.json`/binary outputs inside the repo). Keep intermediate `.py`/`.c` files in `/tmp`.

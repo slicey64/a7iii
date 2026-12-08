@@ -20,3 +20,8 @@ av_command_names.json
 av_command_attrs.json
 ptrtrack.json
 ptrtrack.json.tmp
+vdispatch.json
+vdispatch.json.tmp
+failed-*.patch
+codex-last-*.md
+rea_evidence/

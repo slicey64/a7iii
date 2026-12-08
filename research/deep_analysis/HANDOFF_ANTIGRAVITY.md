@@ -2,20 +2,78 @@
 
 **To:** Antigravity (or any agent picking this up cold)
 **From:** the Claude session that ran waves 17–18
-**Date:** 2026-12-02
+**Date:** 2026-12-03
 **Supersedes:** the previous revision of this file (the waves 7–15 brief, git history has it).
 Its §5 tooling table and §7 pathway are obsolete — P1, P2 (partly), P5 and P6 are **done**, and
 P3 is **answered as far as this image permits**. Read this revision, not that one.
 
 This document is self-contained: assume no access to the conversation that produced it.
 
-> **Updated after wave 24.** Two things here changed since the date above, and they matter more
-> than anything else in this file. (1) There is a **fifth addressing channel** — §3.5, GOT-indirect
-> slot loads, 33,358 of them — and the four channels §3 originally described are blind to it. Any
-> "no code references X" negative taken before wave 24, *including ones in this document*, was
-> taken without it. (2) Two rules were added: **R14** a control must be able to fail, **R15** a
-> control must be able to succeed. R15 exists because wave 23 discarded a working scanner on an
-> impossible control. The current open list is "Open after Wave 24" in `FINDINGS.md`.
+> **Updated after waves 26a/26b/26c/26d, 28, 29, 30, and 31.** Wave 25 added `vdispatch.py` (§5.9) and its audit
+> withdrew two nonzero-slot controls, fixed a POP/LDMIA defect (with identical 12,933 row count), added
+> gate 8, and left Wave 28 (`handoffs/codex-kickoff-wave28-fileformat-live-read.txt`) as the read-only
+> camera follow-up. **Wave 28 is done (`FINDINGS.md`):** live `dump` reads on 4.04 measured
+> `fileformat = 0x05` (`XAVCS_MP4`) for both `4K 24p 100M` and `1080p 24p 50M`. **Wave 26a is done
+> (`docs/11-bionzx-targets-map.md`, `FINDINGS.md`):** `slog3_ext` mapped statically to `.rodata`
+> `0x63e7d90c` (`0x8b790c`, `[87..95]` = `0xc8c0` = `803 * 64`) via `.data` pointer `0x6472949c`
+> (`GOT+0x6e24`), DATA-only persistent verdict. **Wave 26b is done as a static mapping** (`docs/11`
+> §2, `FINDINGS.md`): HD XAVCS_MP4 50M/nominal-60M rows map to `.rodata` `0x63e34054`; no fixed
+> menu/code bitrate ceiling was found, though a separate runtime QoS maximum remains to trace.
+> **Wave 26c is mapped statically** (`docs/11` §3, `FINDINGS.md`): `SET_NR_LEVEL` state at
+> `0x645ff774+0x87c` has no mapped movie-calculation consumer; the `CAMNRMOV` GNR/CNR `.data`
+> pointer vectors lead to `.bss` working records, so no persistent data-only reduction is verified.
+> The explicit movie-off output branch is `.text` at `0x639a7c20/22` and reverts under the RAM kit.
+> **Wave 26d `rcraw` is statically mapped** (`docs/11` §4, `FINDINGS.md`): RCRAW has persistent
+> `.rodata` geometry/spatial tables and AIF0/1 MMIO maps, but selectors are runtime `.bss`; RAW bit
+> numbering and the `ENC4` precompression requirement are `.text`. DATA-only geometry tuning can
+> persist, but no DATA-only compressed/uncompressed/lossless/14-bit RAW enable is verified.
+> **Wave 29 is done (`docs/11` §1, `FINDINGS.md`):** supplied clips show stock EC code 803 at
+> `Y=224`, and the 672–887 extension at a hard `Y=226` ceiling across ISO 800/2000. The YC setup
+> maps offset 8/gain 136; default Auto `EC_YCYKnee` maps point 80/slope 64 and is the strongest
+> downstream candidate, but no exact Y-clip register/table was identified. Curve edits persist as
+> data but no DATA-only path above `Y=226` is verified. Upstream A6400 `slog3_ext` reaches 882 and
+> reports only an assumed `201→221` estimate, not a measured MP4 maximum; tested Arrivederci adds
+> a separate ARRI curve and B8 matrix without a reported Y ceiling.
+> **Wave 30 is done (`docs/11` §1, `FINDINGS.md`):** the supplied PP8 Manual Knee/Point=max/Slope=+5
+> clip retains the `Y=226` wall. Wave 31 measures a contiguous 128-row DEV map at `0x63E4656C`
+> (file `0x88056C`; `.rodata`, DATA/persistent), with layout
+> `{u16 descriptor_id, u16 width_bytes, u32 device_addr}` little-endian. All-zero 8-byte
+> delimiters and the consumer's +0/+2/+4 field reads establish that order. IDs span
+> `0x0FD9..0x1058`; there is no row-23/27 divider. The first 23 / next 4 class grouping matches
+> A6400 donor counts only and is not measured A7 III class metadata. The sole table-base
+> formation found is in `0x63BB2E74` (file `0x5ECE74`; CODE/restored); its callback consumer
+> `0x63BB4158` (file `0x5EE158`; CODE/restored) serializes rows and does not write MMIO. No
+> other static PIC access resolves into the table span; literal, GOT-pointer, whole-image
+> pointer-word, and MOVW/MOVT construction scans found no additional table reference.
+> No constant-ID caller pairs the map with a 226/235/904/`0x1FF` payload. Counted Thumb-immediate,
+> mapped-table and whole-image searches found no named clip threshold; the exact counts and
+> unrelated BlackGamma curve hits are in `docs/11`. The direct Movie closure does not reach the
+> mapped ISP writers. `0x63BCD014` (file `0x607014`; CODE/restored) includes 0..`0x400`
+> parameter limits, but no PP8 link or
+> named Y-clip role is proven. The clamp remains unresolved; no DATA-only bypass is verified.
+> Wave 27 (`handoffs/codex-kickoff-wave27-shards-and-q3.txt`) remains a separate open audit.
+
+> **Wave 31b audit correction — DEV table, Y=226 search, ISP tags:** the callback
+> `0x63ACD120` (file `0x507120`; CODE/restored) is an operator-delete/free wrapper using a
+> global allocator object's +0x1B0 vtable slot; its dispatch is not through the argument's
+> vptr. The DevYcSetter / DevYcpSetter vtables each contain only two destructor slots, and the
+> former constructor-wrapper labels are corrected in docs/11 and FINDINGS.md.
+>
+> **Wave 32 closes the two coverage limits and corrects the literal method:** the 54 nearby
+> indexed accesses were remeasured with CFG bounds: 33 proven non-overlapping, 0 overlapping,
+> 21 still unbounded. The unique `0xF3015000` (MMIO; file offset N/A; test18 N/A) formation uses offset +0 only, falsifying the
+> immediate `+0xA00..+0xBA4` path at that site; the concrete non-pool store search found no
+> destination in the DEV MMIO rows `0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A; test18 N/A). `litmap.py` now has CFG-span mode. Raw/CFG totals are
+> 163,693/168,452 loads and 125,396/129,108 distinct values. The `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file offset N/A; test18 N/A),
+> DEV-span, `who-loads 0x63E4656C` (file `0x88056C`; DATA/persistent), and zero candidate-literal negatives survive. The 16 newly
+> recovered `0xF3015800` through `0xF3015854` constants (MMIO; file offset N/A; test18 N/A) are read-only register snapshots serialized to a
+> buffer, not DEV writes. Full evidence and file offsets are in docs/11, §1, Wave 32.
+>
+> Track C remains unchanged and reverified: the 828-function Movie closure does not reach
+> `0x63BCD014` (file `0x607014`; CODE/restored), whose mapped limits remain without a proven
+> PP8 route or named Y-clip tag. The 72-entry gamma pointer vector and all 36 master curves
+> remain reverified from Wave 31b; Q7, callback/vtable, setter-vtable, and gamma details remain
+> documented there. A6400 donor hypotheses remain separate from A7 III measured facts.
 
 Your Wave 16 work landed and holds up. Every one of the nine P1 controls passes on the
 rebuilt map, re-measured independently in this session today (§5.1). Waves 17 and 18 were built
@@ -332,7 +390,7 @@ have a control and the zero means nothing.
 
 ## 5. Tooling inventory — measured today, not copied
 
-Every selftest below was run in this session on 2026-12-02 against the live `functions.json`.
+Every selftest below was run in this session on 2026-12-03 against the live `functions.json`.
 
 | Tool | Selftest | Trust |
 |---|---|---|
@@ -342,6 +400,9 @@ Every selftest below was run in this session on 2026-12-02 against the live `fun
 | `scripts/ptrslice.py` | **5 gates, PASS** | targeted backward slicer; reports `depth_exceeded` distinctly |
 | `scripts/litmap.py` | **16 gates, PASS** | selftest replaced in wave 16; previously tautological |
 | `scripts/picmap.py` | prints `SELFTEST PASS`, **enumerates no gates** | **weak** — see below |
+| `scripts/gotxref.py` | **6 gates, PASS** | GOT-indirect slot loads; finds loaders, not dispatchers |
+| `scripts/enumtab.py` | **9 gates, PASS** | `tbb`/`tbh` arm decoder with PIC string-stub naming; distinguishes "no name" from "names X" |
+| `scripts/vdispatch.py` | **8 gates, PASS** | anchored virtual-dispatch shapes; explicit object, vptr, and slot levels. Gates 1/2/4 are **shape gates, not R15 positives** — see FINDINGS "Wave 25 audit" A1 |
 | `scripts/ptrtrack.py` | **FAIL 1 of 4**, exit 1 | **do not cite its output** |
 
 ### 5.1 `structural_map.py` — rebuilt, and the one thing still worth doubting
@@ -500,6 +561,45 @@ an invented slot `0x6475dead` has 0 loaders; the GOT is the most-loaded base ima
 **Blind to:** a base arriving as an argument; an `addw rX,rGOT,#hi` / `ldr [rX,#lo]` split; stores
 *into* a slot. It reports **loaders, not dispatchers** — which is exactly why wave 24 could find
 the vtable installer and still not find the dispatch site.
+
+---
+
+### 5.9 `scripts/vdispatch.py` — 7 gates, new in wave 25
+
+This scans only function extents from `functions.json`, using `trace_cfg_lite` spans and a `0x10000`
+instruction cap. Its register model keeps `Obj -> VPtr(obj, sub_off) -> SlotFn(vptr, slot_off)` as
+separate states, so slot offset zero remains a two-dereference virtual call rather than collapsing
+into a single loaded callback. It also carries `add.w` sub-object offsets and stack spills. Per
+instruction it records a dispatch from PRE-state, computes bindings from PRE-state, invalidates all
+written registers and caller-saved registers on calls, then applies the bindings. Direct `bl` sites
+are not dispatches.
+
+```
+/usr/bin/python3 -I scripts/vdispatch.py selftest --cap 0x10000
+/usr/bin/python3 -I scripts/vdispatch.py find-slot 8 --limit 50000 --cap 0x10000
+/usr/bin/python3 -I scripts/vdispatch.py about-func 0x635e3c50 --cap 0x10000
+/usr/bin/python3 -I scripts/vdispatch.py scan --limit 80 --cap 0x10000
+```
+
+The eight selftest gates cover `0x635e3c60` (`+0x308`), `0x635e3c7c` (`+0x30c`), `0x635f7358`
+(two-dereference slot zero), a `+0x14` embedded-vptr control, negative controls for a direct `bl`,
+slot `+0x7fc`, and a single-dereference callback, and gate 8 at `0x6374b6ce` (`+0x904`). These
+controls validate the scan shape; a hit does not establish runtime reachability or a resolved
+target object.
+
+**Which gates mean what (wave 25 audit).** The `0x635e3c60`, `0x635e3c7c` and `+0x14` gates are
+*shape gates only*: their GOT-rooted chain resolves into the LIRO image header (`0x635c6000`, word 0
+= `0xea00000a`, word 1 = `"ORIL"`) and the slot read is zero, so they cannot be R15 positives.
+`0x635f7358` is a real R15 positive with an unresolved target. **Gate 8 is the one to cite**:
+object and target are both tagged `N3VDF17SubsystemAccessorE`, vtable `0x646b57b0` has all 825 slots
+populated, and `+0x904` resolves to `0x63cbbb2a` (`adds r0,#4 ; bx lr`).
+
+A POP/LDMIA defect was fixed after wave 25 — the handler kept only the last restored register's
+symbol. Before/after scans are identical (12,933 rows, 0 new, 0 lost), so wave 25's counts stand and
+no gate was added, because no site in the image exercises the path.
+The scan carries symbolic state across sorted CFG spans without path-sensitive state joins, so
+ambiguous joins can add or hide candidate shapes. Treat results as candidates for byte and REA
+review, not as a call graph.
 
 ---
 

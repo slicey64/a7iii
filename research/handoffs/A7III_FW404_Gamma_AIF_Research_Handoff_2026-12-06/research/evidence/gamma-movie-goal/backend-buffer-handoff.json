@@ -1,0 +1,18 @@
+{
+  "sha256": "e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7",
+  "confirmed": [
+    "705a38 calls preparation705900 and, only if it returns0, invokes object virtual slot0xc. The final execution target is therefore still unresolved.",
+    "705900 preserves translated inputR1 inR6; conditional successful preparation passes it asR3 to7056c6 at705a26.",
+    "7056c6 saves incomingR3 and restores it before tail-calling7054f4 after7051ba succeeds and its enable byte is nonzero.",
+    "7054f4 retains incomingR3 inR7. On its successful validation path, a nonnull R7 is passed asR1 to1b47fc at7055cc.",
+    "1b47fc preserves this descriptor inR5. On its first successful type-check branch, it passes R5+2c asR1 to7071a8 at1b487a. This is the translated descriptor containing the original resource extents."
+  ],
+  "limits": [
+    "Conditional static pointer flow, not full execution; helper side effects and concrete object types are not completely audited.",
+    "7071a8, the alternate type-check branch and virtual execution target remain unclassified.",
+    "No pixel sample interpretation, conversion or preserved precision demonstrated."
+  ],
+  "next": [
+    "Inspect7071a8 and alternate1b47fc branch; identify backend object type and virtual slot0xc target using constructor/vtable evidence."
+  ]
+}

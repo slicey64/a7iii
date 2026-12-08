@@ -194,6 +194,8 @@ sys.path.insert(0, str(HERE.parent / "CT1_usb_first_contact"))
 import ct1_common as c                 # noqa: E402  guards, session log, pinned PMCA-RE
 import ct1_stage2_service as s2        # noqa: E402  connect(), libusb_devices()
 
+# Pipeline: Claude does the thinking; Codex does the doing. Claude owns evidence judgement and verification.
+
 KIT = "m3kit2_v14"
 TEST = "M3K2"
 EXPECTED_MODEL = "ILCE-7M3"
@@ -204,43 +206,43 @@ KNOWN = json.loads((HERE.parent / "K1_readonly" / "expected_404.json").read_text
 
 # step -> (library, SHA-256, writes?, what it does)
 STEPS = {
-    "dump": ("libJit_m3og_dump.so", "b0a30618d643caae1f671a8be5b96dc73536a949387cb23d58e3dd30fd7ed31a", False,
-             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table"),
-    "test1": ("libJit_m3og_test1.so", "f46ffe4cddbe69c78c5e1f314aed56c090bc66e06b4bcfa46f498b8f99db845b", True,
+    "dump": ("libJit_m3og_dump.so", "dcf90920e7341b66ae837046e26094035034b32f7b9f8da24ef1de0143d0c3f7", False,
+             "read-only dump: facts, logs, where av-cam is, what the design's bytes hold, the tables, the refresh loop's state, the live YC mode table, the live movie mode info, the live encoder pin parameter table, live sfmc_enc_timing fileformat, the live VTOTAL bias object (vt_bias_obj, deep_analysis Wave 38) and the mode selector byte that decides whether the Path A VTOTAL generator runs at all (mode_sel +6, deep_analysis Wave 45)"),
+    "test1": ("libJit_m3og_test1.so", "c8e683f7d4bd04330151d7b081be198499a32173c22a083fa039800284901234", True,
               "TEST 1: the 4K 24p/25p full-frame sensor mode reads the whole sensor height (7 bytes)"),
-    "test2": ("libJit_m3og_test2.so", "b3e92029d975461dc1d82eef28e879d1505d48ea207097132d86f6c7c002ea2a", True,
+    "test2": ("libJit_m3og_test2.so", "a9248f9e8f2409626c4f3f6e67d4848403d3ed62d743f50aceb8c4e4e15dc97c", True,
               "TEST 2: sensor + front end + timing: the whole 3:2 height squeezed into the stock 4K file"),
-    "test3": ("libJit_m3og_test3.so", "cf49d386dd9391aab824892c8c9d5f3f4e2fe82f25532e9fe7616b8f55d3ce39", True,
+    "test3": ("libJit_m3og_test3.so", "09553497d689ae14eb4802e3aaa890a066f8477979ba9a0f23c9da92ba102380", True,
               "TEST 3: 92 more rows with the stock line period (picture 3468 rows; 59.94 system)"),
-    "test4": ("libJit_m3og_test4.so", "f80c513f65a5ee788b4057f39597be9a627af7621487c29c79789c43813013c2", True,
+    "test4": ("libJit_m3og_test4.so", "9f379dc068f44fcfc7c5262f91e34b2edd8c91971394e108a0c50704793974ec", True,
               "TEST 4: as test 2 for a quarter of the extra height (picture 3532 rows)"),
-    "test5": ("libJit_m3og_test5.so", "0959892b3821b55e41a4996c23cea12c3caec4ab63c011a7ac1528d8c09584b5", True,
+    "test5": ("libJit_m3og_test5.so", "7146be5a7609b37ca0f4c0aec422a16547d6fdac232c7f4d01fb04ed92e5c0b9", True,
               "TEST 5: test 3 plus the size row (inner height 3468): does the whole taller picture arrive?"),
-    "test6": ("libJit_m3og_test6.so", "0e636eb0c83e84475181ae9a682007183fe9005e4cc5ed9362dcc911943a9ade", True,
+    "test6": ("libJit_m3og_test6.so", "77556bb9e68a98036d04bf76c2037663369eda416580b9ddefe8ac55e2b141f2", True,
               "TEST 6: test 3 with the first sensor row moved up by all 92 rows (row 281): is the frame whole?"),
-    "test7": ("libJit_m3og_test7.so", "0c49cd45291dca5d0de9aaf773dfc6e69c82393b8a9fdb143ae6946a4ce8b41e", True,
+    "test7": ("libJit_m3og_test7.so", "6a42297d55acb27351f8e9b6acc9dfa92459f0568914206ecb831d807e3dd7da", True,
               "TEST 7: test 3 with the timing pair's line count raised twice as far (1810): is the frame whole?"),
-    "test8": ("libJit_m3og_test8.so", "329403a9f6af2eaab404722dfcfe30fea2e035a13d0bce13d123ec98a9891a23", True,
+    "test8": ("libJit_m3og_test8.so", "15d171d7dd4eee59c1fe1c7f805f3836ccad891b8662082538840660b8374701", True,
               "TEST 8: test 3 with the sensor's row count raised twice as far (3596 rows): is the frame whole?"),
-    "test9": ("libJit_m3og_test9.so", "874ad05ad965a38d4fbccc4428c5353f474f9a2bf088133d2aef690d314a3fec", True,
+    "test9": ("libJit_m3og_test9.so", "35f8b7455658cb6c237a353b2a40cd0c2ce7b074e3cce0df6783db7f1c10ee68", True,
               "TEST 9: test 3 plus the front end's own line counts (45 fields); also sets no-restart and the front-end log"),
-    "test10": ("libJit_m3og_test10.so", "56af785167810c23ff740621b5cf06d89a7e861b45e7f620c1c04242f32b82d1", True,
+    "test10": ("libJit_m3og_test10.so", "da0a44cd5335aae94ef01702e144c99e64b5130df435599ae38bb677f094c0e8", True,
                "TEST 10: test 9 plus the front end's geometry table (12 height words); also sets no-restart and the front-end log"),
-    "test11": ("libJit_m3og_test11.so", "99a3e5066a65f973175ca5d732eabaeacb8451dc1ee215345674aa7454deaa70", True,
+    "test11": ("libJit_m3og_test11.so", "b7648e248666ead94259f061f2f90f08a7cd126e60660b6edee01aca8e3c59fc", True,
                "TEST 11: test 9 with the line period 814 so the taller frame ends in time; also sets no-restart and the front-end log"),
-    "test12": ("libJit_m3og_test12.so", "684976d64875304acf5ddb83913d35ef9ced3496de2dc2e981dc0cbcb3907d22", True,
+    "test12": ("libJit_m3og_test12.so", "66b52f9f8a73493112e09f845137a82916cd61531319024ad62a3bb732c4ea01", True,
                "TEST 12: test 11 plus the front end's three frame-memory ports at 3529 lines; also sets no-restart and the front-end log"),
-    "test13": ("libJit_m3og_test13.so", "31ebc89a13f883e34214b4499caeabe9b033969b6dd992e71f851843ca7f7ee2", True,
+    "test13": ("libJit_m3og_test13.so", "de923b4966f19506f8031abe195cb0f508d15f62c88aa779d0a26ea67c4677af", True,
                "TEST 13: test 9 plus the same three ports (stock line period); also sets no-restart and the front-end log"),
-    "test14": ("libJit_m3og_test14.so", "27b867de53a1eb2771f27a3bfd0838142504dbe9bef5f0d000e3a9af5bf159a4", True,
+    "test14": ("libJit_m3og_test14.so", "f34a417a3d9f960dd08ab4c79a7a70136f04395bb761e244be5b64560dee2984", True,
                "TEST 14: test 12 plus the front end's geometry table at the taller height (12 height words); also sets no-restart and the front-end log"),
-    "test15": ("libJit_m3og_test15.so", "a4e1a05079214a26ba9d313bbfadb272315075c96d6e5f154740cbb99003024e", True,
+    "test15": ("libJit_m3og_test15.so", "a5330fd554945ea25343afbc4ad3682f1853f53124688e21c67eccff34a97d99", True,
                "TEST 15: test 12 plus ten of those height words (the two inner heights stay stock); also sets no-restart and the front-end log"),
-    "test16": ("libJit_m3og_test16.so", "b0445f43cea6a194052f645758c3cf27077745a6ad7c790e46d7df58e5ff34ce", True,
+    "test16": ("libJit_m3og_test16.so", "a301e7cfa1ea8769d9b4404fe58a2a701da1df0403f778bd5bca53021ba36d33", True,
                "TEST 16: test 12 with the sensor window from row 329 and the sensor's block registers left stock; also sets no-restart and the front-end log"),
-    "test17": ("libJit_m3og_test17.so", "8a7992574d25637934951faefc2420e5d3ebe171acacc6649135f8b9add793ca", True,
+    "test17": ("libJit_m3og_test17.so", "c6b3b3812f7fe35e9d5e5c9022c232289a1b73218ac2eae6159a711aba253d83", True,
                "TEST 17: test 12 with the sensor window from row 281 and matching block registers; also sets no-restart and the front-end log"),
-    "test18": ("libJit_m3og_test18.so", "8e532a2727dc2fc1ab40cc8620ec0f86e33ba35b8f68e4335adcd633ce8a93a0", True,
+    "test18": ("libJit_m3og_test18.so", "fbd97387e1db1eb3b07d3e72e1ad5ae085f11e395b77a4ba1aa324e014b5077e", True,
                "TEST 18 (VTOTAL bias): adds +320 lines to the receiver V-total baseline (code at 0x63b65f48/0x63b66126); confirmation step, no capture patch; sets no-restart+front-end log so the patch survives movie re-init"),
     "test19": ("libJit_m3og_test19.so", "b5c4bdf251f88bc751d73ff590921ca682acdb489a34d85d67ac79c9a3bbda95", True,
                "TEST 19 (10-bit): the image stage's output format 8 -> 10 bit in both pipes (6 bytes: clamp 0x1e68 0xff->0x3ff, depth 0x1eac/0x1eb4 8->10); open-gate blocks stay stock; sets no-restart and the front-end log"),
@@ -256,15 +258,131 @@ STEPS = {
                "TEST 24 (gate 4): test 23 plus test 19's image-stage cells, img output 8 -> 10 bit (13 bytes); sets no-restart and the front-end log"),
     "putback": ("libJit_m3og_putback.so", "618b07a27772f47a679c1008498b9b3201bbf3a94e6986e6808cff7e90c1eca1", True,
                 "PUT BACK: the 4.04 bytes again wherever a test changed them; the switches and the front-end log cleared"),
-    "norestart": ("libJit_m3og_norestart.so", "a5c6e88009e8f2ce4eb16781fbc9c74d7213da1893ccd000de49262cb2848477", True,
+    "norestart": ("libJit_m3og_norestart.so", "beffd583012e30d59f8b33a273b5cb497d07d937dcd4f9d9aa4f9615fca6d7c0", True,
                   "NO RESTART: the camera's refresh loop keeps retrying but never forces a restart (1 bit)"),
-    "nocheck": ("libJit_m3og_nocheck.so", "c5e09c862302cc16587f7185d3437c741da679c1f260b40c1cf1ef72b32fe6bd", True,
+    "nocheck": ("libJit_m3og_nocheck.so", "3cd71cad860e95cac6c814815e7e4f1cf63d20f8b883f81b30c0a89b70c85330", True,
                 "NO CHECK: the camera's refresh loop is switched off (1 bit)"),
-    "dfelog": ("libJit_m3og_dfelog.so", "24d5ce72d7512698377b8185a1cbee39462e0c0d91b2431bb4f3e792b06d8ad4", True,
+    "dfelog": ("libJit_m3og_dfelog.so", "afd2dd4b39a17c3277d6a8403d80cc17caf0aee7ecdcc92cdca625be26d7ffcf", True,
                "FRONT-END LOG: the firmware's own status print for its front end is switched on (4 bits of one byte)"),
+    "vtbias": ("libJit_m3og_vtbias.so", "a5de7a1d4519bfac47c098ad7cd04f2032449aca888c8860a61ee3db34a06cb0", True,
+               "VTOTAL BIAS ON: sets the dormant bias halfword at 0x643451a8 to 320 (2 bytes of .bss, read back). "
+               "0x63b74e18 then REPLACES VTOTAL's first addend with it instead of leaving it alone, so VTOTAL "
+               "changes by 320 minus that addend's normal value, which is unknown until this is run. Refuses "
+               "unless all eight bytes there are still zero. UNDO WITH vtbias_off, WHICH IS THE ONLY RELIABLE "
+               "UNDO: a restart does NOT clear it. Measured 2026-12-07 (Wave 47) -- the write was read "
+               "back as 320 on two later boots, one of them after a 10-second battery pull, because this "
+               "camera warm-boots by resuming a saved RAM image. putback does NOT undo it either. "
+               "putback does NOT undo it. Also prints the live VTOTAL from rt_t18/rt_t40 either side of the write, so the measurement is in this step's own small result "
+               "(deep_analysis FINDINGS Wave 38/39/40)"),
+    "vtbias_off": ("libJit_m3og_vtbias_off.so", "f6a3e92fe29ab0d0f9a437bedf8750fb52634020b7c957bca5d343d4be01fb7f", True,
+                   "VTOTAL BIAS OFF: puts the bias halfword at 0x643451a8 back to zero (2 bytes, read back), "
+                   "which is what the camera boots with. The undo for vtbias"),
+    "vrow": ("libJit_m3og_vrow.so", "e514ab201af21b7701e5a160b3b38cf5048f4f3052098e4c7acb64c84331955b", True,
+             "VTOTAL ROW ON: raises the live drive row's VTOTAL from 3300 to 3620 (+320) by writing "
+             "rt_t18 and rt_t40 row 25 -- c8 at +0x524 (V-1), c12 at +0x52c and c13 at +0x52e (V) -- "
+             "six halfwords in all, each read back. This is the cell the hardware has provably "
+             "followed: row 25 c12 equals sgc1_param +0x3c, the camera's own V, in every one of the "
+             "nine dump sessions on record, across two days and four boots. Unlike the Wave 38 bias "
+             "it does not involve the Path A generator, the four-way dispatch or its guard byte at "
+             "all. REFUSES unless all six cells still read exactly 3299/3300/3300, so it cannot fire "
+             "twice or act on a camera in another mode, and nothing is written until all six have "
+             "been read and checked. Prints the live drive geometry either side of the write. The "
+             "tables are installed once (0x637b2dc0), so the hardware may not follow until a mode is "
+             "re-entered: force 4K 24p -> HD 120p -> 4K 24p and dump. Undo with vrow_off, the ONLY "
+             "undo -- a restart does not clear it (Wave 47) and putback does not either "
+             "(deep_analysis FINDINGS Wave 48/49)"),
+    "vrow_off": ("libJit_m3og_vrow_off.so", "34a9c2874c2c1c341863b2ed0b244f825195b0be2bdfb7c5ba1a530ec97cd627", True,
+                 "VTOTAL ROW OFF: puts rt_t18/rt_t40 row 25 back to the stock 3299/3300/3300 (six "
+                 "halfwords, each read back). Refuses unless they hold what vrow wrote. The undo for vrow"),
+    "vrow14": ("libJit_m3og_vrow14.so", "d03be994c480666fd407d3cb20069e08b0d1337517f8e365fdaa0a88bdcc3879", True,
+               "RT_T14 V ON: raises V from 3300 to 3620 (+320) in rt_t14 entries 19, 22 and 25 "
+               "(0x64200000 + entry*0x78 + 0xc, one 32-bit word each). rt_t14 is the table that "
+               "carries BOTH of the live drive's numbers -- entry 25 is (H 455, V 3300) and equals "
+               "sgc1_param +0x38/+0x3c in all 11 dump sessions -- whereas 455 occurs nowhere in "
+               "rt_t18, and writing rt_t18/rt_t40 row 25 moved the drive not at all across a mode "
+               "cycle with three recordings. All three entries are (455, 3300), three copies of the "
+               "same drive, so whichever the runtime selects will respond. H is read as a sanity "
+               "check and never written. REFUSES unless each entry is exactly (455, 3300), and ALSO "
+               "unless rt_t18/rt_t40 row 25 is back at stock, so the experiment changes one thing "
+               "only -- run vrow_off first. Undo with vrow14_off, the ONLY undo; a restart does not "
+               "clear it (Wave 47) (deep_analysis FINDINGS Wave 50)"),
+    "vrow14_off": ("libJit_m3og_vrow14_off.so", "ac25af0d4ab541bea404ce87113c3b43405e29ed9641cac80c6ec677e57c2b52", True,
+                   "RT_T14 V OFF: puts V back to 3300 in rt_t14 entries 19, 22 and 25. The undo for vrow14"),
+    "vheight": ("libJit_m3og_vheight.so", "414b821b582df85ef4ca0e50ba06688c3de12860cc7dddeab96096035d136e9a", True,
+                "RT_T14 HEIGHT ON: raises the 4K entry's HEIGHT from 2160 to 2560 -- the 3:2 "
+                "open-gate value, which pin_param_table already carries -- and sets its V to the "
+                "3620 Wave 51 proved runs. Two 32-bit words of rt_t14 entry 25 only: +0x50 (height) "
+                "and +0xc (V). e19 and e22 share e25's 455x3300 timing but NOT its geometry (they "
+                "are 2000x1124 and 1920x1080), so only e25 may be touched. DO NOT EXPECT A TALLER "
+                "RECORDING: 3840x2160 is asserted in six other places this does not write -- "
+                "enc_state_yc three times, yc_mode_table, avc_row4, create_ch_23976 -- so the "
+                "readout and the encoder will disagree. The question is whether the drive follows "
+                "the height at all, as it followed V. REFUSES unless e25 reads (H455, W3840, "
+                "Ht2160) with V either 3300 or 3620, and unless e19/e22 are back at V3300 -- run "
+                "vrow14_off first. Undo with vheight_off, the only undo "
+                "(deep_analysis FINDINGS Wave 54)"),
+    "vheight_off": ("libJit_m3og_vheight_off.so", "bc1f76ea7b56a83cb6bd40ad69353fa6730194f06cc67efafc5de2bc98c73999", True,
+                    "RT_T14 HEIGHT OFF: puts rt_t14 entry 25 back to height 2160 and V 3300. The undo for vheight"),
+    "ve19": ("libJit_m3og_ve19.so", "75333a606df3071c8c3500ad2e99cd575ec07b8d9d8b1d2da1d1b73d91c13f7b", True,
+             "RT_T14 e19 V ON: changes only entry 19 V from 3300 to 3620. e22 and e25 must be stock; e25 height must be 2160; rt_t18/rt_t40 row 25 must be stock; all eight VTOTAL-bias bytes must be zero. Cycle 4K 24p -> HD 120p -> 4K 24p and dump. Undo with ve19_off."),
+    "ve19_off": ("libJit_m3og_ve19_off.so", "56e32aad60c9e9e097d628982e3fc2118572176e3afb72c31417c0bd7f433b76", True,
+                 "RT_T14 e19 V OFF: restores only entry 19 V to 3300. The undo for ve19."),
+    "ve22": ("libJit_m3og_ve22.so", "f9560b21aba09ab8c580c8f6c835579d3e58186a96c114f9b21610cefe4eaf26", True,
+             "RT_T14 e22 V ON: changes only entry 22 V from 3300 to 3620. e19 and e25 must be stock; e25 height must be 2160; rt_t18/rt_t40 row 25 must be stock; all eight VTOTAL-bias bytes must be zero. Use after ve19_off if the e19 trial leaves the drive at V3300. Cycle 4K 24p -> HD 120p -> 4K 24p and dump. Undo with ve22_off."),
+    "ve22_off": ("libJit_m3og_ve22_off.so", "462ec0d3da15badb12cc200cc5056eab26064ceb612273e06c86103326b2ca05", True,
+                 "RT_T14 e22 V OFF: restores only entry 22 V to 3300. The undo for ve22."),
+    "ve19h": ("libJit_m3og_ve19h.so", "a6e4bb0769acabe8cdd162029cf1b57dd52647f4a2cac9839b0bf0343482017d", True,
+              "RT_T14 e19 H liveness ON: changes only w2 at 0x642008f0 from 455 to 456. Requires e19 exactly H455/V3300/2000x1124, e22 and e25 stock (e25 height 2160), rt_t18/rt_t40 row 25 stock, and all eight VTOTAL-bias bytes zero. The live H readout is sgc1_param +0x38. This is a liveness probe; it does not promise a taller recording. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19h_off."),
+    "ve19h_off": ("libJit_m3og_ve19h_off.so", "378db6db0526749568e2de1a398fce927df2b819871fa18c56d53a0af7f279c8", True,
+                  "RT_T14 e19 H liveness OFF: restores only w2 at 0x642008f0 from 456 to 455, and requires the written state plus the same stock sibling-table and zero-bias interlocks. Do not promise a taller recording; the experiment tests e19 field liveness only. The undo for ve19h."),
+    "ve19ht": ("libJit_m3og_ve19ht.so", "b111be8903b9e8120176fd26c211caeffab2919ed41b9cedf375db87c7c9cb3a", True,
+               "RT_T14 e19 height liveness ON: changes w20 1124 -> 1332 and w3 V 3300 -> 3911, two 32-bit words at 0x64200938 and 0x642008f4. Requires e19 exactly H455/V3300/2000x1124, e22 and e25 stock (e25 height 2160), rt_t18/rt_t40 row 25 stock, and all eight VTOTAL-bias bytes zero. Refuses if e19 H=456 from ve19h; run ve19h_off first. This asks whether e19's height is live; it does not promise a taller recording, because output geometry is asserted elsewhere, including baked ROM u16 heights. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19ht_off."),
+    "ve19ht_off": ("libJit_m3og_ve19ht_off.so", "6e9f687fffe51f357be47303f85da43a195aff1565ab8b7cbdae37863e62e3fd", True,
+                   "RT_T14 e19 height liveness OFF: restores only w20 to 1124 and w3 V to 3300, and requires the written state plus the same stock sibling-table and zero-bias interlocks. Do not promise a taller recording; the experiment tests e19 field liveness only. The undo for ve19ht."),
+    "ve19w27": ("libJit_m3og_ve19w27.so", "ef1652fedfeb2a0ead91d6a9500910fd264977ea60e63d289c8c1ac74a1ba705", True,
+                "RT_T14 e19 w27 probe ON: changes only w27 at 0x64200954 from 1154 to 1362. Requires e19 H455/V3300/W2000/w20=1124/w27=1154, stock e22 and e25, stock rt_t18/rt_t40 row 25, and all eight VTOTAL-bias bytes zero. This isolates w27 but does not identify its consumer or promise a taller recording. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19w27_off."),
+    "ve19tall": ("libJit_m3og_ve19tall.so", "934179c0044fe84c7ca8cc14661aea1ef40918acbb935fd0c0432ba635f58a40", True,
+                 "RT_T14 e19 tall-window attempt: changes w3 3300 -> 3911 at 0x642008f4, w20 1124 -> 1332 at 0x64200938, and w27 1154 -> 1362 at 0x64200954. Requires all three at stock, e19 H455/W2000, stock e22 and e25, stock rt_t18/rt_t40 row 25, and all eight VTOTAL-bias bytes zero. Timing is about 40.4 Hz (2 x 20.2), not 2 x 23.976; a downstream rate check may refuse it, which is expected information. Other output-size assertions remain untouched, so this does not promise a taller recording. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19tall_off."),
+    "ve19w27_off": ("libJit_m3og_ve19w27_off.so", "c8d4a623d1bfcb15334f970b6e9ad3a58ceab56ccd3cdbee8fe04c6592da5968", True,
+                    "RT_T14 e19 w27 probe OFF: restores only w27 at 0x64200954 from 1362 to 1154. Requires the written w27 state and the same stock sibling-table and zero-bias interlocks. The undo for ve19w27."),
+    "ve19tall_off": ("libJit_m3og_ve19tall_off.so", "85293b5874f5d6ad00e00b38c5c9e810a03cd58c68e378d144969d298deb3c42", True,
+                     "RT_T14 e19 tall-window OFF: restores w3/w20/w27 to 3300/1124/1154 at 0x642008f4/0x64200938/0x64200954. Requires the exact written state and the same stock sibling-table and zero-bias interlocks. The undo for ve19tall."),
+    "tail_pre": ("libJit_m3og_tail_pre.so", "81cb5e101d3e987c71718965d0598658b2ce3f9ecfc71bfa04d3e97e5c2bb52d", False,
+                 "READ-ONLY first LIRO pre-tail half: 0x6481b300..0x6483d97f (0x22680 bytes); emits a named mem range for salvage and diff_dump."),
+    "liro_shm": ("libJit_m3og_liro_shm.so", "bcec4540fb312a686ee92f09b0e296fe02c4b6eb5c9a897a7c1f5c4aab7249ff", False,
+                 "READ-ONLY LIRO SHM dump: 0x64860000..0x64863fff (0x4000 bytes); emits a named mem range for salvage and diff_dump."),
+    "liro_code": ("libJit_m3og_liro_code.so", "9fd4f9cdde959763599d14515eb99ed0691cba5ff06984156801d90e13858330", False,
+                  "READ-ONLY LIRO code-window dump: 0x64864000..0x64867fff (0x4000 bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_post": ("libJit_m3og_tail_post.so", "420434165de0957788978465a356134c8a321599d5391196db572aef88230835", False,
+                  "READ-ONLY first LIRO post-tail half: 0x64868000..0x64896fff (0x2f000 bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_pre_2": ("libJit_m3og_tail_pre_2.so", "ded44a1ecb0fbce912fdf11c183aeeeaed6d786af3d071682d47c97ab2556527", False,
+                   "READ-ONLY second LIRO pre-tail half: 0x6483d980..0x6485ffff (0x22680 bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_post_2": ("libJit_m3og_tail_post_2.so", "4a6c9dadba99506a26b9c708ae6a201f9945f820a8d4eb744dbdda73ceb63948", False,
+                    "READ-ONLY second LIRO post-tail half: 0x64897000..0x648c5ffc (0x2effd bytes); emits a named mem range for salvage and diff_dump."),
+    "context": ("libJit_m3og_context.so", "692b97595d450c9a755044fad1c0edf060362abc2b6a18d5396db4fa4c916381", False,
+                "READ-ONLY selector context: 0x641fec38..0x641fece7 (176 bytes), with decoded bound, five table bases, and the rt_t14/rt_t18 base predictions."),
+    # Pipeline: Claude does the thinking; Codex does the doing. Claude retains experiment design, evidence judgement, and verification.
+    "hook": ("libJit_m3og_hook.so", "80a37cb6d14187df63205bb22f6e42dfd80afb55806cfd242fe6e0586116f562", True,
+             "RAM-only rt_t14 selector logger candidate (level 86). Writes the LIRO interposer and 1808-byte SHM ring, verifies each write, then installs the vtable A slot-6 pointer at 0x646bb260 last. Refuses foreign code/SHM state or a non-stock pointer. Records caller LR, context, selected row, selector, returned row pointer, and w27 so the staging and gain-helper call sites can be distinguished; it does not prove the returned row becomes the sgc1_param staging block. No explicit data/instruction-cache synchronization is implemented; do not treat as run-ready."),
+    "hook_off": ("libJit_m3og_hook_off.so", "5a4e05c75878b1bc5978c8fb4e799a71163f020a313ce396fdfd8985bccbf66f", True,
+                 "RAM-only rt_t14 selector hook OFF (level 87). Restores and verifies the exact stock vtable pointer only when the installed pointer, code blob, and scratch header match this build."),
+    "sweep": ("libJit_m3og_sweep.so", "279cbfec63cc188dd82641abe62aaf6070836f499737a03e872a2ef6bcc854d9", False,
+              "READ-ONLY caller-parameterized 32-bit word sweep. Requires --start, --size and --needle; reads at most 0x400000 bytes and reports every hit address (up to the bounded report limit)."),
 }
-PINNED = {sha for _n, sha, _w, _t in STEPS.values()}
+PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
+    "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
+    "52e1597b3392ebf4980b699db35d630d3cd2dd159139100d2fa4d52fefefa7a9",
+    "aaaab7a5d36ba32ee70930cfb6f02c87c0144db57d3c1bd4f5ec3094332253e2",
+    "b0a30618d643caae1f671a8be5b96dc73536a949387cb23d58e3dd30fd7ed31a",
+    "8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b",   # v14 dump, before mode_sel
+}
 LIB_MAX = 65520                                  # one upload packet (the A7 IV client's bound)
+SWEEP_MAGIC = 0x53575030
+SWEEP_CONFIG_SIZE = 20                           # magic, start, size, needle, write-request flags
+SWEEP_MAX_BYTES = 0x00400000
+SWEEP_MAX_HITS = 32768
+SWEEP_SELFTEST_ARGS = (0x64000000, 0x00400000, 0x64200000)
+READ_ONLY_STEPS = frozenset(("tail_pre", "liro_shm", "liro_code", "tail_post", "tail_pre_2", "tail_post_2", "context", "sweep"))
 
 SET_FILE_PATH, SET_FILE2, GET_FILE2, FILE_DELETE2, MOUNT = 0x400F, 0x4010, 0x4011, 0x4012, 0x4002
 MOUNT_WORK_AREA, UNMOUNT_WORK_AREA = b"\x00\x00", b"\x00\x01"
@@ -284,7 +402,71 @@ def text(status):
     return "no status" if status is None else "0x%08x (%s)" % (status, STATUS_TEXT.get(status, "not a status this kit knows"))
 
 
-def library(step):
+def validate_sweep_args(args):
+    if len(args) != 3:
+        raise ValueError("sweep needs start, size and needle")
+    start, size, needle = args
+    if any(not isinstance(v, int) for v in args):
+        raise ValueError("sweep parameters must be integers")
+    if not (0 <= start <= 0xFFFFFFFF and 0 <= size <= 0xFFFFFFFF and 0 <= needle <= 0xFFFFFFFF):
+        raise ValueError("sweep parameters must fit in 32 bits")
+    if start < 0x60000000 or size == 0 or size > SWEEP_MAX_BYTES or (start & 3) or (size & 3):
+        raise ValueError("sweep needs VA >= 0x60000000, nonzero size <= 0x400000, and 4-byte aligned start/size")
+    if start + size > 0xFFFFFFFF:
+        raise ValueError("sweep range overflows the 32-bit VA space")
+    return start, size, needle
+
+
+def reject_write_request(step, requested):
+    if requested and step in READ_ONLY_STEPS:
+        raise ValueError("%s is read-only and refuses --write/--writes before any device access" % step)
+
+
+def sweep_config_offset(data):
+    marker = struct.pack("<I", SWEEP_MAGIC)
+    found = [m.start() for m in re.finditer(re.escape(marker), data)]
+    if len(found) != 1 or found[0] + SWEEP_CONFIG_SIZE > len(data):
+        raise ValueError("sweep ELF has no unique parameter block")
+    return found[0]
+
+
+def sweep_args_from_library(data):
+    off = sweep_config_offset(data)
+    magic, start, size, needle, flags = struct.unpack_from("<IIIII", data, off)
+    if magic != SWEEP_MAGIC or flags:
+        raise ValueError("sweep ELF has an invalid marker or requests a write")
+    return validate_sweep_args((start, size, needle))
+
+
+def normalized_sweep_library(data):
+    off = sweep_config_offset(data)
+    canonical = bytearray(data)
+    canonical[off + 4:off + SWEEP_CONFIG_SIZE] = bytes(SWEEP_CONFIG_SIZE - 4)
+    return bytes(canonical)
+
+
+def library_is_pinned(data):
+    sha = c.sha256(data)
+    if sha in PINNED:
+        return True
+    try:
+        sweep_args_from_library(data)
+        return c.sha256(normalized_sweep_library(data)) == STEPS["sweep"][1]
+    except (ValueError, struct.error):
+        return False
+
+
+def step_for_library(data):
+    sha = c.sha256(data)
+    for step, (_name, pinned_sha, _writes, _description) in STEPS.items():
+        if sha == pinned_sha:
+            return step
+    if library_is_pinned(data) and c.sha256(normalized_sweep_library(data)) == STEPS["sweep"][1]:
+        return "sweep"
+    raise ValueError("uploaded helper is not a pinned step")
+
+
+def library(step, sweep_args=None):
     name, sha, _w, _t = STEPS[step]
     path = HELPER / name
     if not path.is_file():
@@ -292,6 +474,15 @@ def library(step):
     data = path.read_bytes()
     if c.sha256(data) != sha or not 0 < len(data) <= LIB_MAX:
         raise SystemExit("%s is not the pinned build (SHA-256 %s, %d bytes). Nothing was sent." % (name, c.sha256(data), len(data)))
+    if step == "sweep":
+        try:
+            args = validate_sweep_args(sweep_args if sweep_args is not None else SWEEP_SELFTEST_ARGS)
+            off = sweep_config_offset(data)
+        except ValueError as exc:
+            raise SystemExit("%s. Nothing was sent." % exc)
+        patched = bytearray(data)
+        struct.pack_into("<III", patched, off + 4, *args)
+        data = bytes(patched)
     return data
 
 
@@ -301,7 +492,7 @@ def rules(lib):
         (c.PFUNC_ADJUST, 0x1001, MOUNT): ("JIRITSU_MOUNT", lambda p: p in (MOUNT_WORK_AREA, UNMOUNT_WORK_AREA)),
         (c.PFUNC_ADJUST, 0x1001, SET_FILE_PATH): ("SET_FILE_PATH", lambda p: p[:1] == b"\x00" and p[1:] in PATHS),
         (c.PFUNC_ADJUST, 0x1001, GET_FILE2): ("GET_FILE2", lambda p: p == b"\x00\xff\x00"),
-        (c.PFUNC_ADJUST, 0x1001, SET_FILE2): ("SET_FILE2", lambda p: p == b"\x00\xff\x00" + lib and c.sha256(p[3:]) in PINNED),
+        (c.PFUNC_ADJUST, 0x1001, SET_FILE2): ("SET_FILE2", lambda p: p == b"\x00\xff\x00" + lib and library_is_pinned(p[3:])),
         (c.PFUNC_ADJUST, 0x1001, FILE_DELETE2): ("FILE_DELETE2", lambda p: p == b"\x00\xff"),
     }
 
@@ -396,7 +587,7 @@ def delete(session, camera, path, out, key):
     except c.GuardRefusal:
         raise
     except Exception as exc:
-        rec["error"] = "%s: %s" % (type(exc).__name__, exc)
+        rec["error"] = c.exc_detail(exc)
     return rec
 
 
@@ -407,7 +598,7 @@ def jiritsu_mount(session, camera, payload, label):
     except c.GuardRefusal:
         raise
     except Exception as exc:
-        record["error"] = "%s: %s" % (type(exc).__name__, exc)
+        record["error"] = c.exc_detail(exc)
         session.say("  %s: no clean answer (%s)" % (label, record["error"]))
         return record
     record["reply"] = answer[:16].hex()
@@ -446,7 +637,24 @@ def steps(session, camera, step, lib, out):
         if not rec.get("gone"):
             raise c.StopTest("the old library could not be deleted (%s); nothing was written" % rec)
     for k, path in enumerate(RESULT_PATHS):
-        there, old = read(camera, path)
+        # A stalled read of an OLD result must not end the run. 2026-12-07: a 32329-byte answer
+        # from an earlier stalled step was still on the camera, this read stalled on it, and the
+        # step died here -- before sending its library, and without deleting the file, so the
+        # next run tripped over it too. The channel recovers from a stall (the unmount that
+        # followed answered 0), so save whatever arrived, delete the file, and carry on.
+        try:
+            there, old = read(camera, path)
+        except c.StopTest as exc:
+            if getattr(exc, "partial", None) is None:
+                raise
+            # `.partial` is the RAW answer; command() strips the 4-byte status word, and a
+            # salvaged partial has to be stripped the same way or the saved file is offset by
+            # four bytes. The first salvage, old_result_0.txt in M3K2_20261207T151128Z_vtbias,
+            # was written before this and carries a 4-byte prefix of its own status word.
+            old = exc.partial[4:] if len(exc.partial) >= 4 else b""
+            there = bool(old)
+            session.say("Reading the earlier result file stalled; %d bytes of it arrived and the "
+                        "file is deleted anyway so the step can go on" % len(old))
         if there:
             session.save_bytes("old_result_%d.txt" % k, old)
             session.say("An earlier result file was still on the camera (%d bytes): saved as old_result_%d.txt, deleting it" % (len(old), k))
@@ -467,7 +675,7 @@ def steps(session, camera, step, lib, out):
         out["library_sent"] = False
         raise
     except Exception as exc:
-        out["write_error"] = "%s: %s" % (type(exc).__name__, exc)
+        out["write_error"] = c.exc_detail(exc)
         session.say("The write got no answer (%s)" % out["write_error"])
     out["write_status"] = status
     if "write_error" not in out:
@@ -533,6 +741,33 @@ def parse_result(data, step):
              "verdicts": verdicts, "outcome": outcome,
              "outcome_line": pick("DONE: ") or pick("NOTHING TO DO") or pick("NOT DONE: ") or pick("!! UNDO INCOMPLETE"),
              "blocks": blocks, "problems": [ln for ln in lines if ln.startswith("!!")]}
+    sweep_header = re.search(r"^== sweep va (0x[0-9a-f]+) phys (0x[0-9a-f]+) end_exclusive (0x[0-9a-f]+) len (0x[0-9a-f]+) needle (0x[0-9a-f]+)$", t, re.M)
+    if sweep_header:
+        complete_sweep = next((ln for ln in lines if ln.startswith("SWEEP COMPLETE: ")), None)
+        not_done = next((ln for ln in lines if ln.startswith("SWEEP NOT DONE:") or ln.startswith("SWEEP INCOMPLETE:")), None)
+        facts["sweep"] = {
+            "start": int(sweep_header.group(1), 16), "phys": int(sweep_header.group(2), 16),
+            "end_exclusive": int(sweep_header.group(3), 16), "size": int(sweep_header.group(4), 16),
+            "needle": int(sweep_header.group(5), 16),
+            "hits": [int(m.group(1), 16) for m in re.finditer(r"^hit (0x[0-9a-f]+)$", t, re.M)],
+            "complete": complete_sweep is not None, "status": complete_sweep or not_done,
+        }
+    context_bound = re.search(r"^context bound \+0x04: (0x[0-9a-f]{8})$", t, re.M)
+    context_bases = {}
+    for m in re.finditer(r"^context base \+(0x[0-9a-f]{2}) stride (0x[0-9a-f]{8}) (\S+): (0x[0-9a-f]{8})$", t, re.M):
+        context_bases[int(m.group(1), 16)] = {
+            "stride": int(m.group(2), 16), "name": m.group(3), "base": int(m.group(4), 16),
+        }
+    context_predictions = {}
+    for m in re.finditer(r"^selector prediction \+(0x[0-9a-f]{2}) should hold (0x[0-9a-f]{8}), observed (0x[0-9a-f]{8}) (MATCH|MISMATCH)$", t, re.M):
+        context_predictions[int(m.group(1), 16)] = {
+            "expected": int(m.group(2), 16), "observed": int(m.group(3), 16), "match": m.group(4) == "MATCH",
+        }
+    if context_bound or context_bases or context_predictions:
+        facts["selector_context"] = {
+            "bound": int(context_bound.group(1), 16) if context_bound else None,
+            "bases": context_bases, "predictions": context_predictions,
+        }
     cmd = re.search(r"== file /proc/cmdline\n(.*?)\n== end", t, re.S)
     facts["kernel_command_line"] = cmd.group(1).strip() if cmd else None
     ver = re.search(r"== file /proc/version\n(.*?)\n== end", t, re.S)
@@ -553,7 +788,75 @@ def parse_result(data, step):
             facts["_" + key] = k.group(1).encode("utf8", "replace")
             facts[key + "_bytes"] = len(facts["_" + key])
     facts["log_lines"] = log_highlights(facts.get("_camlog_first", b"") + b"\n" + facts.get("_camlog_last", b""))
+    sfmc = parse_sfmc_enc_timing(t)
+    if sfmc is not None:
+        facts["sfmc_enc_timing"] = sfmc
     return facts
+
+
+# Verified from 0x63689420 (fileformat -> stream_type) and 0x639fd39c (stream_type -> name).
+STREAM_TYPE_NAMES = {
+    0: "MP4", 1: "AVCHD", 2: "MPEG2", 3: "DV", 4: "XAVCS_MP4", 5: "XAVC_MXF_L",
+    6: "MPEG2_HD422_MXF", 7: "MPEG2_HD420_MXF", 8: "XAVC_MXF_I", 9: "MPEG2_IMX",
+    10: "DVCAM_MXF", 11: "MPEG4_SSTP", 12: "DNXHD_MXF", 13: "PRO_RES_QT", 14: "HEVC_MP4",
+    15: "MPEG2_HD_MP4", 16: "STREAMING_AVC_FF", 17: "STREAMING_AVC_BSF",
+    18: "STREAMING_HEVC_FF", 19: "STREAMING_HEVC_BSF", 20: "XAVC_PROXY_AVC",
+    21: "XAVC_PROXY_HEVC", 22: "UNKNOWN",
+}
+FILEFORMAT_TO_STREAM_TYPE = {
+    0x01: 1, 0x02: 0, 0x04: 3, 0x05: 4, 0x06: 5, 0x07: 6, 0x08: 7, 0x09: 8,
+    0x0A: 9, 0x0B: 10, 0x0C: 11, 0x0D: 12, 0x0E: 13, 0x0F: 14, 0x10: 15,
+    0x11: 20, 0x12: 21,
+}
+
+
+def decode_fileformat(ff, codec=None):
+    """Map McIf::PRM_AVSC_CMD+0x14 (fileformat) to (stream_type, name) via 0x63689420 + 0x639fd39c."""
+    if ff == 0x30:
+        st = 17 if codec == 4 else 22
+    elif ff == 0x31:
+        st = 19 if codec == 4 else 22
+    else:
+        st = FILEFORMAT_TO_STREAM_TYPE.get(ff, 22)
+    return st, STREAM_TYPE_NAMES.get(st, "UNKNOWN")
+
+
+def parse_sfmc_enc_timing(t):
+    m = re.search(r"== sfmc_enc_timing\n(.*?)(?=\n== |\Z)", t, re.S)
+    if not m:
+        return None
+    sec = m.group(1)
+    instances = []
+    for ln in sec.splitlines():
+        hm = re.match(
+            r"hit phys (0x[0-9a-f]+) comp_phys (0x[0-9a-f]+) fileformat (0x[0-9a-f]+) "
+            r"f1f8 (0x[0-9a-f]+) f200 (0x[0-9a-f]+) f1f9 (0x[0-9a-f]+) f1fa (0x[0-9a-f]+) f1fb (0x[0-9a-f]+) "
+            r"w39c (0x[0-9a-f]+) w3a0 (0x[0-9a-f]+) b3a4 (0x[0-9a-f]+) w (\d+) h (\d+) fps (\d+) "
+            r"codec (0x[0-9a-f]+) src48 (0x[0-9a-f]+) src34 (0x[0-9a-f]+) sig (PASS|FAIL) xcheck (PASS|FAIL)$",
+            ln,
+        )
+        if hm:
+            ff = int(hm.group(3), 16)
+            codec = int(hm.group(15), 16)
+            st, st_name = decode_fileformat(ff, codec)
+            instances.append({
+                "phys": hm.group(1), "comp_phys": hm.group(2), "fileformat": ff,
+                "stream_type": st, "stream_name": st_name,
+                "f1f8": int(hm.group(4), 16), "f200": int(hm.group(5), 16),
+                "f1f9": int(hm.group(6), 16), "f1fa": int(hm.group(7), 16), "f1fb": int(hm.group(8), 16),
+                "w39c": int(hm.group(9), 16), "w3a0": int(hm.group(10), 16), "b3a4": int(hm.group(11), 16),
+                "w": int(hm.group(12)), "h": int(hm.group(13)), "fps": int(hm.group(14)),
+                "codec": codec, "sig_ok": hm.group(18) == "PASS", "xcheck_ok": hm.group(19) == "PASS",
+            })
+    sm = re.search(r"sfmc_enc_timing summary hits (\d+) sig_pass (\d+) sig_fail (\d+)", sec)
+    return {
+        "hits": int(sm.group(1)) if sm else len(instances),
+        "sig_pass": int(sm.group(2)) if sm else sum(1 for x in instances if x["sig_ok"]),
+        "sig_fail": int(sm.group(3)) if sm else sum(1 for x in instances if not x["sig_ok"]),
+        "instances": instances,
+        "scans": [ln for ln in sec.splitlines() if ln.startswith("scan ")],
+        "singletons": [ln for ln in sec.splitlines() if ln.startswith("singleton")],
+    }
 
 
 def hv_text(word):
@@ -623,10 +926,35 @@ def say_result(session, f):
                     "" if all("NOT" not in ln for ln in f["camlog"]) else " (an area was not where expected: see m3og_result.txt)"))
         for ln in f.get("log_lines") or []:
             session.say("    log: " + ln)
+    if f.get("sweep"):
+        q = f["sweep"]
+        session.say("  Read-only sweep: VA [0x%08x, 0x%08x), needle 0x%08x, %s" %
+                    (q["start"], q["end_exclusive"], q["needle"], q["status"] or "no completion line"))
+    context = f.get("selector_context")
+    if context:
+        session.say("  Selector context at 0x641fec38:")
+        if context["bound"] is not None:
+            session.say("    +0x04 bound=0x%08x" % context["bound"])
+        for off, row in sorted(context["bases"].items()):
+            session.say("    +0x%02x stride=0x%x %-18s base=0x%08x" %
+                        (off, row["stride"], row["name"], row["base"]))
+        for off, row in sorted(context["predictions"].items()):
+            session.say("    prediction +0x%02x should hold 0x%08x; observed=0x%08x %s" %
+                        (off, row["expected"], row["observed"], "MATCH" if row["match"] else "MISMATCH"))
     lf = f.get("last_frame")
     if lf:
         session.say("  Last frame before USB: frame %.3f ms (cycle %d x %d), output sync %.3f ms after frame start, refresh count %d, lost sync seen: %s"
                     % (lf["frame_ms"], lf["sgc1_h"], lf["sgc1_v"], lf["camoutv_after_camv_ms"], lf["refresh_counter"], "yes" if lf["lost_sync_seen"] else "no"))
+    sfmc = f.get("sfmc_enc_timing")
+    if sfmc:
+        session.say("  sfmc_enc_timing: %d hit(s), %d sig PASS, %d sig FAIL"
+                    % (sfmc["hits"], sfmc["sig_pass"], sfmc["sig_fail"]))
+        for inst in sfmc["instances"]:
+            if inst["sig_ok"]:
+                session.say("    %s: fileformat=0x%02x -> stream_type=%d (%s), %dx%d @ %dfps, +0x1f8/+0x200=0x%02x/0x%02x, xcheck=%s"
+                            % (inst["phys"], inst["fileformat"], inst["stream_type"], inst["stream_name"],
+                               inst["w"], inst["h"], inst["fps"], inst["f1f8"], inst["f200"],
+                               "PASS" if inst["xcheck_ok"] else "FAIL"))
     if f["outcome"]:
         session.say("  Outcome: %s  (%s)" % (f["outcome"], f["outcome_line"]))
     for p in f["problems"]:
@@ -635,12 +963,16 @@ def say_result(session, f):
 
 # ------------------------------------------------------------ simulated camera
 
-def canned_result(step, state):
+def canned_result(step, state, sweep_args=None):
     """What the helper would report on a model camera when it cannot be emulated here (the kit ships no firmware).
     state: the design's state before the step ('stock', 'test1' .. 'test24'), with '|<hex>' appended while a switch bit is
     set (0x40 / 0x02 = the refresh loop's bits, 0x100 = the front-end log). Returns (text, new state)."""
     name = {"stock": "READY (stock)", **{"test%d" % n: "READY (test %d applied)" % n for n in range(1, 25)}}
     state, _bar, gtxt = state.partition("|")
+    state, _hook_sep, hook_state = state.partition("#")
+    hook_state = hook_state or "off"
+    state, _at, t14_state = state.partition("@")
+    t14_state = t14_state or "stock"
     guard = int(gtxt or "0", 16)
     gline = lambda g: ("GUARD flag byte 0x%02x  refresh loop %s\nDFELOG flag byte 0x%02x  front-end status print %s"   # noqa: E731
                        % (g & 0xFF, "OFF" if g & 2 else "on, NO FORCED RESTART" if g & 0x40 else "STOCK", 0x0F if g & 0x100 else 0, "ON" if g & 0x100 else "off"))
@@ -649,10 +981,223 @@ def canned_result(step, state):
     lines += ["lirohdr  SAME as the 4.04 file"] + ["range r%d  SAME as the 4.04 file" % k for k in range(2)]
     lines += ["page va 0x635c6000 sha256 00  differs from 4.04 (live data, not required)"]
     lines += ["page va 0x%08x sha256 00  matches 4.04" % (0x635c6000 + 0x1000 * k) for k in range(1, 16)]
-    lines += ["== tv system", "slot 28 hmax 0x0000020d slot 27 hmax 0x00000001  tv system 59.94 (slot 28)"]
-    lines += ["VERDICT " + name[state], gline(guard)]
+    if step in READ_ONLY_STEPS:
+        lines.append("VERDICT READY (read-only)")
+    else:
+        lines += ["== tv system", "slot 28 hmax 0x0000020d slot 27 hmax 0x00000001  tv system 59.94 (slot 28)"]
+        lines += ["VERDICT " + name[state], gline(guard)]
     new = state
-    if step in ("norestart", "nocheck", "dfelog"):
+    if step in ("hook", "hook_off"):
+        level = 86 if step == "hook" else 87
+        lines += ["== write level %02x" % level,
+                  "hook site 0x646bb260 stock pointer 0x637b4921; accessor 0x637b4920",
+                  "LIRO code 0x648672e0; SHM scratch 0x64860000 length 0x00000710"]
+        if step == "hook":
+            if hook_state != "off":
+                lines.append("NOT DONE: unexpected/foreign redirect or LIRO contents (negative errno -16); nothing was repaired")
+            else:
+                hook_state = "installed"
+                lines += ["code written and read back first", "scratch header/ring written and read back second",
+                          "vtable pointer written and read back last",
+                          "NOTE: each record samples caller LR, selected rt_t14 row, and w27; this does not prove it becomes the sgc1_param staging block",
+                          "BLOCKER: explicit CPU data/instruction-cache synchronization is not implemented; offline pass does not establish runtime visibility",
+                          "DONE: hook code, 1808-byte SHM ring, and last-write vtable pointer were all read back"]
+        elif hook_state == "installed":
+            hook_state = "off"
+            lines += ["stock vtable pointer restored and read back",
+                      "DONE: stock vtable pointer restored and read back; LIRO code and scratch remain inert"]
+        elif hook_state == "off":
+            lines.append("NOTHING TO DO: stock vtable pointer is already restored")
+        else:
+            lines.append("NOT DONE: unexpected/foreign redirect or LIRO contents (negative errno -16); nothing was repaired")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vtbias", "vtbias_off"):
+        # Levels 44/45 touch no design block, so the verdict is unchanged either side of the write.
+        # These lines mirror write_level() in m3og.c for a camera whose bias fields are still zero.
+        lines.append("== write level " + ("2c" if step == "vtbias" else "2d"))
+        lines.append("bias fields before: 0x643451a8 0000000000000000")
+        vt = lambda w: ["vtotal rt_t18 %s:" % w + " 0e96" * 10, "vtotal rt_t40 %s:" % w + " 0e96" * 10]  # noqa: E731
+        lines += vt("before")                                   # 0x0e96 = 3734, the stock VTOTAL
+        if step == "vtbias":
+            lines.append("bias halfword after:  4001")
+            lines += vt("after")
+            lines.append("DONE: 0x00000002 bytes written in 0x00000001 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: the bias halfword is already zero")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vrow", "vrow_off"):
+        # Levels 46/47 touch no design block either, so the verdict is unchanged. These lines
+        # mirror write_level() in m3og.c for a camera whose row 25 is still the stock
+        # 3299/3300/3300: vrow writes all six halfwords, vrow_off finds nothing to do.
+        lines.append("== write level " + ("2e" if step == "vrow" else "2f"))
+        row = lambda w, v: ["row25 rt_t18 %s: %04x %04x %04x" % (w, v - 1, v, v),      # noqa: E731
+                            "row25 rt_t40 %s: %04x %04x %04x" % (w, v - 1, v, v)]
+        drv = lambda w, v: "drive %s: H000001c7 V%08x" % (w, v)                        # noqa: E731
+        lines += row("before", 3300) + [drv("before", 3300)]
+        if step == "vrow":
+            lines += row("after", 3620) + [drv("after", 3300)]
+            lines.append("NOTE: the drive above may not have moved yet -- the tables are installed "
+                         "once, so force a")
+            lines.append("mode change (4K 24p -> HD 120p -> 4K 24p) and dump to see whether the "
+                         "hardware follows.")
+            lines.append("DONE: 0x0000000c bytes written in 0x00000006 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: the row already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vrow14", "vrow14_off"):
+        # Levels 48/49, mirroring write_level() for a camera whose rt_t14 is still stock and whose
+        # rt_t18/rt_t40 row 25 has been put back (which level 48 insists on).
+        lines.append("== write level " + ("30" if step == "vrow14" else "31"))
+        t14 = lambda w, v: ["t14[%02x] %s: H000001c7 V%08x" % (e, w, v)      # noqa: E731
+                            for e in (0x13, 0x16, 0x19)]
+        drv = lambda w, v: "drive %s: H000001c7 V%08x" % (w, v)              # noqa: E731
+        lines += t14("before", 3300) + [drv("before", 3300)]
+        if step == "vrow14":
+            lines += t14("after", 3620) + [drv("after", 3300)]
+            lines.append("NOTE: the drive above may not have moved yet -- force a mode change "
+                         "(4K 24p -> HD 120p ->")
+            lines.append("4K 24p, recording in each) and dump to see whether the hardware follows.")
+            lines.append("DONE: 0x0000000c bytes written in 0x00000003 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: rt_t14 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vheight", "vheight_off"):
+        # Levels 64/65, mirroring write_level() for a camera whose e25 is stock and whose
+        # siblings are back at V3300 (which level 64 insists on).
+        lines.append("== write level " + ("40" if step == "vheight" else "41"))
+        e25 = lambda w, v, ht: ("e25 %s: H=0x000001c7 V=0x%08x W=0x00000f00 Ht=0x%08x"  # noqa: E731
+                                % (w, v, ht))
+        drv = lambda w, v: "drive %s: H0x000001c7 V0x%08x" % (w, v)                     # noqa: E731
+        lines += [e25("before", 3300, 2160), drv("before", 3300)]
+        if step == "vheight":
+            lines += [e25("after", 3620, 2560), drv("after", 3300)]
+            lines.append("NOTE: expect the readout and the encoder to DISAGREE -- 3840x2160 is "
+                         "asserted in six")
+            lines.append("other places that this does not touch. The question is only whether the "
+                         "drive follows")
+            lines.append("the height at all. Force a mode change (4K 24p -> HD 120p -> 4K 24p) "
+                         "and dump.")
+            lines.append("DONE: 0x00000008 bytes written in 0x00000002 runs, each read back")
+        else:
+            lines.append("NOTHING TO DO: e25 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19h", "ve19h_off"):
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        lines.append("== write level %02x" % (70 if step == "ve19h" else 71))
+        lines += ["t14[13] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(2000), hx(1124)),
+                  "t14[16] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(1920), hx(1080)),
+                  "t14[19] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(3840), hx(2160)),
+                  "drive before: H000001c7 V00000ce4",
+                  "WARNING: do not promise a taller recording. Output geometry is asserted in at least six other",
+                  "places this level does not write, including baked ROM u16 heights at avc_row4 0x63e341ea",
+                  "and create_ch_23976 0x63e38a92; the rt_t14 source height word is u32. This level tests e19",
+                  "field liveness only."]
+        if step == "ve19h":
+            lines += ["t14[13] after: H%s V%s W%s Ht%s" % (hx(456), hx(3300), hx(2000), hx(1124)),
+                      "drive after: H000001c7 V00000ce4",
+                      "NOTE: only e19 H changed 455 -> 456. Force 4K 24p -> HD 120p -> 4K 24p, recording",
+                      "in each, then dump sgc1_param +0x38/+0x3c. This does not promise a taller recording.",
+                      "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+        else:
+            lines.append("NOTHING TO DO: e19 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19ht", "ve19ht_off"):
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        lines.append("== write level %02x" % (72 if step == "ve19ht" else 73))
+        lines += ["t14[13] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(2000), hx(1124)),
+                  "t14[16] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(1920), hx(1080)),
+                  "t14[19] before: H%s V%s W%s Ht%s" % (hx(455), hx(3300), hx(3840), hx(2160)),
+                  "drive before: H000001c7 V00000ce4",
+                  "WARNING: do not promise a taller recording. Output geometry is asserted in at least six other",
+                  "places this level does not write, including baked ROM u16 heights at avc_row4 0x63e341ea",
+                  "and create_ch_23976 0x63e38a92; the rt_t14 source height word is u32. This level tests e19",
+                  "field liveness only."]
+        if step == "ve19ht":
+            lines += ["t14[13] after: H%s V%s W%s Ht%s" % (hx(455), hx(3911), hx(2000), hx(1332)),
+                      "drive after: H000001c7 V00000ce4",
+                      "NOTE: e19 height/V liveness only; do not promise a taller recording. Geometry is also",
+                      "asserted elsewhere, including baked ROM u16 heights at avc_row4 0x63e341ea and",
+                      "create_ch_23976 0x63e38a92. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then",
+                      "dump. Height=1332 is a 3:2 hypothesis, not proof of recorded output geometry.",
+                      "DONE: 0x00000008 bytes written in 0x00000002 runs, each read back"]
+        else:
+            lines.append("NOTHING TO DO: e19 already holds this level's values")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19w27", "ve19w27_off", "ve19tall", "ve19tall_off"):
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        level = {"ve19w27": 74, "ve19tall": 75,
+                 "ve19w27_off": 76, "ve19tall_off": 77}[step]
+        fields = {"stock": (3300, 1124, 1154),
+                  "w27": (3300, 1124, 1362),
+                  "tall": (3911, 1332, 1362)}
+        cur_v, cur_ht, cur_readout = fields[t14_state]
+        lines.append("== write level %02x" % level)
+        lines += ["t14[13] before: H%s V%s W%s Ht%s R%s" %
+                  (hx(455), hx(cur_v), hx(2000), hx(cur_ht), hx(cur_readout)),
+                  "t14[16] before: H%s V%s W%s Ht%s R????????" %
+                  (hx(455), hx(3300), hx(1920), hx(1080)),
+                  "t14[19] before: H%s V%s W%s Ht%s R????????" %
+                  (hx(455), hx(3300), hx(3840), hx(2160)),
+                  "drive before: H000001c7 V%08x" % cur_v,
+                  "WARNING: the static consumer of e19 w27 is unresolved, and output geometry is asserted in",
+                  "at least six other places this level does not write, including baked ROM u16 heights at",
+                  "avc_row4 0x63e341ea and create_ch_23976 0x63e38a92. These levels do not prove a taller",
+                  "recording."]
+        target = {"ve19w27": ("stock", "w27"), "ve19w27_off": ("w27", "stock"),
+                  "ve19tall": ("stock", "tall"), "ve19tall_off": ("tall", "stock")}[step]
+        expected_state, target_state = target
+        if t14_state == target_state:
+            outcome = "NOTHING TO DO: e19 already holds this level's values"
+        elif t14_state == expected_state:
+            t14_state = target_state
+            outcome = None
+        else:
+            outcome = "NOT DONE: e19 w3, w20 or w27 is not in the exact state this level expects; no write was attempted"
+        new_v, new_ht, new_readout = fields[t14_state]
+        lines += ["t14[13] after: H%s V%s W%s Ht%s R%s" %
+                  (hx(455), hx(new_v), hx(2000), hx(new_ht), hx(new_readout)),
+                  "drive after: H000001c7 V%08x" % new_v]
+        if outcome:
+            lines.append(outcome)
+        elif step == "ve19w27":
+            lines += ["NOTE: only e19 w27 changed 1154 -> 1362. This isolates w27; it does not by itself identify",
+                      "the field's consumer. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump.",
+                      "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+        elif step == "ve19tall":
+            lines += ["NOTE: e19 w3/w20/w27 changed to 3911/1332/1362. The resulting timing is about 40.4 Hz",
+                      "(2 x 20.2), not 2 x 23.976; a downstream rate check may refuse it, and that is useful",
+                      "information. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump.",
+                      "DONE: 0x0000000c bytes written in 0x00000003 runs, each read back"]
+        elif step == "ve19w27_off":
+            lines += ["NOTE: only e19 w27 was restored 1362 -> 1154. Force 4K 24p -> HD 120p -> 4K 24p,",
+                      "recording in each, then dump to verify the reversal.",
+                      "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+        else:
+            lines += ["NOTE: e19 w3/w20/w27 were restored to 3300/1124/1154. Force 4K 24p -> HD 120p -> 4K 24p,",
+                      "recording in each, then dump to verify the reversal.",
+                      "DONE: 0x0000000c bytes written in 0x00000003 runs, each read back"]
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19", "ve19_off", "ve22", "ve22_off"):
+        # Levels 66-69, mirroring the single-word rt_t14 experiments. The model camera is stock,
+        # so the on levels write exactly one V word and the off levels are no-ops.
+        ent = 0x13 if step in ("ve19", "ve19_off") else 0x16
+        sibling = 0x16 if ent == 0x13 else 0x13
+        width, height = (2000, 1124) if ent == 0x13 else (1920, 1080)
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        lines.append("== write level %02x" % {"ve19": 66, "ve19_off": 67, "ve22": 68, "ve22_off": 69}[step])
+        for e, w, h in ((0x13, 2000, 1124), (0x16, 1920, 1080), (0x19, 3840, 2160)):
+            lines.append("t14[%02x] before: H%s V%s W%s Ht%s" % (e, hx(455), hx(3300), hx(w), hx(h)))
+        lines.append("drive before: H000001c7 V00000ce4")
+        if not step.endswith("_off"):
+            lines.append("t14[%02x] after: H%s V00000e24 W%s Ht%s" % (ent, hx(455), hx(width), hx(height)))
+            lines.append("drive after: H000001c7 V00000ce4")
+            lines.append("NOTE: only t14[%02x] V changed. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump." % ent)
+            lines.append("If the drive stays at V3300, undo this entry before trying t14[%02x]." % sibling)
+            lines.append("DONE: 0x00000004 bytes written in 0x00000001 run, read back")
+        else:
+            lines.append("NOTHING TO DO: the selected rt_t14 V is already stock")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("norestart", "nocheck", "dfelog"):
         bit = {"norestart": 0x40, "nocheck": 0x02, "dfelog": 0x100}[step]
         lines.append("NOTHING TO DO: the switch bit is already set" if guard & bit
                      else "DONE: 0x00000001 bytes written in 0x00000001 runs, each read back (simulated)")
@@ -679,8 +1224,55 @@ def canned_result(step, state):
             new = target
             guard |= sets
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("tail_pre", "liro_shm", "liro_code", "tail_post", "tail_pre_2", "tail_post_2"):
+        ranges = {
+            "tail_pre": ("liro_tail_pre_a", 0x6481B300, 0x22680),
+            "liro_shm": ("liro_shm", 0x64860000, 0x4000),
+            "liro_code": ("liro_code", 0x64864000, 0x4000),
+            "tail_post": ("liro_tail_post_a", 0x64868000, 0x2F000),
+            "tail_pre_2": ("liro_tail_pre_b", 0x6483D980, 0x22680),
+            "tail_post_2": ("liro_tail_post_b", 0x64897000, 0x2EFFD),
+        }
+        nm, va, ln = ranges[step]
+        lines.append("== mem %s va 0x%08x phys 0x%08x len 0x%08x" % (nm, va, va - 0x60000000, ln))
+        for off in range(0, ln, 32):
+            n = min(32, ln - off)
+            lines.append("0x%08x %s" % (va + off, "00" * n))
+        lines.append("== end")
+        lines.append("(simulated zero-filled RAM; not a camera observation)")
+    elif step == "context":
+        va, ln = 0x641FEC38, 0xB0
+        lines.append("== mem selector_context va 0x%08x phys 0x%08x len 0x%08x" % (va, va - 0x60000000, ln))
+        for off in range(0, ln, 32):
+            n = min(32, ln - off)
+            lines.append("0x%08x %s" % (va + off, "00" * n))
+        lines += ["== end", "== decoded selector context at 0x641fec38",
+                  "context bound +0x04: 0x00000000",
+                  "context base +0x10 stride 0x00000030 table_0x10: 0x00000000",
+                  "context base +0x14 stride 0x00000078 rt_t14: 0x00000000",
+                  "context base +0x18 stride 0x00000034 rt_t18_rt_t40: 0x00000000",
+                  "context base +0x1c stride 0x00000012 table_0x1c: 0x00000000",
+                  "context base +0x20 stride 0x00000008 table_0x20: 0x00000000",
+                  "selector prediction +0x14 should hold 0x64200000, observed 0x00000000 MISMATCH",
+                  "selector prediction +0x18 should hold 0x641fece8, observed 0x00000000 MISMATCH",
+                  "(simulated zero-filled RAM; not a camera observation)"]
+    elif step == "sweep":
+        start, size, needle = validate_sweep_args(sweep_args if sweep_args is not None else SWEEP_SELFTEST_ARGS)
+        end = start + size
+        lines.append("== sweep va 0x%08x phys 0x%08x end_exclusive 0x%08x len 0x%08x needle 0x%08x" %
+                     (start, start - 0x60000000, end, size, needle))
+        hits = size // 4 if needle == 0 else 0
+        if hits > SWEEP_MAX_HITS:
+            lines.append("SWEEP NOT DONE: %d hits exceed the %d-address report cap; no partial list emitted; split the range and retry" %
+                         (hits, SWEEP_MAX_HITS))
+        else:
+            lines.extend("hit 0x%08x" % (start + 4 * i) for i in range(hits))
+            lines.append("SWEEP COMPLETE: %d hit(s) (simulated zero-filled RAM; not a camera observation)" % hits)
     else:
         lines += ["== mem staging va 0x64745700 phys 0x04745700 len 0x00000020", "0x64745700 " + "00" * 32, "== end",
+                  "== sfmc_enc_timing",
+                  "hit phys 0x048006b0 comp_phys 0x04800000 fileformat 0x00000005 f1f8 0x20 f200 0x20 f1f9 0x01 f1fa 0x01 f1fb 0x00 w39c 0x00000000 w3a0 0x00000001 b3a4 0x01 w 3840 h 2160 fps 24 codec 0x0f src48 0x00 src34 0x01 sig PASS xcheck PASS",
+                  "sfmc_enc_timing summary hits 1 sig_pass 1 sig_fail 0",
                   "== klog phys 0x035a5000 len 0x00020000", "<6>[ 0.000000] (simulated kernel log)", "== end",
                   "== camlog", "camlog subsystem phys 0x03162054 header 00  as expected",
                   "camlog area camlog_first phys 0x031c412c size 0x0000a044 header 00  as expected, written up to 0x00000a86",
@@ -688,7 +1280,10 @@ def canned_result(step, state):
                   "camlog area camlog_last phys 0x031a20e4 size 0x00002024 header 00  as expected, written up to 0x00000a86",
                   "== camlog_last phys 0x031a2108 len 0x00002000", "(simulated camera log)", "== end"]
     lines.append("== done, bytes before this line: 0x00000100")
-    return ("\n".join(lines) + "\n").encode(), new + ("|%x" % guard if guard else "")
+    state_out = new + ("@" + t14_state if t14_state != "stock" else "")
+    if hook_state != "off":
+        state_out += "#" + hook_state
+    return ("\n".join(lines) + "\n").encode(), state_out + ("|%x" % guard if guard else "")
 
 
 def make_sim(files=None, mount_ok=True, load_status=ST_OK, write_raises=False, emulate=None):
@@ -762,12 +1357,13 @@ def make_sim(files=None, mount_ok=True, load_status=ST_OK, write_raises=False, e
                     self.loads += 1
                     if load_status != ST_OK:
                         return 0, struct.pack("<I", load_status)
-                    step = next(s for s, v in STEPS.items() if v[1] == c.sha256(data))
+                    step = step_for_library(data)
+                    sweep_args = sweep_args_from_library(data) if step == "sweep" else None
                     if emulate:
                         res, self.state = emulate(step, data, self.state)
                         self.how = "emulated"
                     else:
-                        res, self.state = canned_result(step, self.state)
+                        res, self.state = canned_result(step, self.state, sweep_args)
                     if res is not None:
                         self.fs["/tmp_network/m3og_result.txt"] = res
                 return 0, struct.pack("<I", 0)
@@ -776,11 +1372,11 @@ def make_sim(files=None, mount_ok=True, load_status=ST_OK, write_raises=False, e
     return Sim()
 
 
-def simulate(step, sim=None, lib=None):
+def simulate(step, sim=None, lib=None, sweep_args=None):
     """One full session against the simulated camera. Returns (session, msc driver, service driver)."""
     import ct1_sim
     c.use_pmca()
-    lib = lib if lib is not None else library(step)
+    lib = lib if lib is not None else library(step, sweep_args)
     session = c.Session("sim", write=False, test=TEST)
     msc = ct1_sim.SimDriver("msc")
     sim = sim or make_sim()
@@ -799,8 +1395,9 @@ def sent(session):
     return [(e["name"], bytes.fromhex(e["hex"])[4:]) for e in session.events if e["kind"] == "service_out"]
 
 
-def dry_run_lines(step):
-    session, msc, sim = simulate(step, make_sim(files={"/usr/share/pmbp/DeviceInfo.xml": known_stand_in()}))
+def dry_run_lines(step, sweep_args=None):
+    session, msc, sim = simulate(step, make_sim(files={"/usr/share/pmbp/DeviceInfo.xml": known_stand_in()}),
+                                 sweep_args=sweep_args)
     if msc.unexpected or sim.unexpected:
         raise AssertionError("simulated camera saw something off the list: %r" % (msc.unexpected + sim.unexpected))
     lines, device, auth = [], None, 0
@@ -915,9 +1512,95 @@ def selftest():
               and [p for n, p in sent(s) if n == "SET_FILE2"][0][3:] == library(step))
         check("%s: result read and deleted; unmount last; stop sent" % step,
               k2.get("result_found") == RESULT_PATHS[0].decode() and "/tmp_network/m3og_result.txt" not in sim.fs and ends_cleanly(s, sim))
-        want = {"dump": None, "putback": "NOTHING TO DO"}.get(step, "DONE")
-        check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
-              f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
+        want = {"dump": None, "putback": "NOTHING TO DO", "vtbias_off": "NOTHING TO DO",
+                "vrow_off": "NOTHING TO DO",
+                "vrow14_off": "NOTHING TO DO",
+                "vheight_off": "NOTHING TO DO", "ve19_off": "NOTHING TO DO",
+                "ve22_off": "NOTHING TO DO", "ve19h_off": "NOTHING TO DO",
+                "ve19ht_off": "NOTHING TO DO", "ve19w27_off": "NOTHING TO DO",
+                "ve19tall_off": "NOTHING TO DO", "hook_off": "NOTHING TO DO",
+                **{name: None for name in READ_ONLY_STEPS}}.get(step, "DONE")
+        expected_verdict = "READY (read-only)" if step in READ_ONLY_STEPS else "READY (stock)"
+        check("%s: result header ok, complete, verdict %s%s" % (step, expected_verdict, "" if want is None else ", outcome " + want),
+              f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == expected_verdict and f.get("outcome") == want, str(f.get("verdicts")))
+        if step == "ve19h":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19h simulator reports only H=455->456 and the 4K24/HD120/4K24 dump sequence",
+                  "only e19 H changed 455 -> 456" in probe_text and
+                  "does not promise a taller recording" in probe_text and
+                  "4K 24p -> HD 120p -> 4K 24p" in probe_text, "")
+        if step == "ve19h_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19h_off simulator carries the no-taller-recording warning",
+                  all(x in probe_text for x in ("WARNING: do not promise a taller recording",
+                      "avc_row4 0x63e341ea", "create_ch_23976 0x63e38a92", "u16", "u32")), "")
+        if step == "ve19ht":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19ht simulator reports H455/V3911/2000x1332 and no taller-recording promise",
+                  all(x in probe_text for x in ("V0x00000f47", "Ht0x00000534",
+                      "do not promise a taller recording", "avc_row4 0x63e341ea",
+                      "create_ch_23976 0x63e38a92", "4K 24p -> HD 120p -> 4K 24p")), "")
+        if step == "ve19ht_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19ht_off simulator carries the no-taller-recording warning",
+                  all(x in probe_text for x in ("WARNING: do not promise a taller recording",
+                      "avc_row4 0x63e341ea", "create_ch_23976 0x63e38a92", "u16", "u32")), "")
+        if step == "ve19w27":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19w27 simulator changes only e19 w27 to 1362 and preserves the consumer uncertainty",
+                  all(x in probe_text for x in ("V0x00000ce4", "Ht0x00000464", "R0x00000552",
+                      "only e19 w27 changed 1154 -> 1362", "static consumer of e19 w27 is unresolved")), "")
+        if step == "ve19tall":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19tall simulator reports all three targets and the changed timing rate",
+                  all(x in probe_text for x in ("V0x00000f47", "Ht0x00000534", "R0x00000552",
+                      "40.4 Hz", "2 x 20.2", "not 2 x 23.976", "downstream rate check may refuse")), "")
+        if step == "ve19w27_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19w27_off simulator carries the w27 uncertainty warning and is a stock no-op",
+                  "static consumer of e19 w27 is unresolved" in probe_text and
+                  "NOTHING TO DO: e19 already holds this level's values" in probe_text, "")
+        if step == "ve19tall_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19tall_off simulator carries the geometry limitation and is a stock no-op",
+                  all(x in probe_text for x in ("0x63e341ea", "0x63e38a92", "NOTHING TO DO: e19 already holds")), "")
+        if step == "hook":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("hook simulator preserves code, scratch, then vtable install order and scope limitation",
+                  all(x in probe_text for x in ("code written and read back first",
+                      "scratch header/ring written and read back second", "vtable pointer written and read back last",
+                      "caller LR, selected rt_t14 row, and w27", "does not prove it becomes the sgc1_param staging block",
+                      "explicit CPU data/instruction-cache synchronization is not implemented")), "")
+        if step == "hook_off":
+            probe_text = canned_result(step, "stock#installed")[0].decode("utf8", "replace")
+            check("hook_off simulator restores the vtable pointer and leaves LIRO code and records inert",
+                  "stock vtable pointer restored and read back" in probe_text and
+                  "LIRO code and scratch remain inert" in probe_text, "")
+    sim = make_sim(files=files, emulate=emulator())
+    hook_trial = []
+    for step in ("hook", "hook", "hook_off", "hook_off"):
+        s, _m, sim = simulate(step, sim)
+        facts = s.results.get("k2", {}).get("result", {})
+        hook_trial.append((step, facts.get("outcome")))
+    check("hook install/off ladder: repeat install refuses, off restores once, repeated off is a no-op",
+          hook_trial == [("hook", "DONE"), ("hook", "NOT DONE"),
+                         ("hook_off", "DONE"), ("hook_off", "NOTHING TO DO")], str(hook_trial))
+    sim = make_sim(files=files, emulate=emulator())
+    sim.state = "stock#foreign"
+    s, _m, sim = simulate("hook", sim)
+    facts = s.results.get("k2", {}).get("result", {})
+    check("hook simulator refuses foreign redirect/window state without repair",
+          facts.get("outcome") == "NOT DONE" and sim.state == "stock#foreign", str(facts.get("outcome")))
+    sim = make_sim(files=files, emulate=emulator())
+    trial = []
+    for step in ("ve19w27", "ve19tall", "ve19w27_off", "ve19tall", "ve19tall_off", "ve19w27_off", "dump"):
+        s, _m, sim = simulate(step, sim)
+        f = s.results.get("k2", {}).get("result", {})
+        trial.append((step, f.get("outcome")))
+    check("e19 w27/tall ladder: isolated write blocks tall step, undo restores stock, tall step and undo complete",
+          trial == [("ve19w27", "DONE"), ("ve19tall", "NOT DONE"), ("ve19w27_off", "DONE"),
+                    ("ve19tall", "DONE"), ("ve19tall_off", "DONE"),
+                    ("ve19w27_off", "NOTHING TO DO"), ("dump", None)], str(trial))
     sim = make_sim(files=files, emulate=emulator())
     trail = []
     for step in ("dump", "test1", "test2", "dump", "test1", "test3", "putback", "test3", "test4", "putback", "test4", "dump", "putback", "dump"):
@@ -1013,6 +1696,19 @@ def selftest():
     check("dump: both areas of the camera's own log saved, the front end's lines picked out",
           f.get("camlog_first_bytes", 0) > 0 and f.get("camlog_last_bytes", 0) > 0 and any("DrvSgc0Start" in ln for ln in f.get("log_lines", []))
           and any(ln.startswith("HVcyc:") for ln in f.get("log_lines", [])), str(f.get("log_lines")))
+    sfmc_good = f.get("sfmc_enc_timing")
+    bad_sample = (
+        b"m3og m3og_v14 level dump for ILCE-7M3 4.04\n== sfmc_enc_timing\n"
+        b"hit phys 0x048006b0 comp_phys 0x04800000 fileformat 0x00000006 f1f8 0x50 f200 0x20 f1f9 0x00 f1fa 0x01 f1fb 0x00 "
+        b"w39c 0x00000000 w3a0 0x00000000 b3a4 0x01 w 0 h 0 fps 0 codec 0x00 src48 0x00 src34 0x00 sig FAIL xcheck FAIL\n"
+        b"sfmc_enc_timing summary hits 1 sig_pass 0 sig_fail 1\n== done, bytes before this line: 0x00000100\n"
+    )
+    sfmc_bad = parse_result(bad_sample, "dump").get("sfmc_enc_timing")
+    check("dump: sfmc_enc_timing decodes fileformat (0x05->XAVCS_MP4, 0x06->XAVC_MXF_L, 0x0f->HEVC_MP4) and rejects sig FAIL",
+          sfmc_good and sfmc_good["sig_pass"] == 1 and sfmc_good["instances"][0]["stream_name"] == "XAVCS_MP4"
+          and decode_fileformat(0x06) == (5, "XAVC_MXF_L") and decode_fileformat(0x0f) == (14, "HEVC_MP4")
+          and sfmc_bad and sfmc_bad["sig_pass"] == 0 and sfmc_bad["sig_fail"] == 1 and not sfmc_bad["instances"][0]["sig_ok"],
+          str((sfmc_good, sfmc_bad)))
     # 2. the order of a session
     s, _m, sim = simulate("test1", make_sim(files=files))
     seq = sent(s)
@@ -1127,6 +1823,12 @@ def main():
     mode.add_argument("--go", action="store_true")
     parser.add_argument("--firmware-shown", help="the version the camera's menu shows (must be 4.04)")
     parser.add_argument("--yes", action="store_true", help="do not ask before a step that writes")
+    parse_hex_int = lambda value: int(value, 0)
+    parser.add_argument("--start", type=parse_hex_int, help="sweep start VA (integer, e.g. 0x6481b300)")
+    parser.add_argument("--size", type=parse_hex_int, help="sweep size in bytes (1..0x400000)")
+    parser.add_argument("--needle", type=parse_hex_int, help="32-bit little-endian word value to find")
+    parser.add_argument("--write", "--writes", dest="write", action="store_true",
+                        help="request a write; all new coverage steps reject this before device access")
     args = parser.parse_args()
 
     if args.selftest:
@@ -1145,10 +1847,26 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name the step: dump, test1 to test24, norestart, nocheck, dfelog or putback")
-    lib = library(args.step)
+        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, hook, tail_pre, tail_pre_2, liro_shm, liro_code, tail_post, tail_post_2, context or sweep (plus matching _off steps)")
+    try:
+        reject_write_request(args.step, args.write)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    supplied_sweep_args = (args.start, args.size, args.needle)
+    if args.step == "sweep":
+        if any(value is None for value in supplied_sweep_args):
+            parser.error("sweep requires all three caller parameters: --start, --size and --needle")
+        try:
+            sweep_args = validate_sweep_args(supplied_sweep_args)
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        if any(value is not None for value in supplied_sweep_args):
+            parser.error("--start, --size and --needle are only valid with the sweep step")
+        sweep_args = None
+    lib = library(args.step, sweep_args)
     if args.dry_run:
-        lines, _s, _sim = dry_run_lines(args.step)
+        lines, _s, _sim = dry_run_lines(args.step, sweep_args)
         print("Kit 2, step %s (%s), would send in this order (simulated camera):" % (args.step, STEPS[args.step][3]))
         print("\n".join(lines))
         return
@@ -1169,9 +1887,7 @@ def main():
         try:
             service_session(session, inner, lambda cam: body(session, cam, args.step, lib), lib)
         finally:
-            import time
-            time.sleep(3)
-            c.print_pnp(session, "after the stop request")
+            c.wait_for_mass_storage(session, "after the stop request")
 
 
 if __name__ == "__main__":

@@ -131,6 +131,8 @@ def libusb_devices():
     except usb.core.NoBackendError:
         if sys.platform == "darwin":
             raise c.StopTest("pyusb found no libusb library. Run macos/setup.command again (it installs libusb-package)")
+        if sys.platform.startswith("linux"):
+            raise c.StopTest("pyusb found no libusb library. Install libusb-1.0 on this system")
         raise c.StopTest("pyusb found no libusb library. The libusb-win32 driver is not installed yet: "
                          "do the Zadig step for the camera in Mass Storage mode, then run again")
     return msc, [d for d in vendor if d.idProduct in SENSER_PIDS]
@@ -154,8 +156,7 @@ def live(session, probes):
     try:
         phase_b(session, inner, probes, pred)
     finally:
-        time.sleep(3)
-        c.print_pnp(session, "after the stop request")
+        c.wait_for_mass_storage(session, "after the stop request")
 
 
 def connect(session):
@@ -168,7 +169,7 @@ def connect(session):
     except Exception:
         session.results["libusb_backend"] = None
     if len(msc) + len(senser) != 1:
-        hint = "Unplug other Sony USB devices" if sys.platform == "darwin" else "Check the Zadig step and unplug other Sony USB devices"
+        hint = "Unplug other Sony USB devices" if sys.platform != "win32" else "Check the Zadig step and unplug other Sony USB devices"
         raise c.StopTest("libusb sees %d Sony mass-storage and %d Sony service devices; exactly one camera is "
                          "needed. %s" % (len(msc), len(senser), hint))
     handle = senser[0] if senser else None
@@ -179,6 +180,8 @@ def connect(session):
         inner = libusb.MscContext().openDevice(msc[0])
         if sys.platform == "darwin":
             take_over_from_macos(session, inner)
+        elif sys.platform.startswith("linux"):
+            take_over_from_linux(session, inner)
         session.log("note", text="SCSI TEST UNIT READY and INQUIRY through PMCA-RE MscDevice")
         info = MscDevice(inner).getDeviceInfo()
         session.results["msc_usb_id"] = "%04x:%04x" % (msc[0].idVendor, msc[0].idProduct)
@@ -205,22 +208,37 @@ def connect(session):
     return libusb.VendorSpecificContext().openDevice(handle)
 
 
-def take_over_from_macos(session, inner):
-    """macOS keeps its own mass-storage driver on the camera. libusb can talk to it only once that driver lets go,
-    which macOS allows only as root. The card is unmounted first; then PMCA-RE's UsbBackend.reset() detaches the
-    driver from interface 0. Nothing is sent to the camera here."""
+def _take_over_usb_msc(session, inner, os_name, root_msg):
+    """Require root, unmount any mounted camera disks, then detach the OS mass-storage driver via reset()."""
     import os
     import usb.core
     if os.geteuid() != 0:
-        raise c.StopTest("macOS holds the camera with its own mass-storage driver, and taking it over needs admin "
-                         "rights. Run the launchers in the macos folder: they ask for your password")
+        raise c.StopTest(root_msg)
     c.unmount_sony_disks(session)
     try:
         inner.reset()
     except usb.core.USBError as exc:
-        raise c.StopTest("macOS did not let go of the camera's mass-storage driver (%s)" % exc)
-    session.log("note", text="macOS mass-storage driver detached through PMCA-RE UsbBackend.reset")
-    session.say("macOS let go of the camera")
+        raise c.StopTest("%s did not let go of the camera's mass-storage driver (%s)" % (os_name, exc))
+    session.log("note", text="%s mass-storage driver detached through PMCA-RE UsbBackend.reset" % os_name)
+    session.say("%s let go of the camera" % os_name)
+
+
+def take_over_from_macos(session, inner):
+    """macOS keeps its own mass-storage driver on the camera; unmount disks as root and detach interface 0."""
+    _take_over_usb_msc(
+        session, inner, "macOS",
+        "macOS holds the camera with its own mass-storage driver, and taking it over needs admin "
+        "rights. Run the launchers in the macos folder: they ask for your password",
+    )
+
+
+def take_over_from_linux(session, inner):
+    """Linux counterpart to take_over_from_macos: unmount mounted Sony partitions as root, then detach usb-storage."""
+    _take_over_usb_msc(
+        session, inner, "Linux",
+        "Linux holds the camera with usb-storage, and taking it over reliably needs root rights "
+        "(just like macOS). Run via linux/run.sh or sudo.",
+    )
 
 
 # ------------------------------------------------------------ dry run

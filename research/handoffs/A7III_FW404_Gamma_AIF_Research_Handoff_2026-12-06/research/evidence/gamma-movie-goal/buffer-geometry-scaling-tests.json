@@ -1,0 +1,168 @@
+{
+  "sha256": "e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7",
+  "native_cases": [
+    {
+      "mode": 0,
+      "input": 1,
+      "result": 2
+    },
+    {
+      "mode": 0,
+      "input": 15,
+      "result": 30
+    },
+    {
+      "mode": 0,
+      "input": 16,
+      "result": 32
+    },
+    {
+      "mode": 0,
+      "input": 17,
+      "result": 34
+    },
+    {
+      "mode": 0,
+      "input": 1920,
+      "result": 3840
+    },
+    {
+      "mode": 0,
+      "input": 3840,
+      "result": 7680
+    },
+    {
+      "mode": 1,
+      "input": 1,
+      "result": 1
+    },
+    {
+      "mode": 1,
+      "input": 15,
+      "result": 8
+    },
+    {
+      "mode": 1,
+      "input": 16,
+      "result": 8
+    },
+    {
+      "mode": 1,
+      "input": 17,
+      "result": 9
+    },
+    {
+      "mode": 1,
+      "input": 1920,
+      "result": 960
+    },
+    {
+      "mode": 1,
+      "input": 3840,
+      "result": 1920
+    },
+    {
+      "mode": 2,
+      "input": 1,
+      "result": 1
+    },
+    {
+      "mode": 2,
+      "input": 15,
+      "result": 15
+    },
+    {
+      "mode": 2,
+      "input": 16,
+      "result": 16
+    },
+    {
+      "mode": 2,
+      "input": 17,
+      "result": 17
+    },
+    {
+      "mode": 2,
+      "input": 1920,
+      "result": 1920
+    },
+    {
+      "mode": 2,
+      "input": 3840,
+      "result": 3840
+    },
+    {
+      "mode": 3,
+      "input": 1,
+      "result": 12
+    },
+    {
+      "mode": 3,
+      "input": 15,
+      "result": 12
+    },
+    {
+      "mode": 3,
+      "input": 16,
+      "result": 12
+    },
+    {
+      "mode": 3,
+      "input": 17,
+      "result": 24
+    },
+    {
+      "mode": 3,
+      "input": 1920,
+      "result": 1440
+    },
+    {
+      "mode": 3,
+      "input": 3840,
+      "result": 2880
+    },
+    {
+      "mode": 4,
+      "input": 1,
+      "result": 1
+    },
+    {
+      "mode": 4,
+      "input": 15,
+      "result": 8
+    },
+    {
+      "mode": 4,
+      "input": 16,
+      "result": 8
+    },
+    {
+      "mode": 4,
+      "input": 17,
+      "result": 9
+    },
+    {
+      "mode": 4,
+      "input": 1920,
+      "result": 960
+    },
+    {
+      "mode": 4,
+      "input": 3840,
+      "result": 1920
+    }
+  ],
+  "confirmed": [
+    "7071a8 calls70717c three times using the same selector, transforms three dimension/offset arguments, and forwards the original descriptor unchanged to1b7768.",
+    "Native70717c mode0 doubles, modes1/4 halve rounding up, mode2 preserves, and mode3 rounds input up to16 then multiplies by3/4. Thirty valid synthetic cases reproduce this.",
+    "1b7768 reads descriptor tag and extent count, checks extent capacity against computed geometry, and writes an address/stride-like output descriptor. On the inspected one-extent success path it computes outputaddress=firstextentaddress+convertedoffset. No image samples are dereferenced in this function."
+  ],
+  "limits": [
+    "Numeric modes are not named pixel formats. Scaling alone cannot establish sample bit depth or packing.",
+    "Whole7071a8/1b7768 chain not emulated; capacity behavior is static evidence.",
+    "Virtual execution target and actual data reader remain unresolved."
+  ],
+  "next": [
+    "Identify selector provenance and type names; follow generated descriptor into1b7870 and backend virtual execution."
+  ]
+}

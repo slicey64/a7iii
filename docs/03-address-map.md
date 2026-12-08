@@ -40,72 +40,75 @@ All VAs for `av-cam.bin` at flat base `0x635C6000`.
 | Per-step helpers | `.../K2_open_gate/helper/libJit_m3og_<step>.so` |
 | Block struct | `{name, va, len, *stock, u16 poff[15], u8 npatch[15]}` |
 
-## Encoder / YC shard (deep-analysis waves 17–24 — see [11](11-deep-analysis-findings.md))
-
-All **[verified]** unless marked. Mnemonics only; no image bytes.
-
-### Addressing infrastructure
+## Movie-format command path (Wave 33)
 | What | VA |
 |---|---|
-| **GOT base** (channel 5: `ldr rB,[pc]; ldr rO,[pc]; add rB,pc; ldr rT,[rB,rO]`) | `0x647538b4` |
-| Thumb `.text` extent | `0x635C6000`–`0x63DCE15C` |
-| `.bss` zero run (6,622,059 bytes) | `0x64046115`–`0x64696c80` |
-| ARM32 block | `0x64696c00`–`0x6469bc00` |
-| Hand-verified channel-5 control site (slot `GOT+0x6964`) | `0x635e3c74` |
+| `SET_MOVIE_FORMAT` handler (av command `0x4000`) | `0x63be4c70` |
+| `CheckSetMovieFormat` (companion checker) | `0x63be6120` |
+| Format state struct (`+0x20` size, `+0x24` fr, `+0x2c` asp, `+0x30` sizeh, `+0x34` proxy, `+0x38` proxyfr, `+0x3c` raw) | `0x645ff774` |
+| Forced-format override (`size=4, fr=2, asp=0, sizeh=6`) | `0x63be4e02`…`0x63be4e2c` |
+| Deferred-completion record `{flag, u16, u32, fnptr}` | `0x645ff614` |
+| Completion-queue poster / drainer | `0x63be4c10` / `0x63be5770` |
+| Completion predicate (`SET_MOVIE_FORMAT_COMP`) | `0x63be40d8` |
+| Legality: size × fr (7×6 bytes) / validator | `0x63f939a0` / `0x63bdf914` |
+| Legality: size × sizeh (7×8 words) / validator | `0x63e48f94` / `0x63bdf944` |
+| Legality: proxysize × raw (7×6 bytes) | `0x63f93268` |
+| Legality: fr × raw (6×6 bytes) | `0x63f93244` |
+| `av_command_table` (322 × 16 bytes, Wave 6) | `0x64739ca0` |
 
-### `fileformat` -> `stream_type`
+## Property-notification subsystem (Wave 33) — report path, not a control path
 | What | VA |
 |---|---|
-| `tbb` mapper table base (`subs r1,#1; cmp r1,#0x30; bhi; tbb [pc,r1]`) | `0x63689430` |
-| Mapper reject target | `0x63689508` |
-| Mapper entry | `0x63689420` |
-| `ff=5 -> st=4` XAVCS_MP4 (active) / `ff=6 -> st=5` XAVC_MXF_L / `ff=15 -> st=14` HEVC_MP4 | — |
-| Accepted `fileformat` set | `{1,2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18}` |
+| Notification pump (walks both tables) | `0x63bdf3ac` |
+| Init-dump table (70 rows × 8, bound `0x230`) | `0x647395c8` |
+| Dirty-pump table (149 rows × 8, bound `0x4a8`) | `0x647397f8` |
+| Per-ID dirty byte array (`+ id`) | `0x646924aa` |
+| Mark / read / clear dirty | `0x63bdf320` / `0x63bdf398` / `0x63bdf384` |
+| Per-property value caches (142 packed blobs) | `0x64694408`…`0x64694bf6` |
+| `0x2044` handler / its 9-byte cache | `0x63bda810` / `0x646944e7` |
+| Pump context getter / context | `0x6394d760` / `0x64356128` |
+| Packet emitter | `0x63d3e670` |
+| Generic publish primitive (223 callers) | `0x6396a2dc` |
 
-### The `sfmc_enc_timing` object
+## Movie-format apply path (Wave 34)
 | What | VA |
 |---|---|
-| **vtable** (= `*(GOT+0x7628)` + 8) | `0x646a8648` |
-| GOT slot holding `0x646a8640` | `0x6475aedc` (`GOT+0x7628`) |
-| Constructor (installs the vtable) | `0x63651850` |
-| Constructor chain | `0x63651ca0` -> `0x63651b58` -> `0x636519ec` -> `0x63651850` |
-| Sub-object offset within the composite | `composite + 0x6b0` |
-| Containing class's vtable slot | `GOT+0x556c` = `0x64758e20` |
-| vtable slot 0 / 1 (Itanium D1/D0 pair; slot 1 = symbol `sfmc_enc_timing_dtor`) | `0x636515a0` / `0x63c237c4` |
-| vtable slot 2 = `sfmc_enc_timing_setup` (**0 direct callers**) | `0x636b12e4` |
-| vtable slot 3 (unnamed by design, R12) | `0x636af7d0` |
-| Interior label switching on `[sb,#0x14]`, explicit `cmp #5` / `cmp #6` | `0x636b1436` |
-| Control vtable with 3 PIC refs (used to discount the MOVW/stored-word zeros) | `0x646e231c` |
+| SyncTask vertical-drive pre-handler (`VD_Pre S`, `SyncTask.cpp`) | `0x639526ac` |
+| Sibling high-speed sync handler (`HS0_Mai S` …) | `0x63951780` |
+| Snapshot + completion transfer (drainer; one caller) | `0x63be5770` |
+| AV state record: live / VD snapshot / VD committed | `0x645ff774` / `0x640e0998` / `0x640e50b8` |
+| Composite state copier (`0x9dc` + `0x50` + `0xce8` + blocks) | `0x63d43916` |
+| CaptureManager object (GOT+`0x3d84`) / its copy at `+0x40` | `0x6432f3cc` / `0x6432f40c` |
+| CaptureManager copy site (`CaptureManager_FunctionIF.cpp`) | `0x638efdc0` |
+| CaptureManager accessor family | `0x638efc7c`…`0x638f0114` |
+| Query-record consumers (`size`/`fr`, not `asp`) | `0x63d4300c`, `0x6394cc48` |
+| Mode-predicate selector object (`byte[…]>>4`) | `0x640e1a4c` |
+| Descriptor builder + slot-0 sub-builder | `0x63d432a6` / `0x63d43122` |
+| State descriptors: VD / HS | `0x64356310` / `0x6435606c` |
+| Per-frame appliers (`f(descriptor, out, index)`) | `0x63bd4b4c`, `0x637cabfc`, `0x63bd7da8`, `0x63ae8c58`, `0x639ce21c`, `0x63c02350`, `0x6392f644`, `0x63becef8` |
+| Descriptor cache of applier `0x637cabfc` | `0x6420e0ec` |
+| In-flight completion record / `_COMP` predicates | `0x64600154` / `0x63be40d8`, `0x63be4074` |
 
-### `fileformat` provenance chain (arg2 -> mapper)
-| Step | VA |
-|---|---|
-| `sfmc_enc_timing_setup`; `sb = r1` (arg2), `fileformat = *(sb+0x14)` | `0x636b12e4` |
-| `mov r1, sb` | `0x636b175c` |
-| `r5 = r1` | `0x63c641da` |
-| `bl` with `r1 = r5` | `0x63c641fc` -> `0x63c4724c` |
-| copies `[r1+0x14]` -> `[r0+0x67f8]` | `0x63c4724c` |
-| `bl` | `0x63c4726a` -> `0x6368b7f4` |
-| `r7 = r1`; `r5 = [r1+4]` (`0x68`-byte block, memcpy to `this+0x360`) | `0x6368b7f4` |
-| `ldrb r1,[r7,#0x14]` — the `fileformat` argument | `0x6368b8ae` |
-
-### YC bit depth
-| What | VA / value |
-|---|---|
-| `McAvcYcData` record size | `0x3c` bytes |
-| Bit-depth byte within it | `+0x36` |
-| External `.dynsym` `SetData_YcBitDepth` (body: `strb.w r1,[r0,#0x4a]`) | `0x235f3` |
-| Setter block actually linked into `av-cam.bin` (writes `+0x42..+0x48`, **not** `+0x4a`) | — |
-| `SyncYCOut.cpp` link-time `.bss` YC pin array (**not** an alias of the codec's `P+0x7c`) | `0x64356e58` |
-| Memory-manager accessor returning the codec's runtime buffer base | `0x63ca6390` |
-| Two-key dispatcher often misread as an alignment helper (R12) | `0x63c0cddc` |
-
-### AVC profile rows carrying `st=5`
+## Descriptor channel (Wave 35)
 | What | VA |
 |---|---|
-| AVC ROM Table 1 (29 `st=5` rows; 23 with `BitDepth=1`) | `0x63e34054` |
-| 3840x2160 `st=5` rows 37–42 | `0x63e34ec8` |
-| 1920x1080/540 and 1280x720 `st=5` rows 43–65 | `0x63e35120`... |
+| Descriptor sub-builders (slot map; 46 slots, 30 resolvable) | `0x63d43122`, `0x63d43220`, `0x63d43238`, `0x63d43250`, `0x63d4326a`, `0x63d4327a`, `0x63d43292` |
+| `desc+0x00` = the movie-format record | `state_base + 0` |
+| Per-applier descriptor caches (`0xbc` = 47 slots each) | `0x645f38a8`, `0x6420e0ec`, `0x645ff048`, `0x643b1658`, `0x64360508`, `0x64607ab0`, `0x6460188c`, `0x64346dcc` |
+| Accepted-format shadow group (other AV commands; unmapped) | `0x645ff774+0x144`…`+0x164` |
+| Its writers / readers | `0x63be4138`, `0x63be4178`, `0x63be45dc`, `0x63be467c`, `0x63be46e0` / `0x63be86dc`, `0x63be8710`, `0x63be8744`, `0x63be88b0`, `0x63be8d9c` |
 
-> `st=5` is **not statically excluded and not demonstrated** — see [11 §4](11-deep-analysis-findings.md)
-> and [11 §5](11-deep-analysis-findings.md) before drawing a capability conclusion from these rows.
+## SGC reporting layer (Wave 37) — diagnostics, not control
+| What | VA |
+|---|---|
+| Frame-started flag getter / setter (`obj + 0xa1410`, bit 0) | `0x637a8928` / `0x637a8938` |
+| Stage reset (clears the flags) | `0x63ce6f16` |
+| `imgSGC` reporter (log-only branch; sets the flag on both arms) | `0x637a8948` |
+| `ZpdPreSGC` getter / reporter (`obj + 0x99110`) | `0x637abd68` / `0x637abd88` |
+| `zpd_pre_sgc_check` (locked bool wrapper) | `0x63ce98b4` |
+| The ten stage reporters | `0x637a7b14`, `0x637a8234`, `0x637a852c`, `0x637a8948`, `0x637a9634`, `0x637aa028`, `0x637ab048`, `0x637ab99c`, `0x637abbcc`, `0x637abd88` |
+| `SetZpdPreOutParams` tail (misfire arm at `0x637a36dc`) | `0x637a3688` |
+| Counter dumper `HVcnt`/`Fcnt` | `0x637a2b50` |
+| Status dumper `Satus`/`Start` | `0x637a2d5c` |
+| 29-entry `{mask, listener}` publish loop (not a busy check) | `0x637a1de4`, loop at `0x637a1e1c` |
+| `DrvSGC` bit-field setters (`+0xa1108`, `+0xa112c`, `+0xa1130`) | `0x637ab648`, `0x637ab6e4`, `0x637ab6f0` |

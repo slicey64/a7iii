@@ -12,6 +12,7 @@ Run every CT1 script with the camera environment, isolated:
 import hashlib
 import json
 import plistlib
+import re
 import struct
 import subprocess
 import sys
@@ -169,8 +170,13 @@ class Session:
         if exc is None:
             self.finish("completed")
             return False
+        partial = getattr(exc, "partial", None)
+        if partial:
+            self.save_bytes("partial_answer.txt", partial)
+            self.say("The answer arrived incomplete; its %d bytes are saved as partial_answer.txt"
+                     % len(partial))
         status = "stopped" if isinstance(exc, StopTest) else "failed"
-        self.finish(status, "%s: %s" % (exc_type.__name__, exc))
+        self.finish(status, exc_detail(exc))
         return isinstance(exc, StopTest)        # a stop rule is a clean end, not a crash
 
 
@@ -186,13 +192,17 @@ def mask_serial(serial):
     return ("***" + serial[-2:]) if serial and len(serial) > 2 else "***"
 
 
-OS_NAME = {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, sys.platform)
+OS_NAME = {"win32": "Windows", "darwin": "macOS", "linux": "Linux"}.get(sys.platform, sys.platform)
 
 
 def pnp_sony_devices():
     """Sony USB devices the OS shows as present, with class and driver service. Read-only."""
     if sys.platform == "darwin":
         return ioreg_sony_devices()
+    if sys.platform.startswith("linux"):
+        return linux_sony_devices()
+    if sys.platform != "win32":
+        return []
     command = ("Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPDeviceID -match 'VID_054C' } | "
                "Select-Object PNPDeviceID, PNPClass, Name, Service, Status | ConvertTo-Json -Compress")
     try:
@@ -205,6 +215,50 @@ def pnp_sony_devices():
         rows = [rows]
     return [{"instance_id": r.get("PNPDeviceID"), "class": r.get("PNPClass"), "name": r.get("Name"),
              "service": r.get("Service"), "status": r.get("Status")} for r in rows]
+
+
+def linux_sony_devices():
+    """Sony USB devices Linux sysfs shows as present, with interface classes and bound drivers. Read-only."""
+    base = Path("/sys/bus/usb/devices")
+    if not base.is_dir():
+        return []
+    rows = []
+    try:
+        devs = sorted(base.iterdir(), key=lambda p: p.name)
+    except Exception as exc:
+        return [{"error": str(exc)}]
+    for d in devs:
+        if ":" in d.name:
+            continue
+        vid_p = d / "idVendor"
+        if not vid_p.is_file():
+            continue
+        try:
+            if int(vid_p.read_text(encoding="utf-8", errors="replace").strip(), 16) != SONY_VID:
+                continue
+            pid = int((d / "idProduct").read_text(encoding="utf-8", errors="replace").strip(), 16)
+            name = (d / "product").read_text(encoding="utf-8", errors="replace").strip() if (d / "product").is_file() else None
+            ifaces = sorted(p for p in base.glob(d.name + ":*") if p.is_dir())
+            classes, drivers = [], []
+            for iface in ifaces:
+                cls_p = iface / "bInterfaceClass"
+                if cls_p.is_file():
+                    classes.append(str(int(cls_p.read_text(encoding="utf-8", errors="replace").strip(), 16)))
+                drv_p = iface / "driver"
+                if drv_p.is_symlink():
+                    drivers.append(drv_p.resolve().name)
+            disks = sorted({b.name for b in d.glob("*/host*/target*/*/block/*")})
+            rows.append({
+                "instance_id": "USB %04X:%04X %s" % (SONY_VID, pid, d.name),
+                "class": ",".join(classes) or None,
+                "name": name,
+                "service": ",".join(dict.fromkeys(drivers)) or "none",
+                "status": None,
+                "disks": disks,
+            })
+        except Exception as exc:
+            rows.append({"error": "%s: %s" % (d.name, exc)})
+    return rows
 
 
 def ioreg_sony_devices():
@@ -232,6 +286,22 @@ def ioreg_sony_devices():
     return rows
 
 
+def exc_detail(exc):
+    """Include chained __cause__ (e.g. pyusb USBError errno/strerror under PMCA GenericUsbException)."""
+    msg = "%s: %s" % (type(exc).__name__, exc) if str(exc) else type(exc).__name__
+    cause = getattr(exc, "__cause__", None)
+    if cause is not None:
+        cmsg = "%s: %s" % (type(cause).__name__, cause) if str(cause) else type(cause).__name__
+        errno = getattr(cause, "errno", None)
+        bec = getattr(cause, "backend_error_code", None)
+        extra = [x for x in ("errno=%s" % errno if errno is not None else None,
+                             "backend=%s" % bec if bec is not None else None) if x]
+        if extra:
+            cmsg += " [%s]" % ", ".join(extra)
+        msg += " <- " + cmsg
+    return msg
+
+
 def _walk(node):
     """An I/O Registry entry from `ioreg -a` and everything under it."""
     yield node
@@ -240,9 +310,36 @@ def _walk(node):
 
 
 def unmount_sony_disks(session):
-    """macOS: unmount the camera's memory card before its mass-storage driver is taken away, so nothing the Mac was
-    writing to the card is cut off. Unmount only: the card is not ejected and nothing is written to it. Stops when
-    the camera can't be found in the I/O Registry: its card might still be mounted."""
+    """macOS / Linux: unmount the camera's memory card before its mass-storage driver is taken away, so nothing
+    the OS was writing to the card is cut off. Unmount only: the card is not ejected and nothing is written to it.
+    Stops when the camera can't be found in the device tree: its card might still be mounted."""
+    if sys.platform.startswith("linux"):
+        rows = linux_sony_devices()
+        session.log("pnp", label="before the unmount", devices=rows)
+        if not rows or any("error" in r for r in rows):
+            raise StopTest("the camera was not found in Linux sysfs, so its memory card could not be unmounted "
+                           "(%s). Nothing was sent" % (rows[0]["error"] if rows else "no Sony USB device listed"))
+        mounts = []
+        try:
+            for line in Path("/proc/mounts").read_text(encoding="utf-8", errors="replace").splitlines():
+                parts = line.split()
+                if len(parts) >= 2:
+                    mounts.append((parts[0], re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[1])))
+        except Exception as exc:
+            raise StopTest("Linux could not read /proc/mounts (%s). Nothing was sent" % exc)
+        for row in rows:
+            for disk in row.get("disks") or ():
+                prefix = "/dev/" + disk
+                targets = [mp for dev, mp in mounts if dev == prefix or (dev.startswith(prefix) and dev[len(prefix):].isdigit())]
+                for mp in targets:
+                    r = subprocess.run(["umount", mp], capture_output=True, text=True, timeout=60)
+                    text = (r.stdout + r.stderr).strip()
+                    session.log("unmount", disk=disk, mount=mp, code=r.returncode, out=text)
+                    if r.returncode != 0:
+                        raise StopTest("Linux could not unmount the camera's memory card (%s at %s: %s). Close any app "
+                                       "using it and run again" % (disk, mp, text))
+                    session.say("Unmounted the camera's memory card (%s from %s)" % (disk, mp))
+        return
     rows = ioreg_sony_devices()
     session.log("pnp", label="before the unmount", devices=rows)
     if not rows or any("error" in r for r in rows):
@@ -259,8 +356,25 @@ def unmount_sony_disks(session):
             session.say("Unmounted the camera's memory card (%s)" % disk)
 
 
-def print_pnp(session, label):
-    rows = pnp_sony_devices()
+def wait_for_mass_storage(session, label, cap=3.0, poll=0.1):
+    """Report the camera's state once it is back as mass storage, or after `cap` seconds.
+
+    This replaces a flat time.sleep(cap) whose only purpose was to let the listing settle. A
+    clean run is about 4.7 s end to end and 3.0 s of that was this sleep, so on a tool that is
+    run dozens of times by hand it was most of the wait. The cap is unchanged, so the worst case
+    is what it always was.
+    """
+    deadline = time.monotonic() + cap
+    while True:
+        rows = pnp_sony_devices()
+        back = any("0C02" in (r.get("instance_id") or "").upper() for r in rows)
+        if back or time.monotonic() >= deadline:
+            return print_pnp(session, label, rows)
+        time.sleep(poll)
+
+
+def print_pnp(session, label, rows=None):
+    rows = pnp_sony_devices() if rows is None else rows
     session.log("pnp", label=label, devices=rows)
     print("Sony USB devices %s shows (%s):" % (OS_NAME, label))
     for r in rows:
@@ -322,6 +436,16 @@ def classify_service_packet(pfunc, data, rules=None):
 SENSER_HEADER = "<IHHBBBB"          # size, packet type, sequence, version, micon type, offset type, response
 SENSER_HEADER_SIZE = struct.calcsize(SENSER_HEADER)
 SENSER_PART_MAX = 0x100000
+
+# How long to wait for data on a part, measured rather than guessed. Across every session in
+# windows/camera_private -- 545 parts, 935 reads after the first one in a part -- the slowest gap
+# between consecutive successful reads inside a part is 8.8 ms, the median 0.2 ms, and the slowest
+# first read of a part 33 ms. The old flat 15 s was about 1700x the worst healthy gap, so a part
+# that broke cost 6 x 15 s = 90 s of dead waiting: on 2026-12-07 that was 75 of one run's 95
+# seconds, and three runs in a row paid it. One generous wait to let the part get going, then
+# short retries, which are still ~230x the worst healthy gap.
+SENSER_FIRST_READ_MS = 15000
+SENSER_RETRY_READ_MS = 2000
 USB_PACKET = 512
 
 
@@ -346,6 +470,19 @@ def read_service_answer(driver, sequence, log=None):
             raise StopTest("service answer header is %d bytes, expected %d" % (len(raw), SENSER_HEADER_SIZE))
         return struct.unpack(SENSER_HEADER, raw)
 
+    def stalled(out, total):
+        """The partial answer rides on the exception so the session can save it.
+
+        A stalled read is not recoverable -- libusb has cancelled the transfer and whatever the
+        camera put on the wire for that chunk is gone -- but the bytes already in hand are not
+        worthless. The result file is text, and 2026-12-07 cost three runs in a row to this:
+        a 32329-byte vtbias answer that arrived 4096 bytes short was thrown away whole, taking
+        the measurement with it. Now it is written to the session folder as partial_answer.txt.
+        """
+        exc = StopTest("service answer stalled at %d of %d bytes" % (len(out), total))
+        exc.partial = bytes(out)
+        return exc
+
     out = bytearray()
     total = None
     while True:
@@ -359,13 +496,30 @@ def read_service_answer(driver, sequence, log=None):
         part = min(total - len(out), SENSER_PART_MAX)
         got = 0
         empty = 0
+        read_cap = 0x1000 if sys.platform.startswith("linux") else 0x8000
         while got < part:
-            want = min(part - got, 0x8000)
-            chunk = driver.read((want + USB_PACKET - 1) // USB_PACKET * USB_PACKET)
+            want = min(part - got, read_cap)
+            # The first attempt of a part waits generously; once anything has arrived, or an
+            # attempt has already failed, a 15 s wait buys nothing the measurements support.
+            read_timeout_ms = (SENSER_FIRST_READ_MS if got == 0 and empty == 0
+                               else SENSER_RETRY_READ_MS)
+            try:
+                chunk = driver.read((want + USB_PACKET - 1) // USB_PACKET * USB_PACKET, timeout=read_timeout_ms)
+            except Exception as exc:
+                if type(exc).__name__ != "GenericUsbException":
+                    raise
+                empty += 1
+                if log:
+                    log("service_read_stall", got=len(out), total=total, stall=empty)
+                if empty > 4:
+                    raise stalled(out, total)
+                continue
             if not chunk:
                 empty += 1
+                if log:
+                    log("service_read_stall", got=len(out), total=total, stall=empty)
                 if empty > 4:
-                    raise StopTest("service answer stalled at %d of %d bytes" % (len(out) + got, total))
+                    raise stalled(out, total)
                 continue
             if len(chunk) > want:
                 raise StopTest("service answer overran its part by %d bytes" % (len(chunk) - want))
@@ -443,7 +597,11 @@ class GuardedDriver:
     def read(self, length, ep=0, timeout=None):
         if ep != 0:
             raise GuardRefusal("read on endpoint index %d (the terminal channel) is not used in CT1" % ep)
-        data = self._inner.read(length, ep, timeout)
+        try:
+            data = self._inner.read(length, ep, timeout)
+        except Exception as exc:
+            self._session.log("usb_error", dev=self._label, op="read", asked=length, error=exc_detail(exc))
+            raise
         self._session.log("usb_in", dev=self._label, asked=length, bytes=len(data), head=bytes(data[:12]).hex())
         return data
 
@@ -451,7 +609,11 @@ class GuardedDriver:
         if ep != 0:
             raise GuardRefusal("write on endpoint index %d (the terminal channel) is not used in CT1" % ep)
         self._session.log("usb_out", dev=self._label, bytes=len(data), head=bytes(data[:12]).hex())
-        self._inner.write(data, ep)
+        try:
+            self._inner.write(data, ep)
+        except Exception as exc:
+            self._session.log("usb_error", dev=self._label, op="write", bytes=len(data), error=exc_detail(exc))
+            raise
 
     def vendorRequestOut(self, request, value, index, data=b""):
         name = VENDOR_REQUESTS.get((request, value, index))
@@ -460,7 +622,11 @@ class GuardedDriver:
                                % (request, value, index, len(data)))
         self._session.log("usb_vendor_out", dev=self._label, name=name, request=request,
                           value="0x%04x" % value, index="0x%04x" % index)
-        self._inner.vendorRequestOut(request, value, index, data)
+        try:
+            self._inner.vendorRequestOut(request, value, index, data)
+        except Exception as exc:
+            self._session.log("usb_error", dev=self._label, op="vendor", name=name, error=exc_detail(exc))
+            raise
 
 
 # --------------------------------------------------------------------------

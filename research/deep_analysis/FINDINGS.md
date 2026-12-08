@@ -1145,13 +1145,17 @@ Residual blind spots include pointers saved to globals and reloaded elsewhere, p
 
 ### N2 - movie-format event path
 
-The immediate scan found five instruction sites using `0x2044`/`0x2042`: `movw` at `0x63be4cd8` (`0x2044`) and `0x63be4d06` (`0x2042`) in `SET_MOVIE_FORMAT` (`0x63be4c70`); `0x63be4b70` (`0x2044`) in `0x63be4afc`; and `0x636fd17e`/`0x636fd280` (`0x2044`) in `0x636fcfbc`. No `0x2042` immediate was found outside the movie-format handler by this function-anchored immediate scan. This does not establish that all consumers compare inline constants; an event table may encode IDs as data.
+The immediate scan found five instruction sites using `0x2044`/`0x2042`: `movw` at `0x63be4cd8` (`0x2044`) and `0x63be4d06` (`0x2042`) in `SET_MOVIE_FORMAT` (`0x63be4c70`); `0x63be4b70` (`0x2044`) in `0x63be4afc`; `0x636fd17e` in `0x636fcfbc`; and `0x636fd280` in the separate function `0x636fd238`. No `0x2042` immediate was found outside the movie-format handler by this function-anchored immediate scan. This does not establish that all consumers compare inline constants; an event table may encode IDs as data.
 
 At `0x6396a2dc`, bytes begin `push {r0-r6,lr}; uxtb r5,r0`; the helper reads a halfword at `global+6`, tests a bit selected by the low byte of `r0`, and either exits early or packages the four inputs into a 12-byte stack record (two halfwords and two words) before invoking helpers at `0x635e38c8`, `0x63969488`, `0x6396a2ac`, and the `0x635e38xx` family. This supports an event/message submission wrapper that can filter by event type. Queue put versus direct dispatch and a symbolic API name remain unresolved from this disassembly. Evidence-based call shape is `(u8 event_group, u16 event_id, u32 payload0, u32 payload1)`; confidence medium for widths, low for semantic API label.
 
 For `0x2044`, argument `r3` packs request bytes `[4]`, `[5]`, `[6]`, `[7]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. Argument `r2` packs `[0xd]`, `[0xa]`, `[9]`, `[8]` in that lane order: `sizeh`, `asp`, `fr`, `size`. For `0x2042`, argument `r2` is request byte `[0xe]` zero-extended (the `proxy` field); argument `r3` packs `[0x14]`, `[0x11]`, `[0x10]`, `[0xf]` into lanes `[7:0]`, `[15:8]`, `[23:16]`, `[31:24]`. The names associated with `[0xf]` and `[0x10]` are `proxyfr`/`raw` per the command strings; the packed `[0x11]`/`[0x14]` fields remain unclear. The 2042 path does not reuse the earlier word: it explicitly loads `[0xe]` into `r2` before the call.
 
-Wave 9 records 12 PC-relative references to the `sfmc_enc` array target `0x646d719c`, spaced `0x1b0` apart. This pass established no link from the immediate sites above to that array. The two `0x2044` sites in `0x636fcfbc` need targeted function/table analysis to tell whether they are consumers or unrelated producers.
+Wave 9 records 12 PC-relative references to the `sfmc_enc` array target `0x646d719c`, spaced `0x1b0` apart. This pass established no link from the immediate sites above to that array.
+
+REA follow-up (2026-12-06; exact raw-binary hash recorded in the REA checkpoint): the ARM import has `TMode=0` and no listing at `0x636fcfbc`. A separate Thumb-only diagnostic import decoded it and the adjacent function `0x636fd238`; it is not a valid whole-image model for the camera's mixed ARM/Thumb code. In the decoded function, `0x636fcfbc` is an `INT SYS HS` mode-control routine (strings include `PreVfc`, `vfc_main`, and `Change Mode`). It scans a 16-byte table and, on a matching flagged entry, passes key `0x2044` and a table value to setter thunk `0x63d6cf7e`; the thunk branches through `0x63d6c986`, which subtracts `0x0cc00000`, then branches to `0x63a19a64`. That setter writes the value through the resulting pointer and a shared pointer. The calculated location for key `0x2044` is `0xf3402044`, outside the loaded image. The routine also posts internal message `0xc2` on mode transitions. The separate initializer at `0x636fd238` sets keys `0x204c` and `0x2050` to 1 and key `0x2044` to 0 through the same setter.
+
+These are state-setter paths, not evidence that either function consumes the queued `SET_MOVIE_FORMAT` event. The equal `0x2044` values may be related, but no direct call/data-flow link to event consumer, sensor readout, ExlHelper, front-end geometry, or MPR canvas is established. Relevant Evidence IDs include the ARM producer `ev_15cda28e01862d01d339ae8a7cd605fd7d8da05c826fef6c95c621d6a393c51b`, helper `ev_53da3f2791d64ce4bc3e6a504576aaa99d4ee389a6cacf35e8b818fa123e0941`, Thumb mode routine `ev_da0fdee6cae85b2d8f57bac84fe0d9471e2e64e44250121af8c9fae7a79dfa71`, initializer `ev_f8f0d2319799b6f78ee6175dcd47f422445322655858c3faa0c61050185dc5d9`, and setter `ev_6af350c42eb93d4799c1c2cee55fbde91890bff562ad952b86344394e0201f20`. The complete REA checkpoint is `research/handoffs/open_gate_rea_final_checkpoint_2026-12-06.json` (80 records); focused ARM and Thumb bundles are alongside it.
 
 ### N3 - 5-byte command attribute table
 
@@ -1195,6 +1199,122 @@ id out of a packet (`(byte[3] << 8) | byte[2]`). The main dispatcher `0x63be5850
 consult the attribute table; it goes straight from the `0x63bdf97c` lookup to checker and handler.
 So "disabled" means rejected on the packet-parsed entry path, not globally unreachable. Which
 callers use which path is not established here.
+
+### N4 - command-table checker and format-state latch (REA follow-up, 2026-12-06)
+
+REA found a data row at `0x64739ca0` containing command `0x4000`, setter `0x63be4c70`
+(`SET_MOVIE_FORMAT`), and checker `0x63be6120`. The checker compares the request's `size`, `fr`,
+`asp`, and `sizeh` bytes against stored state. When its second argument is 1 and a checked field
+changed, it calls `0x639254e0(0x4000)` and then `0x639250b4`.
+
+The latch helper writes `0x4000` to bytes at `0x64685c0d` and `0x64685c0e`. In this seeded REA
+profile, the resolved references identify the writer and two data-pointer fields, but no code
+reader. `0x639250b4` copies two 8-byte state records selected by channel/profile checks; its local
+body shows no sensor-geometry or MPR call. The size/sizeh validation uses a sparse 7-by-8 selector
+table. It constrains accepted values and normalizes the default column, but does not map them or
+`asp` to physical image dimensions.
+
+The command-table ID `0x4000` is separate from queued event ID `0x2044`. No bridge was found from
+this checker or latch to the `0x2044` consumer, a sensor readout mode, front-end geometry, or
+`libmpr.so::EncOpen`; this trace therefore does not establish a native 3:2 recording mode. Evidence
+is in the [159-record REA trace bundle](../handoffs/open_gate_rea_queue_trace_2026-12-06.json):
+row `ev_910ec9304a95afcbb59e6a7eb98bae045dba9e645e50664e6de6a5c294c86a3a`, checker
+`ev_59c9e4318df16250eb5fe183f81bb0a0206fdef74dbb8d9e1916c880005768c4`, latch references
+`ev_9d108f01b1c89a6371ef06c9c5dd6a207b5004d2f1072acf942db85f03ae0287`, and selector-table bytes
+`ev_b7132afb65f87d6f6acee86934a2a2b280885869a27fa2f02fdd891a46acc378`.
+
+### N5 - shared per-channel table consumer (REA follow-up, 2026-12-06)
+
+A new Thumb-seeded profile at `0x63925590` let REA decompile the functions that reference the
+checker's per-channel output table. The update chain is:
+
+```text
+SET_MOVIE_FORMAT checker 0x63be6120
+  -> 0x639250b4 selects 8-byte records for channels 0 and 1
+  -> 0x63968cec copies each record to 0x64688cbd + channel*8, if *0x64688cfd == 0
+  -> 0x637be404 reads active 8-byte channel records and checksums/serializes them
+```
+
+The fixed pointer slot at `0x6475902c` contains `0x64688cbd`; REA xrefs from that slot and the
+destination reach `0x637bd660`, `0x637be404`, `0x63968cec`, and related code. The `0x637be404`
+body compacts enabled channel entries, calls `0x63cee6d6` to compute a 16-bit sum/complement, then
+passes the resulting bytes to `0x637c57c4`. It is called from `0x637bd794` behind the
+`0x637be3e0` mode check. `0x637bd794` references the strings
+`N6Camera6Imager18ZitZphDefectBufferE` and `BinLog0_B/E` / `BinLog1_B/E`; these identify an
+imager/defect-buffer logging context, but do not define the 8-byte record fields.
+
+This establishes a shared-data bridge from the changed movie-format checker into an imager-related
+per-channel serialization path. It does not show the values as dimensions, identify a sensor readout
+mode, or reach front-end geometry or MPR. The two latch bytes at `0x64685c0d/e` remain a separate
+unresolved state: current xrefs show their writer and pointer-table entries, with no code reader.
+The command ID `0x4000` and queued event ID `0x2044` remain distinct; no connection between their
+consumers was found.
+
+Evidence is in the [289-record REA latch trace bundle](../handoffs/open_gate_rea_latch_trace_2026-12-06.json):
+checker update `ev_0198d78b0f9b4b8fdb433d788e3c5c05c44fd1633629547b74e6236b2f5d05b8`, copy helper
+`ev_e209c058fc9bf72bc4ee3086aea6acb3e55b7c505b26a0f755b12ba909414234`, serializer consumer
+`ev_2a8e27f63ecb89df4eb3cf7676bf47bceeb9c6f9b7573f76c9299d67ac168aa6`, caller/context
+`ev_597c284d81e0f2f46d4e29fdcaa9871f6b65d71ad295f94a8b4f7f054eb45aaf`, shared-buffer xrefs
+`ev_2631f9b687f9f63b459ef1f8791b9e4f49ddbe6fc3e3a11b98d74e2a38713757`, and pointer-slot xrefs
+`ev_3ce9013bc3450f7d469229c1928d79200307f32839ee74c3979ed1b558720b19`.
+
+### N6 - candidate `0x2044` handler table (REA follow-up, 2026-12-06)
+
+REA's complete initialized-memory search found `0x2044` at `0x637e2398` and `0x64739968`.
+The latter belongs to a 128-byte sequence at `0x64739940` of alternating 32-bit IDs and odd code
+pointers. Adjacent rows include `0x2043 -> 0x63bda7c5`, `0x2044 -> 0x63bda811`,
+`0x2045 -> 0x63bda84d`, and `0x2046 -> 0x63bda899`. The alternating layout and Thumb pointer bits
+make an event-handler table plausible, but the table's owner/dispatcher is not yet identified.
+
+A selected-entry REA profile decompiled `0x63bda810`. If its third argument is zero and the byte at
+`param1 + 0x30 + 0x40` differs from the byte at computed address `0x646944ef`, the function updates
+that byte, copies 9 bytes from `0x646944e7` to its second argument through `0x63ad2a58`, and returns
+9. The callee is a byte-copy routine. The handler contains no geometry or MPR operation. Its loaded
+state block at `0x646944e0` is zero-filled in the file; runtime contents are not established.
+
+Ghidra returned no resolved direct caller for this handler and no xref to the candidate table in
+this profile; the other adjacent pointers were not defined as functions. The data row and pointer
+are observed, while the event-table interpretation and its connection to the `SET_MOVIE_FORMAT`
+producer remain inferences. Thus this is a new consumer candidate, not a completed producer-to-sensor
+chain. No bridge to ExlHelper, sensor readout, front-end geometry, or `libmpr.so::EncOpen` is shown.
+Evidence is in the [330-record REA handler trace bundle](../handoffs/open_gate_rea_2044_handler_trace_2026-12-06.json):
+complete search `ev_7cfc75d6fbc1027674d91a900a3f6eec6b5cb57fdd336348f50f06c5dc9c84af`, table bytes
+`ev_f22a72f8ff9016ccc2c6df10d3f08774aaa2b19e311452ac08c5bfdc3f843dca`, handler dossier
+`ev_86f95a35923de19a52bc92067a4b8105c51ae78538a9727a5c0222e3cd2fcfe8`, pseudocode view
+`ev_8c2aecd6cf05ba2f19821cb07bda7b89ab7cccd2ed8d1cdf3c3f9acc07e9b19d`, table xrefs
+`ev_9197085ed5b5656d5a6e6f55bb68981ab2974fb678b2f30ddfd549fd8d970aea`, and no-caller observation
+`ev_36da2bbb9969f92d9d96b9f8b54a7f0b76859c2ed545f8470387582172e4f8f2`.
+
+
+### N7 — expanded candidate `0x2044` handler registry (REA follow-up, 2026-12-06)
+
+A focused read from `0x647397f8` covers 1,192 bytes: 149 consecutive 8-byte ID/pointer entries.
+IDs increase from `0x2000` through `0x20b2` with 17 gaps; every pointer is odd. The `0x2044`
+row at `0x64739968` points to `0x63bda811` (Thumb entry `0x63bda810`), between
+`0x2043 -> 0x63bda7c5` and `0x2045 -> 0x63bda84d`. The earlier read beginning at `0x64739940`
+was only an interior slice: that address is row `0x203f`, not the registry base.
+
+`SET_MOVIE_FORMAT` (`0x63be4c70`) posts event `0x2044` through `0x6396a2dc`, so the producer ID
+matches this registry row. A complete initialized-memory search found the handler pointer only in
+its row at `0x6473996c`, but found no literal pointer to registry base `0x647397f8` or row address
+`0x64739968`. The selected-entry Ghidra profile has no resolved reference to the registry and no
+direct caller for `0x63bda810`; computed or relative dispatch remains possible. Thus the row and
+handler are directly observed, while runtime dispatch and receipt of the movie-format payload remain
+unproven. The handler compares/updates one byte and copies 9 bytes; it contains no geometry or MPR
+operation. The other `0x2044` search hit at `0x637e2398` is not in a Ghidra procedure and has no
+resolved xref in this profile; its role remains unknown.
+
+The next analysis should use the saved combined Ghidra project read-only and check its mixed-mode
+references for the registry owner/dispatcher. That can establish the event consumer before tracing
+any geometry, ExlHelper, sensor-readout, or MPR path.
+
+Evidence is in the [REA registry trace bundle](../handoffs/open_gate_rea_registry_trace_2026-12-06.json):
+full 149-row bytes `ev_c4b65e5ed63f26028435c049b7effd2ee1a1172986e749e313f009fab43bb2ac`,
+expanded region `ev_087fec99d2bf416d77ceea3f1a998b58206b4c2be9c0b209b641bb11bd0e7e2e`,
+no literal pointer to base `ev_fe9d31023efc042493ffc62636f2718265cd96c9b89ef3721abf2644d5e39171`,
+handler-pointer scan `ev_a49b9c8c32d5bc2b0aca4eba2d9f25737c9746ea77bdb303423267d352c501ee`, and
+no pointer to row address `ev_cf82de21fb8d3de59f4d013ab1a6eee71714f0db82b27f200979a60147963127`.
+The selected-entry decompilation is `ev_8c2aecd6cf05ba2f19821cb07bda7b89ab7cccd2ed8d1cdf3c3f9acc07e9b19d`.
 
 ## Wave 12 — the five gated commands
 
@@ -3244,6 +3364,8 @@ produced. Building a dispatch scanner should begin by producing one.
 | Independent re-derivation of Antigravity's Wave 16 map counts (Q3) | open — still deferred to a third-agent session |
 | Pre-Wave-24 "0 references" negatives | **re-examine before reuse.** Any such conclusion drawn on PIC/MOVW/thunk/accessor channels alone was blind to channel 5 |
 
+(This Wave 24 list is superseded by **Open after Wave 25** below.)
+
 ### R15 — a control must be able to succeed
 
 R1 wants a positive control; R10 wants it on the same addressing channel; R14 wants it capable of
@@ -3251,3 +3373,3834 @@ failing. S6 adds the mirror: **state what a passing control would look like, con
 reading a zero.** Wave 23 validated a virtual-dispatch scanner against a function reached only by
 direct `bl`. The control was impossible, so its failure carried no information — and a real scanner
 was discarded on it.
+
+## Wave 25 — virtual-dispatch scan and the `fileformat` caller
+
+### S0 — startup gates and REA procedure inventory
+
+Branch `deep-analysis`, firmware SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7` (18,449,784 bytes). The seven
+baseline selftests passed before any scan: `structural_map` 9, `litmap` 16, `picmap` 16,
+`picxref` 15, `recscan` 15, `ptrslice` 5, `gotxref` 6. Each script exited 0 and printed
+`SELFTEST PASS`.
+
+The single REA/Ghidra 12.2 session opened the raw image at `0x635c6000` with the required ARM
+`armv7e-m` Thumb settings. `list_procedures` reports 60,770 rows and complete coverage of its
+retained inventory view; its separate discovery-coverage field remains `unknown`
+(`ev_ad72b6c3fdc9bbbbbde3a0ce9f880316c5db9e94d3e284f45381ff74ea6aa89`, source
+`ev_9c0a48f1e6c7b25e76fb15ddfea5c9ae829fe9d46f92b6e4d4d6145bd0c0a846`). REA found and decompiled
+the requested procedures `0x636b12e4`, `0x636b0690`, `0x636b073c`, `0x636b08fc`, `0x63c48f76`,
+`0x6368e6b4`, `0x63c0cddc`, `0x635e3c50` and `0x635e3c6c`. Pseudocode evidence is retained at:
+
+| Procedure | Pseudocode evidence |
+|---|---|
+| `0x636b12e4` | `ev_7094fd42c8e86008d921dbafc3e376f1f624d7c3ae27c4bac7e64d090bf8d497`, `ev_c73ce920097337653880c8cddf4627812e99d9875146c7dca0686d9a5a269e44` |
+| `0x636b0690` / `0x636b073c` / `0x636b08fc` | `ev_c1df407bbd7a50b1195c69f88758f21dba14fbdb1dc3ba6e659bdf15d3510733`, `ev_441cf8fdfda410677d95a0bb0da77b004d47936f53846719e6c92a1103e3fdf1`, `ev_6a1b696a3aa630a218502f21018c481c5d740c569d3b49859e290114cbb1e7fa` |
+| `0x63c48f76` / `0x6368e6b4` / `0x63c0cddc` | `ev_6944e7a3d0b64f99767c6a17537066395c9b39f5fc82eb0a772c514cab463023`, `ev_f62179c1cc03a6b3825d273a7202ea8239cf13929d894de0d7a1d0c5872ce422`, `ev_41d6ce581a8e9459be7cf2d10a46151c8aa79a8bbd65b7378394f1b022eeb06f` |
+| `0x635e3c50` / `0x635e3c6c` | `ev_bbb0dd274506372386274b5683352eb7e85a007096a6febf9e82a44a9a8089cf`, `ev_09281fe4aa657ef10114c64b0da51695856b87c362352f7a629df2343cfe2ac3` |
+
+REA lists `0x636b073c` as a caller of `0x636b0690` (`ev_4d4295c6cb4b79b45d6d968af704591265ee4fc973ad661efa701c6fd8c881c3`). The four Wave 24 ctor-chain addresses, including `0x63651ca0`, remain absent from this fresh seeded inventory; no address-variant retry was made. Use raw bytes and the existing Capstone maps for those addresses.
+
+### S1 — hand-verified R15 controls (recorded before scanner work)
+
+The following are function/site pairs, with the register flow and slot offset stated explicitly.
+REA instruction evidence and raw-byte evidence are both recorded. File offsets use
+`VA - 0x635c6000`.
+
+| Function VA | Site VA | Instructions and register flow | Object origin | Slot offset | REA evidence |
+|---|---|---|---|---:|---|
+| `0x635e3c50` | `0x635e3c60` | `0x3c58 ldr r3,[r3,r2]`; `0x3c5a ldr r3,[r3,#0x14]`; `0x3c5c ldr.w r3,[r3,#0x308]`; `0x3c60 blx r3` | `r3` is loaded from `*(GOT+0x6964)`; the intermediate vptr is at root object `+0x14` | `0x308` | REA instructions `ev_6005067996319f4740a9aec665c15bf4f817f6bd59d7fe0c067501e14d71b977`; pseudocode `ev_bbb0dd274506372386274b5683352eb7e85a007096a6febf9e82a44a9a8089cf`; code bytes `ev_4a8eecbe2272d7d1fa2887e420565b0e0ea6a6ad9791dd03b53ab2d1a4f762ce`; pool bytes `ev_6c69ac1ec4ba6ccd272b017c2237f4d59e5ec26abe174abe9d15525d7453d790` |
+| `0x635e3c6c` | `0x635e3c7c` | `0x3c74 ldr r3,[r3,r2]`; `0x3c76 ldr r3,[r3,#0x14]`; `0x3c78 ldr.w r3,[r3,#0x30c]`; `0x3c7c blx r3` | Same GOT-derived root and `+0x14` vptr path as the preceding wrapper | `0x30c` | REA instructions `ev_2a431d4839dde249114e1cab551f62567393b26d0996caf1734715e094289736`; pseudocode `ev_09281fe4aa657ef10114c64b0da51695856b87c362352f7a629df2343cfe2ac3`; code bytes `ev_7b1309a779e37affe24138acbcc2f9333e2878e4fd5daeeba55bbc8026f6fd90`; pool bytes `ev_ea8d4c5dfc409da2afc8241d618f4aa0b7b863c3c028ee980609e764c823963d` |
+| `0x635f7344` | `0x635f7358` | `0x7354 ldr r3,[r0]`; `0x7356 ldr r3,[r3]`; `0x7358 blx r3` | `r0 = FUN_636026b8(*(param_1+4))`, confirmed in pseudocode | `0x0` | REA instructions `ev_e70a476b917491a82bd0ab7ef8c0df7abb5c2485377d7990119cd4d5d4eebecf`; pseudocode `ev_f9f151cb1a3ba4f0aab9308273a2cf550e177d5e1e779d242b46019854a50026`; code bytes `ev_da322de09ad93699f554ab55c09f658bea6f7e57e515b693b1cda839c8b129d4` |
+| `0x63690584` | `0x6369071e` | `0x071a ldr r3,[r5]`; `0x071c ldr r3,[r3,#8]`; `0x071e blx r3` | `r5` is the object pointer `piVar7`, loaded from the iterator result in this function | `0x8` | REA instructions `ev_23614b101e6665879925aaf8cb2a0440c7fde0392421bf038001a837b8f6d8cd`; pseudocode `ev_97bbd035ae091e18326b89d005c2088ea3181b58e1e7f2728c3e4e0568e4a28d`; bytes `ev_168a80bc92e2676f30a029df8ff5690ebf7ad3eeafb4a8b3225e92ce695f78cc` |
+
+The slot-zero case is not a single-dereference callback: at `0x635f7354` the first load fetches
+the object's vptr, the second fetches slot 0, and only then does `blx` occur. The comparison case
+in the same audited function at `0x63690642` is `ldr.w r3,[r9,#-0x68]; blx r3`, a single loaded
+function pointer with no preceding object-to-vptr load (REA `ev_23614b101e6665879925aaf8cb2a0440c7fde0392421bf038001a837b8f6d8cd`; raw bytes
+`ev_284c35df03e6be873191a2e35fb669ddf68463e97c5fd933f105f78b502144dc`).
+
+For the `0x635e3c50/0x635e3c6c` wrappers, the literal pool resolves the base to GOT `0x647538b4`
+and offset `0x6964`, so the slot address is `0x6475a218`; raw bytes there hold `0x635c6000`
+(`ev_a1c1c0fe715901bef5f1c3ca12c65fc5cfdf3809037994b0ede9af9c0324487e`). The word at root
+`+0x14` is `0x635c60b4` (`ev_7f770f1fe7f100b984dfa4334c3998da24151dc950d0307c7132cf41fa8ee302`). The code
+slot at `0x635c63bc` is zero in the raw image (`ev_ae5ea79899db101aab365d8bc4f6fff2837f4e576c41480f298e6d7e0cf6a0c9`), so these two sites
+validate the scanner's two-level, nonzero-slot shape; they do not establish that this slot is
+populated or reached at runtime. The class/type for this root is unknown.
+
+These controls satisfy the Wave 25.1 gate: real indirect vtable-style sites at nonzero slots,
+slot zero with an explicit two-dereference path, and the `+0x14` embedded-vptr offset case. The
+single-load callback is retained as a negative discriminator. **No scanner work begins before
+this section.**
+
+
+### S2 — `vdispatch.py`: R15 controls pass
+
+`research/deep_analysis/scripts/vdispatch.py` uses `picxref.BASE`, `load`, and `md_thumb`, then
+iterates `functions.json` extents through `trace_cfg_lite` spans with `--cap 0x10000`. Its state
+model distinguishes object pointers, loaded vptrs, and loaded slots; it tracks embedded/sub-object
+offsets and stack spills. The instruction order is the Wave 14 order: record a call from PRE-state,
+compute bindings from PRE-state, invalidate all written registers plus caller-saved registers on
+`bl`/`blx`, then apply the new bindings.
+
+The seven `selftest` gates passed: (1) function `0x635e3c50`, site `0x635e3c60`, slot `+0x308`;
+(2) `0x635e3c6c`, site `0x635e3c7c`, slot `+0x30c`; (3) function `0x635f7344`, site
+`0x635f7358`, double-dereference slot zero; (4) the embedded vptr at object `+0x14`; (5) direct
+`bl` site `0x635f734c` is not emitted; (6) impossible slot `+0x7fc` has no control hit; (7) the
+single-dereference callback at `0x63690646` is not slot zero. This is the positive-control gate
+that Wave 23 lacked.
+
+`find-slot 8 --limit 50000` reports **1,305** sites. The full anchored scan reports **12,933**
+virtual-dispatch-shaped sites across **112,059** `functions.json` entries. The output is a static
+shape inventory, not proof of runtime object identity or reachability. `trace_cfg_lite` spans are
+visited in sorted address order with one symbolic register state; the scanner does not join
+path-specific states at CFG merges. Treat ambiguous joins as possible false positives or negatives.
+
+### S3 — slot 2 caller and `msg` provenance remain open
+
+An anchored Capstone pass found **87** `#0x6b0` operand uses in **61** functions. The constructor
+path is byte-verified in the REA session: in `0x636519ec`, `0x63651a6c` (`file offset 0x8ba6c`)
+forms `r3 = r4 + 0x6b0`, then passes it in `r0` to direct `bl 0x63651850` at `0x63651a8a`.
+The separate site at `0x63651af6` loads a receiver from `[r4+0x30]`, then does
+`ldr r3,[r0] ; ldr r3,[r3,#0x20] ; blx r3`; `r1` contains `composite+0x6b0`. That is a
+slot-`+0x20` dispatch on the `[r4+0x30]` receiver with the timing sub-object passed as an argument,
+not a slot-`+8` dispatch on the timing object. REA raw bytes for `0x63651a66..0x63651b06` are
+`ev_3d6c5b9b0677bca129e6e2f1a4e785c3edc4161ab4de46d8abc0fc3c211bee6a`. The GOT query confirms
+`GOT+0x556c = 0x64758e20` is loaded at `0x6365169e` and `0x63651a00`, each yielding
+`0x646a6260`; `gotxref slot 0x64758e20` returned those two loaders.
+
+No `find-slot 8` row has `sub=0x6b0`. In particular, the two verified `#0x6b0` constructor
+uses do not produce a virtual slot-`+8` call in their containing functions. This narrows the search
+but does not rule out a caller that receives the sub-object pointer as its entry argument.
+
+The `functions.json` call map has two direct calls to `0x636b0690`: `0x636b073c:0x636b087c` and
+`0x636b1ca4:0x636b1cfa`. REA's `procedure_callers` result lists `0x636b073c` only
+(`ev_4d4295c6cb4b79b45d6d968af704591265ee4fc973ad661efa701c6fd8c881c3`); the second caller is
+retained as Capstone-only. `0x636b1ca4` is tagged in `functions.json` as a method in table
+`0x646a8648`, and `vdispatch about-func` finds no indirect dispatch in it. The REA-decompiled
+`0x636b073c` calls `0x63c645de` with `auStack_28`, then passes that local record to `0x636b0690`;
+`0x636b08fc` reaches that path through `0x636b073c`. `0x636b0690` reads its local parameter's
+words 0 and 2; this `execute_start` path does not identify the separate `sfmc_enc_timing_setup`
+producer (REA pseudocode: `0x636b0690`
+`ev_2cc251ed74f432b7a1b3234fb6a671c12d7b2665a2bb2c344891abe0513d5de1`, `0x636b073c`
+`ev_c29f713fc50f5737de0ca928d923552e3ff8c6d7371df4c58017a8cb0f08d906`, `0x636b08fc`
+`ev_757e7a9872d16dcaff103755f138b18f06ea2cb211a2775f4cb6f2cb5d242068`, and `0x63c645de`
+`ev_6d181494b830c25fe2a7c7e15b8cca9f337295314f7a19838b1b9b8d404c9743`).
+
+REA pseudocode for `0x636b12e4` identifies `msg+0x4` as the pointer to its nested parameter record
+and reads the one-byte `fileformat` at `msg+0x14` (`ev_69ac9ea38eed8567418b2902b6a0f71af4e31e37965cff371ac841a4620f731a`). The reads are
+independently byte-checked: `0x636b132a` (`file offset 0xeb32a`) is `ldr.w r4,[sb,#4]`
+(REA bytes `ev_f35556a3d75a6736d2a45e4d95154404626afb6b9c0856410626c472648ebcb0`);
+`0x636b1428` (`file offset 0xeb428`) is `ldrb.w r3,[sb,#0x14]` (REA bytes
+`ev_11a16c64170526f201ce6298e450995fc17d5b55e9f1591118b919b1f3fd5984`). The vtable word at
+`0x646a8650` (`file offset 0x10e2650`) is `0x636b12e5`, the Thumb pointer to the method
+(REA bytes `ev_4c5c44ff9d130f031d20cfca933f68cdadf9bae060441ef1d39de0dc5f3fe410`).
+
+`procedure_callers(0x636b12e4)` returns no direct callers (`ev_d37acfff7403eac95a8d374d46c70e0f33ff3ff49538eb6e6b6a3eb25e9b9db2`). `ptrslice.py slice` at
+`0x636b132a` with offset `+4` and at `0x636b1428` with offset `+0x14` both terminate as
+`vtable_entry`, owner `N8sfmc_enc15sfmc_enc_timingE`, table `0x646a8648`, with no caller chain.
+`gotxref resolves 0x636b12e4` finds the vtable word at `0x646a8650` but no GOT loader. The current
+evidence therefore does **not** identify who writes either field. No queue boundary (`0x635e3858`,
+`0x6392651c`, LiroSeq, or UIPC) is established by this slice; provenance stops at the virtual
+method entry. The prior Wave 24 branch analysis still shows code paths for `fileformat == 6`
+(`st=5`, XAVC_MXF_L) and `fileformat == 0xf` (`st=14`, HEVC_MP4), but whether either value is
+ever populated on the A7 III movie path remains **undetermined**.
+
+### S4 — Channel 5 re-audit
+
+`gotxref.py resolves` tests pointer words that are consumed through the identified PIC/GOT slot
+channel. A zero here means no matching word/loader through that channel; it is not a general xref
+result. REA xrefs and raw bytes are kept alongside each query.
+
+| Target | Channel 5 result | REA/raw cross-check |
+|---|---|---|
+| `0x646d719c` (`sm_output_` array) and `0x646d7194` | `resolves 0x646d719c`: 0 words; `slot 0x646d719c`: 0 loaders. `resolves 0x63ecc350` finds `0x646d7194`, 0 loaders. | REA xrefs to `0x646d719c` include `0x636966ba` (`ev_790a113be4d1e51ebdef1a9fa0f4b369485a236d4f628566a968230d26908d6a`). Bytes at `0x646d7194` show `0x63ecc350`, `0x646d7020`, then first array entry `0x63c4d039` (`ev_0b868648595052e073e301e203b88b12e38bf1ef1aff7454badaa73ff143a5e2`). Existing PIC-channel references remain; Channel 5 adds no GOT loader. |
+| `recording_stop_command`, `_comp_v`, `_comp_a` metadata | Resolving pointees `0x63ebb595`, `0x63ebbb86`, `0x63ebbb9c` finds metadata slots `0x646d6cec`/`0x646d6fb0`/`0x646da7c4`, `0x646d7004`, and `0x646d7008`, respectively; all have 0 GOT loaders. | REA xrefs to the three strings return those metadata locations (`ev_6e75e04e65ca068b550008e6cc2e2b14c4e126d2d15a377d3e9e4ad19ff560b3`, `ev_f4f526eb253f255c712f7d48da25d5b696d45b76f48517fca8d6cde70194ca0c`, `ev_36f7ffba24f33cb24310695f27ee62739870a694437e2c70868346f9186625c6`). Raw words at `0x646d6cec`, `0x646d7004`, `0x646d7008` are the corresponding string VAs (`ev_d7e4f79dae4fe8f27ec78d879375738c2ef17838d8c3a346653fd1364b1bdcbd`). Static metadata pointers exist; no GOT loader was found. |
+| ExlHelper aspect strings | `resolves` of `0x63ef3d33`, `0x63ef3d5d`, `0x63ef3da6`, `0x63ef3dcc`: 0 pointer words. | REA string search lists the `ExlHelper` strings at `0x63ef3d01`, `0x63ef3d33`, `0x63ef3d5d`, `0x63ef3da6`, `0x63ef3dcc` (`ev_b16a23aa3d9b1fd3ca3b2b508e8b3bedb85bfebb7400e821d697acf323e392b7`). Exact xrefs are empty for `0x63ef3d33`; other three checked strings have xrefs at `0x637808d0`, `0x63780930`, `0x63780a4e` (`ev_eaa54f172907da6146b3c6fe609e060d7e8521da1c5c733180d82afbdaace951`, `ev_3988d8e5e79a146dd77216a279b1a3dac92147f9cf2aca814cd824b54e498515`, `ev_3c1f2780e839d566ae11cb7a8d72f1f89c4c111283bd25bb13ba1e3b17f9b804`, `ev_63dc5aabeeb8fdf6608f1af28805f0bd388dfd0bafe0b19148e114c6a25d26eb`). No string-table base/reader is resolved by Channel 5. |
+| `config_start_param_avc` `0x63e34054`; `create_ch` `0x63e389d8` | `resolves` returns 0 pointer words for each; `slot` at each table VA returns 0 GOT loaders. | REA exact xrefs show 13 use sites for `0x63e34054` (`ev_4697b0f1a94cc941fb35153e27d4be955988000fae8f00cf9f42fb9dc83f0cc8`) and 3 for `0x63e389d8` (`ev_7473b1b7c4f2e5edc6b04ff9cbf0ddb1412773722eb331eb5b1a25aaf7d96024`). REA bytes at `0x63e34054` and `0x63e389d8` are `ev_2f35edc85e8e20e4971f9f7df88cf473cf887a399698c0c061ddbe7bf67118c5` and `ev_c32e12feab708f6ae39d37a546ae8c3dcd5e27632d40d98155dac1c46498d322`. These targets are used through other addressing forms; zero GOT results are not no-reference results. |
+
+The Channel 5 re-audit found no new GOT loader for the requested negatives. It also confirms why the
+channel has to be interpreted narrowly: the event array, recording-stop metadata, and two encoder
+tables have other exact xrefs or stored pointers that a `gotxref` zero alone cannot remove.
+
+### Open after Wave 25
+
+| Item | State |
+|---|---|
+| Caller that dispatches slot `+8` on `composite+0x6b0`; writers of `msg+0x4` and `msg+0x14` | **OPEN** — vdispatch has no such exact sub-object hit; `ptrslice` terminates at the `sfmc_enc_timing` vtable entry. No queue boundary or heap-table producer is yet proven. |
+| Whether `fileformat == 6` or `0xf` is populated on the A7 III movie path | **UNDETERMINED** — the handler has code paths for both values, but the writer is not identified. |
+| `vdispatch.py` R15 controls and CLI | **CLOSED** — 7/7 selftest gates pass; raw-byte/REA controls are recorded in S1. |
+| Channel 5 re-audit of `0x646d719c`, recording-stop metadata, ExlHelper strings, AVC/create_ch tables | **CLOSED** — zero GOT loaders on the queried values; direct xrefs and static metadata are recorded above. |
+| Composite allocation site above `0x63651ca0` | OPEN — not traced. |
+| Slot 3 target `0x636af7d0` | OPEN — still unnamed and not disassembled by design (R12). |
+| Independent re-derivation of Antigravity Wave 16 map counts (Q3) | OPEN — still deferred. |
+
+## Wave 25 audit — one control withdrawn, one defect fixed, the message named
+
+Run by an independent Claude session on 2026-12-03 against the same image
+(SHA-256 `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, 18,449,784 bytes),
+re-deriving Wave 25's byte claims with its own Capstone pass rather than reusing `vdispatch.py`
+or the REA evidence IDs.
+
+**Wave 25's reported data is accurate.** Every byte and instruction claim in S1 and S3 reproduced
+exactly: the `0x635e3c58`/`0x635e3c74` chains and their `+0x308`/`+0x30c` slots, `0x635f7354/56/58`,
+`0x636b132a` = `ldr.w r4,[sb,#4]`, `0x636b1428` = `ldrb.w r3,[sb,#0x14]`, `0x646a8650` = `0x636b12e5`,
+GOT `0x6475a218` = `0x635c6000`, root `+0x14` = `0x635c60b4`, and `0x635c63bc` = 0. `selftest`
+reproduced 7/7. `functions.json` was also checked as a denominator: 112,059 rows, 112,059 distinct
+VAs, no overlapping extents, all inside the `0x10000` cap — the 12,933 figure is not inflated by
+duplicate or nested entries.
+
+### A1 — the `0x635e3c50`/`0x635e3c6c` controls are withdrawn as R15 positives
+
+The GOT-rooted chain resolves into the **LIRO image header**, not an object. At `0x635c6000` the
+first word is `0xea00000a` (the ARM boot branch) and the second is `0x4c49524f` — `"ORIL"`. The
+"vptr" at root `+0x14` (`0x635c60b4`) is the sixth word of that header, and the slot read at
+`0x635c63bc` is zero. A root whose word 0 is a branch instruction is not a C++ object.
+
+Wave 25 stated this correctly in prose — *"they do not establish that this slot is populated or
+reached at runtime. The class/type for this root is unknown"* — and then recorded
+**CLOSED — 7/7 selftest gates pass** in "Open after Wave 25". Both cannot stand. R15 was written
+because Wave 23 discarded a working scanner on a control that could not succeed; this is the mirror
+failure, a control that *passes* on a shape that is not a dispatch. It gates instruction-pattern
+recognition, which is all a static shape inventory strictly requires, but it is not an R15 positive.
+
+Gates 1, 2 and 4 are relabelled in `vdispatch.py` as **shape gates**. Gate 3 (`0x635f7344`, object
+from `bl 0x636026b8`, double-dereference slot 0) is a real R15 positive with an unresolved target
+and keeps that label.
+
+**S6 addendum.** S6 says to state what a passing control would look like. A1 adds: state what the
+control's root *is*. A control whose root address is never printed cannot be audited, and both of
+these would have been caught by printing one word.
+
+### A2 — a real defect in `vdispatch.py`, fixed, with no observable effect on this image
+
+The POP/LDMIA handler assigned a single `new_sym` inside the loop over restored registers, so only
+the **last** popped register with a tracked value kept its symbol; the rest were dropped after step
+(3) invalidated them. An object pointer spilled across a call and popped back into a lower-numbered
+register lost tracking. The failure direction is false negatives only, never false positives.
+
+Fixed by accumulating `reload_syms` and applying every entry at step (4).
+
+**The fix changes nothing in this image.** Full anchored scans before and after, compared row by row
+on `(function, site, slot_off, sub_off, object_origin)`:
+
+| | rows | new | lost |
+|---|---:|---:|---:|
+| pre-fix (`318cf36`) | 12,933 | — | — |
+| post-fix | 12,933 | 0 | 0 |
+
+So 12,933 is exact with respect to this defect, not merely a floor. **No selftest gate was added for
+the fix**: no site in the image exercises the multi-register reload path into a later dispatch, so a
+control for it cannot succeed, and R15 forbids inventing one. The defect is recorded as a latent
+correctness fix — worth landing before anyone cites a `0 sites` negative from this tool, which is
+exactly what R14/R15 exist to protect.
+
+### A3 — a class-confirmed R15 positive, from the histogram Wave 25 printed and dropped
+
+`cmd_scan`'s slot histogram is stronger evidence that the scanner works than any of the hand
+controls, and S2 did not use it. Slot offsets concentrate at `0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18,
+0x1c, 0x20, 0x24, 0x28 …`, 4-aligned and decaying monotonically — the distribution of real vtable
+dispatch. A matcher firing on noise would not produce it.
+
+The one bucket that breaks that shape, **slot `+0x904` with 823 sites**, is not a false positive:
+
+- every row's object is `r0@entry` (or a traced return value) in functions tagged
+  `N3VDF17SubsystemAccessorE`, `N3VDF21SubsystemExportIfImplE`, `N3VDF14SystemCmdDebugE`;
+- `VDF::SubsystemAccessor`'s vtable is `0x646b57b0` and holds **825** methods, so `+0x904`
+  is slot 577, inside the table;
+- **all 825 slots are populated** with odd (Thumb) pointers into the code range in the raw image;
+- `0x646b57b0 + 0x904` = `0x646b60b4` = `0x63cbbb2b` → `0x63cbbb2a`, also tagged
+  `N3VDF17SubsystemAccessorE`, 4 bytes long: `adds r0,#4 ; bx lr`.
+
+So slot 577 is a trivial `this+4` sub-object accessor, which is why 823 wrapper methods open with
+`ldr r3,[r0] ; ldr.w r3,[r3,#0x904] ; blx r3` and then work at `+0x1a00` off the result.
+
+Both ends are RTTI-named, the slot is populated, and the target resolves — this is a strictly
+stronger positive control than anything in S1, and it is now selftest **gate 8**
+(`0x6374b6c4`, site `0x6374b6ce`, slot `+0x904`, `sub=0`). `vdispatch.py` selftest is **8 gates, PASS**.
+
+### A4 — the `stream_type` enum, independently double-sourced
+
+Wave 22 decoded the mapper's output enum from one printer (`0x639fd398`). There is a **second,
+independent printer** at `0x639fda4c` (`cmp r0,#0x10 ; tbb [pc,r0]`, table at `0x639fda54`). Both
+were decoded from their `tbb` tables and the PIC string stubs by
+`scripts/enumtab.py` (**9 gates, PASS**), and they are **identical on values 0..15**. They are not
+identical beyond that, and the difference is informative rather than a decode error: printer B's
+range ends at 15 and its value **16 is the `UNKNOWN` terminator**, while printer A continues through
+21 and terminates at 22. So printer B knows only the first sixteen stream types — the streaming and
+proxy variants are outside its set.
+
+| st | name | st | name |
+|---:|---|---:|---|
+| 0 | `MP4` | 9 | `MPEG2_IMX` |
+| 1 | `AVCHD` | 10 | `DVCAM_MXF` |
+| 2 | `MPEG2` | 11 | `MPEG4_SSTP` |
+| 3 | `DV` | 12 | `DNXHD_MXF` |
+| 4 | `XAVCS_MP4` | 13 | `PRO_RES_QT` |
+| **5** | **`XAVC_MXF_L`** | **14** | **`HEVC_MP4`** |
+| 6 | `MPEG2_HD422_MXF` | 15 | `MPEG2_HD_MP4` |
+| 7 | `MPEG2_HD420_MXF` | 16–21 | streaming / proxy variants |
+| 8 | `XAVC_MXF_I` | 22 | `UNKNOWN` (printer A); printer B terminates at 16 |
+
+This **confirms Wave 24's labels**: `st=5` is `XAVC_MXF_L` and `st=14` is `HEVC_MP4`. It also fixes a
+reading trap in the Wave 25 prose: `fileformat == 6` and `fileformat == 0xf` are **inputs** to the
+mapper, in a different and wider enum; 6 and 0xf are *not* `XAVC_MXF_L` and `HEVC_MP4` in the table
+above (those are 5 and 14). Writing "`fileformat == 6` (`st=5`, XAVC_MXF_L)" invites that collapse.
+Keep the two enums named apart: **`fileformat`** (input, `PRM_AVSC_CMD+0x14`) and **`stream_type`**
+(output, the table above).
+
+### A5 — the message is named: `McIf::PRM_AVSC_CMD`
+
+The object whose `+0x14` byte is the `fileformat` has a name. `0x6368b7f4` carries the signature
+string at `0x63ec9dda`:
+
+```
+void sfmc_enc::sfmc_enc_codec_video::open(const McIf::PRM_AVSC_CMD&,
+    const DataflowInfra_StdYc::PIN_YC_IMAGE_SIZE_INFO&,
+    DataflowInfra_StdYc::PIN_YC_CAPTURE_GAMMA,
+    DataflowInfra_StdYc::PIN_YC_COLORIMETRY)
+```
+
+with `0x63eb908d` = `'enc/sfmc_enc_codec_video.cpp'` and `0x63eb90c5` =
+`'[CODEC V   ]unsupported stream type'` on the mapper itself. `'McIf::PRM_AVSC_CMD'` is at
+`0x63ec8e83`. So **`msg` is a `McIf::PRM_AVSC_CMD`**, an AV-stream-codec command parameter block
+crossing the `McIf` command interface — a named boundary, where Wave 25 recorded "no queue boundary
+is established".
+
+Two cautions, both checked:
+
+- `McIf` is **not** the mapped `av_command_table` channel. `AVSC` appears nowhere in
+  `av_command_names.json`, `av_command_strings.json`, `av_command_attrs.json` or
+  `av_command_map.json`. The waves 11–12 command map does not cover this path.
+- Only four `McIf::` type names exist in the image (`PRM_AVSC_CMD`, `PRM_ENC_SET_QOS_PARAM`,
+  `RESULT`, `SA_USECASE`), and `0x63ec8e83`/`0x63ec8e89` have **no** PIC or literal references —
+  they are RTTI/signature text, not a runtime registry to walk.
+
+### A6 — the two consumers are one route, not two
+
+Wave 22 treated `0x63689420` (reached from `0x6368b7f4`) as a second, non-virtual consumer of the
+`fileformat` byte, and hoped it offered a call-graph route that `0x636b12e4` lacks. It does not.
+From `functions.json`'s caller map:
+
+```
+0x636b12e4 (vtable 0x646a8648, 0 callers) -> 0x63c641da -> 0x63c4724c -> 0x6368b7f4 -> 0x63689420
+0x636b1ca4 (vtable 0x646a8648, 0 callers) -> 0x63c6458c -> 0x63c641da -> (same tail)
+```
+
+The "other" consumer sits **below the same virtual entry**. Both entry points are methods of
+`0x646a8648` and both have zero static callers, so there is one provenance question, not two, and no
+call-graph route into it. This retires the Wave 22 S5 hope explicitly.
+
+### A7 — a producer candidate on the settings side, and why it is not yet an answer
+
+`'LiroSequencerMovieFileFormat : %d'` (`0x63f0e263`, PIC-referenced only from `0x638dbbda`) sits in
+`'init_cam_SetCamParam_Common.cpp'` (`0x63f0e243`), inside function **`0x638db9bc`** (574 bytes,
+single caller `0x638da4dc`). It is the app→cam movie-file-format converter:
+
+```
+0x638db9c0  subs r3, r1, #2        ; r1 = app movie file format
+0x638db9c6  cmp  r3, #0xc
+0x638db9c8  bhi.w 0x638dbbd0       ; -> the LiroSequencerMovieFileFormat log + assert (line 0x172)
+0x638db9cc  tbh  [pc, r3, lsl #1]  ; table at 0x638db9d0, 13 arms
+```
+
+Decoded table (index = input − 2, via `enumtab.py decode 0x638db9cc --kind tbh --count 0xc --bias 2`),
+writing a 4-byte record through `r5`:
+
+| app input | arm | meaning |
+|---:|---|---|
+| 2, 3, 4, 7, 9, 10, 11 | `0x638dba3a`, `0x638db9ea`, `0x638dba5c`, `0x638dbb00`, `0x638dbb1c`, `0x638dbb9a`, `0x638dbbb4` | real conversion arms |
+| **5, 6, 8** | `0x638dbbd0` | **the invalid/default path** — logs and asserts |
+| 12, 13, 14 | `0x638dbbf6` | function epilogue; no-op |
+
+It is tempting to read "input 6 falls to the invalid path" as the answer. **It is not, yet.** This is
+the *app movie file format* enum, bounded 2..14, and it writes `[r5+0..3]` — not a byte at `+0x14`.
+The `fileformat` value space observed at the consumer (`0x636b12e4` tests 1, 2, 4, 5, 6, 7, 8, 0xf,
+0x11, 0x12, 0x30, and Wave 22 names 48/49 arms) runs past 0x31 and therefore **cannot be the same
+enum**. Treat A7 as a lead whose precondition is explicit:
+
+> Before the 5/6/8 rejection is evidence about `fileformat`, show that `0x638db9bc`'s output record
+> feeds `PRM_AVSC_CMD+0x14`, or find the conversion between the two enums. Until then the overlap at
+> the value 6 is a coincidence of numbering.
+
+### Open after the Wave 25 audit
+
+| Item | State |
+|---|---|
+| `vdispatch.py` R15 controls | **re-opened, then closed differently** — A1 withdraws gates 1/2/4 to shape gates; A3 adds a class-confirmed positive with a resolved target. 8 gates, PASS |
+| POP/LDMIA multi-register reload defect | **CLOSED** — fixed; 0 rows changed, so prior counts stand (A2) |
+| `stream_type` enum names | **CLOSED** — double-sourced from two independent printers (A4) |
+| Identity of the `msg` type | **CLOSED** — `McIf::PRM_AVSC_CMD`; not covered by the waves 11–12 `av_command_table` (A5) |
+| A second, non-virtual route to the `fileformat` byte | **CLOSED NEGATIVE** — there is none; both consumers are below `0x646a8648` (A6) |
+| Writer of `PRM_AVSC_CMD+0x14`; whether `fileformat` 6 or `0xf` is populated | **OPEN, but redirected.** Not answerable statically on this image (A6, A8). A9 finds the value retained at `this+0x1f4` on an object with a static vtable, so the next step is a read-only camera read: `handoffs/codex-kickoff-wave28-fileformat-live-read.txt`. The remaining static leads (composite allocation above `0x63651ca0`, the `McIf` producer) are deprioritised |
+| Relationship between the app movie-file-format enum (2..14) and `fileformat` (to 0x31) | **OPEN — new.** Settling it would make A7 decisive either way |
+
+### Tooling added by this audit
+
+`scripts/enumtab.py` — **9 gates, PASS**. Decodes Thumb-2 `tbb`/`tbh` jump tables and names each arm
+when it is an `ldr r0,[pc,#d] ; add r0,pc ; bx lr` string stub, so an arm with no name is
+distinguishable from an arm naming something. It carries the three tables this audit relied on as
+named constants (`STREAM_TYPE_A`, `STREAM_TYPE_B`, `APP_MOVIE_FMT`) and an R14 negative control: a
+table address shifted by `0x40` must not reproduce the enum.
+
+One gate failed on first run and corrected a claim drafted for A4 — "the two printers agree on every
+shared value", eyeballed from two printed lists, was false at value 16. The gate is the only reason
+it did not ship. Recorded here because it is the same failure mode A1 describes: a result read off a
+listing without a control.
+
+### A8 — what the 6/`0xf` question is still for
+
+Wave 20 opened this line to decide whether the dormant `High 4:2:2` / 10-bit AVC rows `[43..65]`
+and the HEVC table were live A7 III paths or shared-platform entries (see the Wave 20 entry at the
+`st=5`/`st=14` reachability item). **That motivation is now obsolete**, and the next agent should not
+re-derive it: `docs/06-real-10bit.md` settled 10-bit independently and on camera on 2026-12-01.
+Tests 19–24 were built and run; the verdict is that the A7 III's YC/producer buffers are 8-bit
+(`FUN_63d42b14` sizes the uncompressed case at exactly `w*h*2`), the encoder input depth field
+(`McAvcYcData + 0x36`) is never written, and the 10-bit levers that exist are disconnected from the
+encoder by the 8-bit buffer. 10-bit is architectural, not a flag.
+
+Note also that `docs/04-status-next.md` (2026-11-27) still lists "one cheap test would make it
+definitive" for 10-bit. That line predates `docs/06` and tests 19–24 and is stale; doc 06 is the
+authority.
+
+So the `fileformat` 6/`0xf` question no longer decides anything about bit depth. What remains of it:
+
+| value | maps to | what reachability would actually mean |
+|---:|---|---|
+| 6 | `st=5` `XAVC_MXF_L` | an **MXF container** with XAVC Long — a container/wrapper path, not a depth change |
+| `0xf` | `st=14` `HEVC_MP4` | **HEVC encoding** on this body — gated by the separate codec blob `vcd_firmware.bin`, which is outside `av-cam.bin` and has not been examined |
+
+Both are worth knowing, neither is worth another five waves of pointer slicing. Whoever picks this
+up should decide the value on those terms first. If it is still wanted, the two routes are:
+
+1. **Static, bounded:** the composite allocation above `0x63651ca0` (already on the open list), or
+   the `McIf` command producer now that the type is named (A5).
+2. **Empirical, decisive:** the `dump` step already reports "the live encoder pin parameter table",
+   and the kit has read live encoder state before (`m3og.c` notes AVC row `0x63e341e4` "seen live").
+   Extending `dump` to also print the live `PRM_AVSC_CMD` bytes during a movie record would read the
+   `fileformat` value directly instead of inferring it. That is a read-only change to a read-only
+   step, and it answers the question positively rather than by non-exclusion — which no amount of
+   static work on this image can do, because the message is built in RAM at mode-init.
+
+### A9 — the `fileformat` byte is retained at `this+0x1f4`, which makes a live read possible
+
+The reason five waves could not reach the writer is that `fileformat` is an argument, and an argument
+is transient. But `0x636b12e4` does not only read it — it **keeps a copy**:
+
+```
+0x636b12e4  push.w {r4,r5,r6,r7,r8,sb,sl,fp,lr}
+0x636b12ea  mov    r5, r0        ; r5 = this  (the sfmc_enc_timing object, vptr 0x646a8648)
+0x636b12ec  mov    sb, r1        ; sb = arg2  (the McIf::PRM_AVSC_CMD message)
+...
+0x636b166c  ldrb.w r0, [sb,#0x14]   ; the fileformat byte
+0x636b1670  str.w  r0, [r5,#0x1f4]  ; retained, zero-extended, as a WORD in the object
+```
+
+So the live value survives the call at a **fixed offset in an object whose vtable address
+(`0x646a8648`) is static**. The thirteen stores through `r5` in this region give a usable signature
+for confirming a real instance rather than a stale heap match:
+
+| offset | store | note |
+|---|---|---|
+| `+0x1f4` | `str.w` (word) | **the `fileformat` value**, zero-extended from a byte |
+| `+0x1f8`, `+0x200` | `strb.w` | both get `0x50` or `0x20` from the same branch on `0x63c4659e` |
+| `+0x1f9`, `+0x1fa`, `+0x1fb` | `strb.w` | set on two alternative paths |
+| `+0x39c`, `+0x3a0`, `+0x3a4` | `str.w` / `strb.w` | from `[r4+0x48]` / `[r4+0x34]` |
+
+This converts the open question from "find the writer statically" (blocked — the message is built in
+RAM at mode-init) into "locate a live instance and read one field", which is a **read-only** camera
+operation. See the follow-up kickoff `handoffs/codex-kickoff-wave28-fileformat-live-read.txt`.
+
+**Not yet verified, and the kickoff says so:** whether `0x636b166c` is on an unconditional path
+through `0x636b12e4`. If it sits behind a branch, an instance may exist with `+0x1f4` never written,
+and a zero there would then be ambiguous rather than meaningful. Establish that before reading a
+zero as an answer — this is R15 applied to a camera read instead of a scanner.
+
+---
+
+## Wave 28 — Live `fileformat` read on camera (2026-12-04)
+
+Executed `handoffs/codex-kickoff-wave28-fileformat-live-read.txt` using the pinned 4.04 `av-cam.bin`
+(verified SHA-256 `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`, `18,449,784`
+bytes) and read-only `dump` sessions on the camera.
+
+### Step 0 — `0x636b166c` is unconditional inside `0x636b12e4` (verified in `av-cam.bin`)
+
+Disassembly of `0x636b12e4..0x636b177a` (`1,174` bytes) confirms that the only return is at
+`0x636b1776 pop.w {r4, r5, r6, r7, r8, sb, sl, fp, pc}`. Every branch in `0x636b12e4..0x636b1600`
+targets `<= 0x636b160a`, and `0x636b160a..0x636b1670` is straight-line code with no branches before:
+
+```
+0x636b166c  ldrb.w r0, [sb, #0x14]   ; McIf::PRM_AVSC_CMD+0x14 (fileformat)
+0x636b1670  str.w  r0, [r5, #0x1f4]  ; retained unconditionally at this+0x1f4
+```
+
+An instance passing the `0x636b12e4` signature (`+0x1f8 == +0x200` in `{0x20, 0x50}`) therefore
+always holds a written `fileformat` value at `+0x1f4`.
+
+### Kit changes (read-only `dump` + Linux/USB stability)
+
+- **`windows/tools/camera_tests/K2_open_gate/helper/m3og.c` & `libJit_m3og_dump.so`:**
+  Added `dump_sfmc_enc_timing()`, which checks `0x641ae8a4` slots `4..6` (`+0x10..+0x18`, all
+  `0xffffffff` once in USB mode) and scans cached DMM/LIRO pools in `64 KiB` chunks for vptr
+  `0x646a8648` (`0x11000000..0x12000000` first, falling back to `0x09915000..0x14000000`,
+  `0x04046000..0x048c6000`, `0x02e68000..0x035c6000` only if `sig_pass == 0`; `:uc` framebuffer
+  regions excluded). Each hit is validated by `inspect_timing_hit()` (`sig`: `vptr == 0x646a8648` and
+  `+0x1f8/+0x200` both `0x20` or `0x50`; `xcheck`: `+0x1f8` matches `ff in 6..8 ? 0x50 : 0x20`,
+  `+0x39c/+0x3a0` match `[+0x2b8+0x48]` / `[+0x2b8+0x34]`). Rebuilt `libJit_m3og_dump.so`
+  (`37,424` bytes, SHA-256 `6c4dd52f44998bf9a38e03eaeb1b5d5d717cd520cc302fb4f4e7678c1f2b70d7`) and
+  pinned in `m3og.py`.
+- **`windows/tools/camera_tests/K2_open_gate/m3og.py`:** Added `decode_fileformat()`,
+  `parse_sfmc_enc_timing()`, summary printing in `say_result()`, and a `selftest()` check decoding
+  `0x05 -> XAVCS_MP4`, `0x06 -> XAVC_MXF_L`, `0x0f -> HEVC_MP4` while rejecting `sig FAIL`.
+- **`windows/tools/camera_tests/CT1_usb_first_contact/` & `linux/`:** Added Linux USB takeover
+  (`take_over_from_linux()` + `/proc/mounts` unmount mirroring macOS `take_over_from_macos()`),
+  `linux/run.sh` + `linux/open_gate_dump.sh` mirroring `macos/`, `read_cap = 0x1000` on Linux, and a
+  `15,000 ms` timeout + `GenericUsbException` retry counter (`<= 4` stalls) in
+  `read_service_answer()` so transient bulk-IN stalls no longer drop the session mid-read.
+
+### Camera results (4K 24p 100M & 1080p 24p 50M)
+
+Decoded via `scripts/enumtab.py decode 0x639fd39c --kind tbb --count 0x16` (`9/9` selftest gates PASS)
+and `0x63689420` (`fileformat 0x05 -> stream_type 4 = XAVCS_MP4`):
+
+| Mode | Dump directory | Scan range & counts | Validated instance (`phys` / `comp_phys`) | `+0x1f4` (`fileformat`) | Decoded `stream_type` | `+0x2b8` / signature |
+|---|---|---|---|---|---|---|
+| **4K 24p 100M** | `windows/camera_private/M3K2_20261204T160423Z_dump` | `memrsv_dmm_11` (`0x11000000..0x12000000`): `3` hits, **`1` sig PASS**, **`2` sig FAIL**, `0` errs | `0x11769ce8` (`0x11769638`) | **`0x05`** | `4` = **`XAVCS_MP4`** | `3840x2160 @ 24fps`, `codec 0x00`, `+0x1f8/+0x200 = 0x20/0x20`, `+0x39c/+0x3a0/+0x3a4 = 0/0/1`, **`sig PASS xcheck PASS`** |
+| **1080p 24p 50M** | `windows/camera_private/M3K2_20261204T154108Z_dump` | `memrsv_dmm` (`0x09915000..0x14000000`): `3` hits, **`1` sig PASS**, **`2` sig FAIL**, `0` errs | `0x11769ce8` (`0x11769638`) | **`0x05`** | `4` = **`XAVCS_MP4`** | `1920x1080 @ 24fps`, `codec 0x00`, `+0x1f8/+0x200 = 0x20/0x20`, `+0x39c/+0x3a0/+0x3a4 = 0/0/1`, **`sig PASS xcheck PASS`** |
+
+The two failing hits in both runs (`0x11969ce8` and `0x11b69ce8`, at `+2 MiB` / `+4 MiB` composite
+slot offsets) held unconfigured poison (`0xaaaaaaaa` / `0xaaeeaaaa`) and zeroed signature/dimension
+bytes (`sig FAIL xcheck FAIL`), confirming the R14 negative signature gate discriminates live/configured
+instances from unconfigured slots on camera RAM.
+
+### Open after Wave 28
+
+| Item | State |
+|---|---|
+| Writer of `PRM_AVSC_CMD+0x14`; live `fileformat` on A7 III 4K & 1080p movie paths | **CLOSED EMPIRICALLY (Wave 28)** — both `4K 24p 100M` and `1080p 24p 50M` populate `fileformat = 0x05` (`XAVCS_MP4`), not `0x06` (`XAVC_MXF_L`) or `0x0f` (`HEVC_MP4`). Non-XAVC modes (AVCHD/MP4/proxy) were not tested |
+| Relationship between the app movie-file-format enum (2..14) and `fileformat` (to 0x31) | **DEPRIORITISED / CLOSED AS MOTIVATED** — 10-bit was independently closed on camera (`docs/06-real-10bit.md`), and live standard movie modes are confirmed at `0x05` |
+| BIONZ X mod targets (`slog3_ext`, `HD 50->100M`, `movie_nr`, `rcraw`) | **`slog3_ext` MAPPED (Wave 26a); `HD 50->100M` MAPPED (STATIC, Wave 26b); `movie_nr` MAPPED (STATIC, Wave 26c; no verified DATA-only tune); `rcraw` MAPPED STATIC (Wave 26d; no verified DATA-only RAW-mode enable)** — see `docs/11-bionzx-targets-map.md` |
+| Structural/audit debt (Q3 Wave-16 re-derivation, empty Wave-3 batches, ORIL/ARM32 + MMIO pages) | **OPEN** — see `handoffs/codex-kickoff-wave27-shards-and-q3.txt` |
+
+---
+
+## Wave 26a — `slog3_ext` / S-Log3 Highlight Clip Static Mapping (`av-cam.bin`, 2026-12-04)
+
+Static read-only analysis using `picmap.json`, `litmap.json`, `functions.json`, Capstone disassembly,
+and Ghidra 12.2 headless decompilation (`DecompSelected.java`) verified against A7 III FW 4.04
+`av-cam.bin` (`18,449,784` B, SHA-256 `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`,
+`VA = file_offset + 0x635C6000`). All 5 baseline selftests (`picxref.py`, `gotxref.py`, `litmap.py`,
+`recscan.py`, `vdispatch.py`) passed before and after this wave, plus positive controls confirming
+`0x63e34054` (`config_start_param_avc`, `5` PIC hits in `0x639f1e78`) and `0x63e33e74`
+(`config_start_param_hevc`, `5` PIC hits in `0x639f1e78`).
+
+- **Master EC Gamma Table & S-Log3 Record:**
+  - `GOT + 0x6e24` (`0x6475a6d8`, file offset `0x11946d8`, loaded by all 4 `0x6e24` literal sites
+    `0x63bad536`, `0x63bad94e`, `0x63bae288`, `0x63bae964`) points to **`0x647293a0`** (`.data`,
+    file offset `0x11633a0`, `36 × 2` pointers indexed `[gamma_no * 2 + subindex]`).
+  - `0x63f8a8d0` (`GOT + 0x452c`) maps `PP_GammaType` index `12` (`0x0c`) to `gamma_no = 0x1f`, whose
+    `.data` pointer slot at **`0x6472949c`** (`[0x1f * 2 + 1]`, file offset `0x116349c`) resolves to
+    **`0x63e7d90c..0x63e7d9e5`** (`.rodata`, file offset `0x8b790c..0x8b79e5`, `0xda` = `218` B =
+    `109 × uint16`).
+  - Entries `[0..95]` (`+0x00..+0xbf`) hold Q6 (`10-bit × 64`) Y-values across 9 log2 X-segments
+    (`+0xc0..+0xd1`: `(3, 3, 4, 4, 3, 3, 3, 4, 3)` on starts `0x63e7be80` / widths `0x63e7bc2a`),
+    followed by metadata `+0xd2..+0xd9`: `(7, 0x1f, 0, 1)`.
+  - **`803` Clip Mechanism:** Entries `[87..95]` (`0x63e7d9ba..0x63e7d9cb`, file offset
+    `0x8b79ba..0x8b79cb`, covering `X = 3968..7680`) all hold **`0xc8c0`** (`51392 = 803 * 64`).
+    Global scans confirm zero copies of `0x63e7d90c`, zero other `5+`-word `0xc8c0` plateaus, and
+    zero literal loads of `0x323` (`803`) or `0xc8c0` in `av-cam.bin`.
+- **Consumer Pipeline & Persistence Verdict (DATA-ONLY):**
+  - `0x63bae268` (curve builder) + `0x63bad560` (validator, early-returns `0` for `gamma == 0x1f`
+    before `< 0x3ff` checks) + `0x63bae10c` (interpolator) + `0x63dbeaae`/`0x63dbea82` (1025-entry
+    `bgamma` tables `0x647294c0` / `0x64729364`) clamp only at 10-bit max `0x3ff` (`1023`), while
+    `0x63bae984` (`<- 0x63bcce84`) -> `0x63bae934` packs full Q6 values (`uVar5 << 2` up to 18-bit
+    `0x3fffc`) into ISP registers `0x7807`/`0x7808`/`0x780a` (`0x63d25ab4`/`0x63d25b20`).
+  - **Persistence Verdict:** **`slog3_ext` is a safe, DATA-only persistent RAM-kit target** (either
+    `.rodata` LUT edit at `0x63e7d98e..0x63e7d9cb` / `0x63e7d9ba..0x63e7d9cb`, or `.data` pointer
+    redirect at `0x6472949c`), requiring zero `.text` code patches. Full mapping in
+    [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md).
+
+## Wave 26b — `movie_bitrate` / HD 50→100M Static Mapping (`av-cam.bin`, 2026-12-04)
+
+Read-only analysis used the prebuilt `bionzx_presearch.py --target hd_bitrate` dump, the suggested
+Ghidra 12.2 decompilation set, `picxref.py base 0x645ff774`, and the existing FW 4.04 section map
+(`VA = file_offset + 0x635C6000`). The startup and final `bionzx_presearch.py selftest` both passed.
+
+- **`st=4` row map (`config_start_param_avc`, stride `0x64`, base `0x63e34054`, file offset
+  `0x7e054`):**
+  - HD nominal-60M rows 8/9 are at `0x63e34374` (`0x7e374`) and `0x63e343d8` (`0x7e3d8`), target
+    `0x000d9700` (57.0 Mbps), peak `0x3937` (120 Mbps), CPB `249999`.
+  - HD 50M rows 10–14 and 22–23 are at `0x63e3443c`/`0x7e43c`, `0x63e344a0`/`0x7e4a0`,
+    `0x63e34504`/`0x7e504`, `0x63e34568`/`0x7e568`, `0x63e345cc`/`0x7e5cc`,
+    `0x63e348ec`/`0x7e8ec`, and `0x63e34950`/`0x7e950`. Each has target `0x000bebc1` (50 Mbps),
+    peak `0x3937` (120 Mbps), CPB `249999`.
+  - The three `st=4` 4K nominal-100M comparison rows are 0 (`0x63e34054`, `0x7e054`), 1
+    (`0x63e340b8`, `0x7e0b8`), and 4 (`0x63e341e4`, `0x7e1e4`): target `0x172068` (97 Mbps),
+    peak `0x2fae` (100 Mbps), CPB `203124`. HD rows 6–7 are a separate 97/100M high-frame-rate
+    class.
+- **Field flow and limits:** `0x639f1e78` selects an AVC row by format/dimensions/timing keys.
+  `0x639f12bc` packs row target (`+0x38`), peak/max (`+0x40`), and CPB (`+0x48`) with their scale
+  bytes into Imola start-packet fields `+0xac/+0xb0/+0xb4`; the 50M row's existing 120M peak leaves
+  static headroom for a 100M target. The `create_ch` table (`0x63e389d8`, 168 × `0x28`) is selected
+  separately by `0x639f45c4` and supplies channel geometry/settings, not target/peak/CPB fields.
+  QoS conversion (`0x639f3344`, runtime update `0x63d5c6d8`) clips a requested target to an explicit
+  runtime maximum (`+0xa4` / encoder-state `+0xe944`) when lower. No hard-coded 50/60M ceiling was
+  found, but this pass did not trace that dynamic maximum's initializer back to the ROM row.
+- **Menu/state trace:** `SET_MOVIE_FORMAT` (`0x63be4c70`) validates and stores size, frame-rate,
+  aspect, proxy, and raw-format state at `0x645ff774+0x20..+0x44`; `CheckSetMovieFormat`
+  (`0x63be6120`) compares the core format fields. Its request contains no bitrate. The `+0x110`
+  `hsrec_time` field has 2 writes (`0x63be4046`, `0x63bea5c6`) and one checker read
+  (`0x63be61ce`), unrelated to bitrate selection.
+- **Persistence verdict:** `0x63e34054` is `.rodata`, inside the RAM-kit persistent data range; a
+  row-value change persists. No fixed `.text` gate requiring a code patch was found in the mapper,
+  start-packet builder, or menu path. The static verdict is **DATA-only**, conditional on the
+  separate runtime QoS maximum allowing the higher target. No firmware or mod artifact was built.
+  Detailed row table and field map: [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md) §2.
+
+## Wave 26c — `movie_nr` Static Mapping (`av-cam.bin`, 2026-12-04)
+
+Read-only analysis ran the required `bionzx_presearch.py` selftest and `--target movie_nr`, the
+precomputed Ghidra decompilation set, `picxref.py base 0x645ff774`, PIC/GOT tracing, and raw table
+pointer inspection. The final `bionzx_presearch.py selftest` passed. No firmware bytes or mod
+artifact were changed or built.
+
+- **Command state:** `SET_NR_LEVEL` (`0x63be4530`, file offset `0x61e530`) copies its byte argument
+  into request word `0x645ff774+0x87c = 0x645ffff0` (file offset `0x1039ff0`). `CheckSetNRLevel`
+  (`0x63be6870`, `0x620870`) reads it; the handler reads it back at `0x63be4552`, and bulk state
+  initialization writes it at `0x63beacf0`. At `+0x87c`, `picxref` found exactly two reads and two
+  writes. There is no read from this field in the mapped `CAMNRMOV` calculation/consumer path.
+- **Still/movie path distinction:** still `CalcNrBase` (`0x6399f8e8` / `0x3d98e8`) and
+  `CalcNrLfnr` (`0x639a10ac` / `0x3db0ac`) read runtime BSS roots `0x6433f8e0` / `0xd798e0` and
+  `0x64341bf8` / `0xd7bbf8`. Movie `CAMNRMOV::job_YC_CalcParam` (`0x639a7b08` / `0x3e1b08`)
+  assembles separate API/sensitivity context and calls `NR::CalcGnr` (`0x639a6428` / `0x3e0428`)
+  and `NR::CalcCnr` (`0x639a7204` / `0x3e1204`); `CAMNRMOV::job_YC_SetParam` is `0x639a7cf4` /
+  `0x3e1cf4`. Table sampling uses a 32-bit API-indexed pointer vector and ISO/sensitivity-key
+  interpolation (`0x63d46ad0`, `0x6396ca80`, `0x6396c9e0`). Exact GNR/CNR GOT slots and vector VAs
+  with file offsets are recorded in [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md) §3.
+- **Persistence verdict:** the GNR/CNR vector heads are `.data` and persist, but the inspected
+  vector entries point into the zero-filled `.bss` working region (`0x64046115..0x64696c80`), not
+  file-resident NR strength values. No known low/off alternate pointer target was found. The movie
+  off behavior zeros output under a code branch at `0x639a7c20` / `0x3e1c20`, `beq` at `0x639a7c22`
+  / `0x3e1c22`; forcing that path is `.text` and reverts under RAM-kit `test18`. A persistent
+  DATA-only lowering is therefore **not established**. Binary labels `Gnr` and `Cnr` are retained;
+  this pass did not verify `YNR` or `3DNR` as aliases.
+
+## Wave 26d — `rcraw` / RAW Compression and Bit-Depth Static Mapping (`av-cam.bin`, 2026-12-04)
+
+Read-only analysis used the required `bionzx_presearch.py selftest` and `--target rcraw`, the
+printed Ghidra 12.2 decompilation set, `picxref.py base 0x645ff774`, focused decompilation of the
+RCRAW/AIF and `ENC4` callees, and direct reads of the referenced `.rodata` tables. The startup
+selftest passed; the final requested selftest passed after these notes were updated. No firmware
+patch, `.so`/`.bin` build, camera write, or generated binary/map was made.
+
+- **Still-format request state:** `SET_STILL_FORMAT` (`0x63be4400`) stores request bytes `+8..+11`
+  to state offsets `+0x5c`, `+0x68`, `+0x6c`, and `+0x74`. `CheckSetStillFormat` (`0x63be7038`)
+  labels these `stl_size_type`, `stl_aspect`, `stl_jpg_quality`, and `stl_raw_format`, respectively.
+  `picxref.py base 0x645ff774` reported 674 base formations / 2,032 accesses; `+0x74` has one read
+  (the checker) and two writes (the handler and bulk initializer `0x63bea53c`). No mapped
+  imager/RCRAW/encoder consumer reads this field, so its numeric values cannot be assigned to
+  compressed/uncompressed/lossless modes from this request path.
+- **RCRAW parameter tables:** `0x6378ce38` validates the runtime spatial selector against `0..2`
+  (other values are logged and coerced to `0`) and calls `0x6378bee8`, which selects one of three
+  packed 32-bit spatial pairs from `.rodata` `0x63e4c39c`
+  (file offset `0x88639c`): `0x00f00160` (`352×240`), `0x00d00180` (`384×208`), and `0x10000020`
+  (`32×4096`, as little-endian halfwords). `0x6378c63c` accepts rate arguments `2` and `4`; other
+  inputs log an invalid-rate error and take the shift-by-two fallback.
+- **RCRAW geometry selection:** `0x6378c240` indexes `.rodata` `0x63e4c378` (file offset
+  `0x886378`) as four groups of three dimension pairs, selected by `param4*3 + param3`:
+  `(160×106, 160×90, 320×240)`, `(320×212, 320×180, 640×480)`, `(640×424, 640×360, 320×240)`,
+  and `(352×240, 384×208, 32×4096)`. It compares requested geometry against the selected pair.
+  These tables parameterize spatial/geometry calculations; they do not contain named RAW
+  compression-format rows.
+- **AIF hardware path:** `0x6378ceb0` conditionally prepares channel 0 and/or 1 using its runtime
+  channel mask. `0x6379ba08` and `0x6379ba8c` select AIF register banks through `.rodata` pointer
+  arrays `0x63e14d90` (`0xf3020e40`, `0xf3020f40`) and `0x63e14d78` (`0xf3020e00`, `0xf3020f00`).
+  The RCRAW/SDEV conflict checker is `0x6378cb94`. Selector slots at `0x641fd3d0` and
+  `0x641fd3d4`, plus generated working blocks, are in `.bss` and populated at runtime.
+- **ENC4 and bit-count behavior:** `0x6377a428` and `0x6377d1f8` enforce the firmware diagnostic
+  “encType must be ENC4 when RAW is precompressed in the imager.” `SetRawBitNum` (`0x636de750`)
+  maps selector `0 -> 4`, `1 -> 8`, `2 -> 16` and rejects other inputs with return `0x10`; this
+  establishes a bit-count field mapping, not sensor precision or 14-bit continuous RAW. The mapped
+  strings/code provide no named `lossless` or compressed/uncompressed RAW selector.
+- **DATA-vs-CODE persistence verdict:** the `.rodata` RCRAW geometry/spatial tables and AIF MMIO
+  base arrays lie in the RAM kit's persistent data range, so their parameter changes can persist.
+  The `stl_raw_format` state, AIF selectors, and RCRAW working blocks are `.bss`; rate handling,
+  `SetRawBitNum`, RCRAW parameter construction, and the `ENC4` constraint are `.text` and revert
+  under `test18`. No DATA-only RAW-mode enable or alternate depth/compression pointer was found.
+  **A7 III feasibility:** the RCRAW implementation exists in `av-cam.bin`, but the persistent tables
+  expose geometry/spatial parameters and fixed AIF channel bases, not a mode enable. The
+  experimental A6400 enable word and AIF/DMA setup do not establish A7 III portability; a DATA-only
+  port for compressed, uncompressed, lossless, or 14-bit continuous RAW is **not established**.
+
+## Wave 29 — S-Log3 Downstream Y=226 Ceiling and Upstream Diff (2026-12-04)
+
+Read-only review of the user-supplied A7 III `C0180`/`C0181`/`C0182` histogram results, the
+specified EC/YC Ghidra decompilation set, A7 III `litmap.json`/GOT resolution, and the local
+`ivica00/bionz-x-research` clone at commit `e1c78c3`. The camera results were accepted as ground
+truth and were not repeated. No camera, firmware, `.so`, or built mod was written.
+
+- **Observed output:** stock `[87..95]=803` peaks at `Y=224`; the A7 III curve extension
+  `[65..95]=672..887` peaks at `Y=226` at both ISO 800 and ISO 2000, with only sparse `Y=227`.
+  Chroma changes across the two extended clips while the luma ceiling stays fixed, supporting a
+  downstream YC/luma cap or shoulder after RGB-derived luma, rather than sensor-channel clipping.
+- **Upstream `slog3_ext`:** A6400 record 31 at `0x63E3C9D8` changes only knots `[88..95]` to
+  10-bit codes `816,828,839,849,858,867,874,882` (stored as each code × 64 Q6). It changes no YC setup, knee, B8 matrix, Y clip, or
+  encoder setting. Its README's `201→221` is based on assumed `round(v/4)`; no measured MP4 Y
+  maximum is reported. Upstream's S-Log3 extension ends at 882, not 887/940/1023.
+- **Upstream `Arrivederci` / `arri_isp`:** tested A6400 Arrivederci swaps record 31 to a separate
+  ARRI curve ending at `0xF780` (990 × 64 in Q6) and changes backup-backed B8 to a fitted Q10 color
+  matrix. Optional Sabin filter-file mounts exist in the generated build; the conditional
+  RefAdr0/`CC_TUNING=0xffff` bypass is absent from its checked-in A6400 data header. The Movie
+  YCbCr 3D-LUT layer is not included, and offline `arri_isp` staging does not establish a live
+  Movie consumer. The upstream repo reports no measured MP4 Y ceiling for either look.
+- **A7 III YC setup:** `0x63BC8158` / `0x63BC85D0` sets offset 8 and computed gain byte 136 for
+  PP-on gamma `0x1F`; it uses unity factor `0x400` and derives correction from `0x3FC00/0xEF`
+  (1092). `GOT+0xA25C` at `0x6475DB10` resolves to BSS EC object `0x64184340`. The gain/offset
+  path explains why code 803 does not simply become `803/4=201` (nominal about 221–222). The same
+  nominal arithmetic would put code 887 around 244–245, but the supplied clip stops at 226; the
+  remaining stock difference to measured 224 was not isolated.
+- **A7 III knee and YC handoff:** `0x63E45868[0x1F]` is zero (`0x63E458E4`, file offset
+  `0x87F8E4`); with PP Knee Mode Auto, `0x63BC8910` selects Knee Point 80 and Knee Slope 64 and
+  writes them to BSS EC object `0x64184340+0x163C..0x163D`. `0x63BC7FD4`, `0x63B62FC4`, and
+  `0x63BC5298` build/pass YC parameters. The primary and secondary EC curves in `0x63BAE984`
+  carry curve descriptors at `0x7807/0x7808/0x780A`; no literal Y=226 clip was found there.
+- **Exact clamp status:** evidence localizes the ceiling to the downstream post-RGB YC/luma
+  output path. Auto `EC_YCYKnee` (80/64) is the strongest mapped candidate, but static code does
+  not prove it imposes the hard 226 ceiling. No exact Y-clip register/table or `0xE2` clamp field
+  was identified. The specific hardware/software clamp remains unresolved; standard 8-bit range
+  endpoints alone do not explain a maximum of 226.
+- **Persistence verdict:** editing the EC curve in `.rodata` or its `.data` pointer persists under
+  `test18`, but does not establish output above 226. Values up to 1023 can pass the mapped curve
+  builder, yet no evidence says 940/1023 bypasses the downstream ceiling. The knee selector table
+  at `0x63E45868` is persistent `.rodata`, but no bypass value is known. `EC_YCSetUp` changes
+  require `.text` (restored by `test18`); its `[EC+0x5A6..0x5A9]` fields and knee outputs are BSS
+  values rebuilt during setup. A6400's B8 table is backup-backed runtime data; its example VA
+  `0x6444B1D4` is inside A7 III `.bss` and does not establish an A7 III file-backed matrix target.
+  No A7 III `.rodata`/`.data` YC clip or white-clip table was mapped. Therefore no DATA-only fix
+  for recorded luma above 226 is verified, though the exact clip control is still unknown.
+- **Full map and Q1–Q3 candidate table:** [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md)
+  §1, “Follow-up: Y = 226 Ceiling & Upstream Diff (Wave 29)”.
+
+## Wave 30 — DEV / DevYcSetter and Downstream Y=226 Trace (2026-12-04)
+
+Read-only analysis of A7 III FW 4.04 `av-cam.bin`, accepting the supplied `C0183.MP4` histogram
+as ground truth. The PP8 menu Knee was Manual, Point=max, Slope=+5; the clip retained the same
+`Y=226` wall (13.095%, 35,842,561 pixels) and only 0.046% at 227 (about a 286-fold drop). No camera test,
+firmware change, `.so` change, or push was performed.
+
+- **DEV/PQD0 map (constructor audit correction in Wave 31b):** RTTI
+  `0x646EDF1C` (file `0x1127F1C`; DATA/persistent) and vtable address point `0x646BA068`
+  (file `0x10F4068`; DATA/persistent) identify DevYcSetter; RTTI `0x646EDF28`
+  (file `0x1127F28`; DATA/persistent) and address point `0x646BA078` (file `0x10F4078`;
+  DATA/persistent) identify DevYcpSetter. Their vtables each contain only the complete and
+  deleting destructor slots; `0x6378197C` / `0x6378199C` (files `0x1BB97C` / `0x1BB99C`;
+  CODE/restored) are complete destructors, not constructor wrappers. The actual constructors
+  are `0x637820C0` / `0x637820E0` (files `0x1BC0C0` / `0x1BC0E0`; CODE/restored); they
+  initialize the descriptor-handle objects and do not directly write MMIO. The table at
+  `0x63E4656C` (file `0x88056C`; `.rodata`, DATA/persistent) has sequential 8-byte descriptor
+  rows. The separate A7 III row order, donor-only class grouping, and runtime-payload limits
+  are detailed below; direct table-row xrefs and a PP8-specific path into a DEV writer remain
+  unproven.
+- **Row-layout correction (2026-12-04, post-review):** each row is
+  `{ u16 descriptor_id, u16 width_bytes, u32 device_addr }`, not `{ addr, id, width }`. The block
+  is delimited by an all-zero 8-byte row at `0x880564` and `0x88096C`; the wrong field order makes
+  it appear to start and end with a half-zero row. Corrected values: `DevYcSetter` IDs
+  `0x0FD9..0x0FEF` at `0x63E4656C..0x63E46623` (file `0x88056C..0x880623`), `DevYcpSetter` IDs
+  `0x0FF0..0x0FF3` at `0x63E46624..0x63E46643` (file `0x880624..0x880643`). The first revision's
+  `0xFDA..0xFF0` / `0xFF1..0xFF4` IDs and its row boundaries were each shifted by one row / 4
+  bytes; the register address lists were unaffected. The block is **128 contiguous rows**
+  (`0xF3015A00..0xF3015BA4`, IDs `0x0FD9..0x1058`, ending `0x63E4696B`) with **no separator at row
+  23 or 27**, so the class split is a donor-count match, not a structural boundary. Widths are new
+  data: 11 of the 23 `DevYcSetter` rows are 1-byte and 12 are 2-byte (`A0C, A10, A18, A1A, A1C,
+  A1E, A2C, A2E, A30, A32, A34, A38`). The A6400 donor audit reports `DevYcSetter` values up to
+  9-bit (`0x1FF`); if that range applies to A7 III, any >8-bit Y clip threshold would sit in
+  one of those 12 registers. This donor-informed hypothesis gives the narrowest probe set from
+  the measured table. Verified independently against `av-cam.bin`;
+  conclusions of Wave 30 are unchanged.
+- **Movie/EC/YC path:** Movie branches `0x63BB5B08` and `0x63BB7098` call `0x63BC7FD4`,
+  `0x63B62FC4`, and `0x63BC5298` to construct and hand off EC/YC parameters. The `[r4+0x0E..0x18]`
+  fields are defaults/PP overrides. Accessors `0x63B7D668`, `0x63B86684`, `0x63B877A4`, and
+  `0x63B8775C` serialize EC offset/gain/knee bytes into output buffers; their direct bodies do not
+  write DEV MMIO or ISP descriptors. The PP-on gamma `0x1F` path still produces offset 8/gain 136.
+- **ISP descriptors:** `0x63D25AB4` and `0x63D25B20` update descriptor payload records. The EC
+  curve writer `0x63BAE984` programs `0x7807`, `0x7808`, and `0x780A`; other callers use groups
+  `0x78A0..0x78DF`, `0x78B0..0x78BF`, `0x78EB..0x78EF`, `0x78F7..0x7920`, and `0x794A/0x794B`.
+  `0x63BCD014` calculates one downstream block with fixed-point limits such as `0..0x7800`,
+  `0..0x400`, and `0x3CF..0x800`. No tag payload was identified as an 8-bit Y clip or 226/235
+  threshold; unresolved tag consumers remain plausible downstream processing stages.
+- **Downstream status:** the checked `3DLUT` and anti-clipping anchors yielded no mapped 226
+  threshold. `0x639F12BC` builds an Imola encoder-start packet and `0x639E09B0` handles that start
+  command; they do not show a per-pixel luma clamp. The A6400 APL0/DCE/DCD donor mapping is not
+  proof of A7 III luma-range behavior. Static evidence does not locate the wall in DEV, APL0,
+  3DLUT, or IMOLA, and the responsible software or silicon block remains unresolved.
+- **Persistence and next target:** the DEV address map at `0x63E46570` is `.rodata` and persists
+  under `test18`, but changing an address-to-ID map is not a supported clip edit. The knee gate at
+  `0x63E458E4` and S-Log3 record at `0x63E7D90C` also persist; changing either has no demonstrated
+  route above the measured wall. Higher curve values can still pass the builder through code 1023,
+  but values above 887 are not a verified bypass. Next static falsification target: resolve the
+  consumer/payload semantics of `F3015A00..F3015A4A` and ISP descriptor tags `0x78EB..0x7920` and
+  check whether any PP8 value encodes a Y limit near 226. No exact clip address or justified patch
+  target was found. See [`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md)
+  §1, “Follow-up: DEV / DevYcSetter & Downstream Clamp Trace (Wave 30)”.
+
+## Wave 31 — DevYcSetter Table Consumer, Y=226 Falsification, and ISP Tags (2026-12-04)
+
+Read-only analysis of the A7 III FW 4.04 `av-cam.bin` (18,449,784 bytes; SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`). No camera test,
+firmware or `.so` patch, or push was performed. The mandatory startup and final
+`bionzx_presearch.py selftest` passed. Detailed search tables are in
+[`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md), §1, Wave 31.
+
+### Wave 31b audit corrections
+
+The independent audit confirmed the qualitative Track C findings below and the DEV row layout,
+but corrected one Track A attribution and the Track B scan coverage and counts. Full word dumps,
+per-address offsets, count tables, curve ranges, and triage evidence are in
+[docs/11-bionzx-targets-map.md](../../docs/11-bionzx-targets-map.md), section 1, Wave 31.
+
+- **Callback/vtable correction:** `0x63ACD120` (file `0x507120`; CODE/restored) tests whether
+  r0 is nonzero and tail-calls `0x635E3778` (file `0x1D778`; CODE/restored). That helper uses
+  global allocator state loaded through GOT slot `0x6475A218` (file `0x1194218`; DATA/persistent)
+  and calls the global allocator object's vtable slot +0x1B0; it does not dispatch through the
+  argument's vptr. `0x646BA068` (file `0x10F4068`; DATA/persistent) + `0x1B0` lands at
+  `0x646BA218` (file `0x10F4218`; DATA/persistent), the third slot in unrelated FunctionCam
+  vtable `0x646BA210` (file `0x10F4210`; DATA/persistent), RTTI `0x646EE468`
+  (file `0x1128468`; DATA/persistent). Its Thumb target `0x63CE0540` (file `0x71A540`;
+  CODE/restored) returns zero.
+- **Setter structure:** DevYcSetter and DevYcpSetter address points are `0x646BA068` /
+  `0x646BA078` (files `0x10F4068` / `0x10F4078`; DATA/persistent); each has only two
+  little-endian `u32` function-pointer slots: complete destructors `0x6378197C` /
+  `0x6378199C` (files `0x1BB97C` / `0x1BB99C`; CODE/restored), then deleting destructors
+  `0x63CDDBC0` / `0x63CDDBD2` (files `0x717BC0` / `0x717BD2`; CODE/restored). The former
+  Wave 30/31 labels of the complete destructors as constructor wrappers were wrong. Real
+  constructors are `0x637820C0` / `0x637820E0` (files `0x1BC0C0` / `0x1BC0E0`; CODE/restored);
+  both call base constructor `0x63781BDC` (file `0x1BBBDC`; CODE/restored), which installs the
+  two-slot base vtable at `0x646B9A68` (file `0x10F3A68`; DATA/persistent) and initializes
+  `{vptr, +4=0, +8=0}`. Caller `0x63CDDD56` (file `0x717D56`; CODE/restored) initializes
+  12-byte descriptor handles. GOT slot loads and full class/RTTI word layouts are recorded in
+  docs/11.
+- **Corrected table xrefs:** the rerun passed getters=getters to picxref.analyse over all
+  picxref.funcs_index() functions and checked both formed targets and target-plus-fixed-offset
+  accesses against `0x63E46564..0x63E46970` (file `0x880564..0x880970`; DATA/persistent).
+  One target formation remains: `0x63BB2E74` (file `0x5ECE74`; CODE/restored) forms
+  `0x63E4656C` (file `0x88056C`; DATA/persistent) at `0x63BB33E2` (file `0x5ED3E2`;
+  CODE/restored). No getter, thunk, fixed access, or known effective access resolved into the
+  span. The nearby-base check found 54 register-indexed loads: one bounded base at
+  `0x63E46A94` (file `0x880A94`; DATA/persistent) stays above the span; 53 bases below it have
+  unresolved index ranges and remain a coverage limit. The prior claim of zero such accesses
+  was incorrect.
+- **MMIO address formation:** a little-endian literal at `0x63A57250` (file `0x491250`;
+  CODE/restored) forms base `0xF3015000` (MMIO; file offset and test18 persistence N/A), loaded
+  at `0x63A57230` (file `0x491230`; CODE/restored) and used by a store at `0x63A57234`
+  (file `0x491234`; CODE/restored). No complete literal/MOVW/MOVT address for
+  `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file offset N/A; test18 N/A) was found. The actual DEV MMIO addresses `0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A; test18 N/A)
+  are offsets +0xA00..+0xBA4 from that base, but the full stub uses the `0xF3015000` base only
+  at offset +0. This falsifies the immediate-offset path at the only measured formation. Wave 32
+  separately searched concrete non-pool bases, direct call arguments, and statically readable
+  global/GOT values; its store results and remaining runtime-pointer scope are below.
+- **Q7 and CFG scan correction:** `820..827` is scanned because under
+  `Y=8+floor((C>>2)*136/128)`, `820..823` maps to 225 and `824..827` to 226; with +64 rounding
+  those groups map to 226 and 227. The corrected scan used CFG code spans from
+  structural_map.trace_cfg_lite for all 112,059 functions, deduplicated addresses per function,
+  and counted 2,891,039 instructions (raw extents had 2,868,087). It separately reports MOVW,
+  2-byte MOV/MOVS imm8, 2-byte CMP imm8, 4-byte CMP.W, 4-byte MOV.W/MOVS.W, MVN
+  operand/complement widths, and litmap.json u32 LE values. The corrected E2 CMP imm8 count
+  is 3 (not 5). Disassembled CMP.W and newly recovered CFG hits are command IDs, schema fields,
+  descriptor/status IDs, or packet dispatch; literal-pool hits are pointer displacements, vptr
+  setup, or settings IDs. Detailed sites and classifications are in docs/11.
+- **Master gamma pointer coverage:** the 72-entry little-endian u32 vector at
+  `0x647293A0..0x647294BF` (file `0x11633A0..0x11634BF`; DATA/persistent) resolves to 36 unique,
+  non-null .rodata curves, each 109 little-endian u16 Q6 entries (`0xDA` bytes). This includes
+  the S-Log3 target `0x63E7D90C..0x63E7D9E5` (file `0x8B790C..0x8B79E5`; DATA/persistent).
+  Candidate byte/u16/Q6 hit counts are tabulated separately for these 36 curves and the
+  14 BlackGamma curves; this closes the pointer-following gap without changing Track C.
+
+### ISP tag groups
+
+The Movie direct-call closure from `0x63BB5B08` (file `0x5EFB08`; CODE/restored) and
+`0x63BB7098` (file `0x5F1098`; CODE/restored) contains 828 functions and does not reach the
+mapped writers, so no listed tag group is proven active on its PP8 gamma-1F route. In
+`0x63BCD014` (file `0x607014`; CODE/restored), tags 78EB..78EF carry enable/mode/gain
+percentage fields. Tags 78F7..7920 form a mixed block; tags 7909 and 790C receive values
+bounded to 0..`0x400`, and nearby generated fields include 0..`0x400` and
+`0x3CF..0x800` limits. This is mapped limit behavior without a named Y-clip meaning or
+proven PP8 connection. The gamma writer `0x63BAE984` (file `0x5E8984`; CODE/restored)
+programs 7807/7808/780A as 96-point curve payloads; other tag groups 78A0..78DF, 78B0..78BF,
+and 794A/794B carry runtime parameters whose exact curve/matrix roles remain unproven.
+
+
+## Wave 32 — Register-Index Bounds, MMIO Store Trace, and CFG Literals (2026-12-04)
+
+Read-only A7 III FW 4.04 `av-cam.bin` remeasurement (same verified image hash as Wave 31). The
+full 54-row access table, per-access CFG bound evidence, MMIO disassembly, pool words, corrected
+literal negatives, and CFG-only literal triage are in
+[`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md), §1, Wave 32.
+
+- **Register-index coverage:** remeasured all 54 `ldr`/`ldrh`/`ldrb` accesses through nearby table
+  bases with CFG spans. Tally: 33 proven non-overlapping with the delimiter-inclusive DEV span,
+  zero proven overlaps, and 21 unbounded. The formerly bounded access at `0x63E46A94` (file
+  `0x880A94`; DATA/persistent) still tops out above the span at `0x63E46ABC` (file `0x880ABC`;
+  DATA/persistent). No overlapping consumer was found to trace to a writer.
+- **MMIO base offsets:** the unique pool formation of `0xF3015000` (MMIO; file offset N/A;
+  test18 N/A) is at `0x63A57230` (file `0x491230`; CODE/restored), pool word
+  `0x63A57250` (file `0x491250`; CODE/restored). The 30-byte stub writes it only at `+0`, so
+  the `+0xA00..+0xBA4` hypothesis is falsified at this formation. The additional code-derived
+  store pass records 11 unique store instructions through F301-range bases; none reaches DEV
+  addresses `0xF3015A00` (MMIO; file offset N/A; test18 N/A) through `0xF3015BA4` (MMIO; file offset N/A; test18 N/A). The table's
+  `device_addr` values are serialized by its consumer, not used as store destinations in the
+  measured path. The scan does not assign an address to arbitrary runtime pointers.
+- **Nearest MMIO neighbours:** `0xF3015E00` (MMIO; file offset N/A; test18 N/A) is used by
+  word-sized read/modify/write bitfield routines; `0xF3015E1C` through `0xF3015E38` (each MMIO; file offset N/A; test18 N/A) is written by a helper with offsets 0 and 4. The 4A sites
+  `0xF3014A00` (MMIO; file offset N/A; test18 N/A) and `0xF3014A0C` (MMIO; file offset N/A; test18 N/A) are read and passed to a
+  helper. The firmware does not connect these groups to YC/luma; exact peripheral names remain
+  unresolved.
+- **`litmap.py` correction:** raw extent mode measured 163,693 literal loads / 125,396 distinct
+  values; CFG mode measured 168,452 / 129,108 (+4,759 / +3,712), with 160,672 distinct pool
+  slots in CFG mode. CFG mode is the default analysis output left in ignored local `litmap.json`.
+  The inclusive `0xF3015900` (MMIO; file offset N/A; test18 N/A) through `0xF3015C00` (MMIO; file offset N/A; test18 N/A) literal negative, DEV-span zero-literal result,
+  `who-loads 0x63E4656C` (file `0x88056C`; DATA/persistent) negative, and every zero entry in the Wave 31 candidate `litmap u32 LE`
+  column survive. Existing nonzero candidate counts are unchanged. CFG did recover 16
+  `0xF3015800` through `0xF3015854` MMIO literal sites (each address MMIO; file offset N/A; test18 N/A); disassembly
+  shows peripheral reads serialized to an output buffer, with no DEV write.
+- **Track C:** the direct Movie closure was recomputed at 828 functions from roots
+  `0x63BB5B08` (file `0x5EFB08`; CODE/restored) and `0x63BB7098` (file `0x5F1098`;
+  CODE/restored). It still does not reach `0x63BCD014` (file `0x607014`; CODE/restored); its
+  documented limits are unchanged.
+
+The four mandatory script selftests, the CFG literal positive controls, and `git diff --check`
+passed. No camera test, firmware or `.so` patch, binary output commit, or push was performed.
+
+
+## Handoff integration — DevelopController, SplitEncode and AIF (dated 2026-12-06)
+
+The supplied interim bundle is preserved at
+[`research/handoffs/A7III_FW404_Gamma_AIF_Research_Handoff_2026-12-06`](../handoffs/A7III_FW404_Gamma_AIF_Research_Handoff_2026-12-06/START_HERE.txt).
+It contains 35 original files; its `INTEGRATION.md` links the bundle to this findings log and the
+target map. The bundle contains scripts and JSON evidence, but no firmware image or camera payload.
+Its listed validation results were preserved without rerunning them.
+
+- The mapped S-Log3 record is still at VA `0x63E7D90C` / file offset `0x8B790C`, with 109 Q6
+  `uint16` entries. Greater-than-8-bit coefficient precision is not evidence of a higher-precision
+  frame buffer or recording.
+- A conditional development request trace reaches RTTI-identified `CamCore::DevelopController`
+  and firmware-named `pbl_aif_set_func`. The DevelopController constructor/vtable and its
+  initialization virtual are mapped in the bundle. Static, bounded native tests show that paired
+  gamma-related and AIF channel bases share bank selectors 0 or 1; the actual request registry
+  instance and bank remain unresolved.
+- Register setup uses 12-byte records at VA `0x63E33158` / file offset `0x86D158`. The acronym's
+  expansion and selected live interface are not established. These addresses/ranges are separate
+  from the RCRAW AIF base tables in §4 of the target map.
+- A separate larger resource is statically shown receiving JPEG marker/header bytes at
+  `base + position`. This identifies an output destination on the traced ready branch; it does
+  not establish incoming pixel precision. The SplitEncode/JPEG path is not connected by this
+  evidence to AVC movie encoding, still capture or live preview.
+- Still open: active controller/bank, image-source fields, pixel format/packing, any precision
+  continuity, and a bridge from this route to a photo or preview look. No camera validation or
+  firmware modification follows from the handoff.
+
+Full offsets, evidence filenames and bounded test limits are recorded in
+[`docs/11-bionzx-targets-map.md`](../../docs/11-bionzx-targets-map.md), §1, “DevelopController /
+SplitEncode and AIF route.” The original evidence reports, including `backend-rtti.json`,
+`developcontroller-core-link-tests.json`, `aif-active-binding-tests.json` and
+`jpeg-output-write-proof.json`, remain in the copied handoff.
+
+
+## Creative Style request follow-up — ParamList contract (2026-12-06)
+
+Read-only disassembly of A7 III FW 4.04 `viewUnified2.so` and `libObj.so`. The analyzed
+`viewUnified2.so` SHA-256 is
+`f561a1e5fa0d10d55727dd4a10ced97c9613b698a40b489ff9317634485e5129`; `libObj.so` SHA-256 is
+`1117453a969c9dedeb9bf6b006514fd9c2644a79085590a797189df109d64d23`. Both match their copies
+inside the unpacked firmware tree. No camera test or binary modification was performed.
+
+- The Creative Style value handler at `viewUnified2.so` VA `0x00420fb0` sends values 14–19 through
+  a shared request tail. At `0x004230aa..0x004230be`, when its `r5` parameter object is present,
+  the code calls `ParamList::add(0x17f, r5)` twice with the same pointer. It then conditionally
+  adds `0x182`, `0x185`, and `0x188`, and requests model `@M00B`, operation `0x26` at
+  `0x004230f0`. The duplicate is two appended list entries pointing at the same object; it is not
+  evidence for two separately constructed values.
+- `libObj.so` `ParamBase::ParamBase(unsigned long)` at `0x00108c20` stores its constructor argument
+  at object offset `+4`. `ParamList::add` at `0x00863c02` stores the numeric list key at the
+  `ParamBase` object's `+8` field and writes the current list counter at `+0xc`, then appends the
+  pointer. `ParamList::get(key, selector)` at `0x00863894` compares the key against `+8` and its
+  second argument against `+4`; it does not use `+0xc` for matching. This narrows the request
+  shape, but the numeric keys and constructor selector values are still not mapped to named
+  ProColor fields. Because the duplicate adds reuse one pointer, the second append also overwrites
+  that object's `+0xc` counter field; downstream handling of the repeated pointer remains open.
+- `IdGenerator::Get` at `0x0014518c` parses `@M00B`'s suffix as `0x0b`. Its two-argument form
+  passes that value and operation `0x26` to the ID combiner at `0x0013fa08`, which builds
+  `0x1200b026` from the model namespace, model number, and operation number. `@M00B` is separately
+  registered to `ModelCameraToInstance`. This wrapper encodes the model operation for the queued
+  request; it does not itself resolve operation `0x26` to a sequence class.
+- `libObj.so` RTTI at `0x0125ecd0` identifies `SequenceSetProcolorMode`; its base-type pointer at
+  `0x0125ecd8` resolves to typeinfo `0x0125f578`, named `N3SFW12SequenceBaseE`. That proves the
+  sequence class exists and derives from `SFW::SequenceBase`, but no examined registry or dispatch
+  site connects it to queued operation `0x1200b026`. The existing ProColor command and
+  completion-handler names remain a separate, unjoined path.
+
+**Next static target:** follow the `ModelCameraToInstance` consumer of the queued operation ID to
+its operation handler, then determine whether it starts `SequenceSetProcolorMode` or sends
+`MSGID_SET_PROCOLOR_MODE_CMD`. In parallel, map the four numeric ParamList keys and their
+`ParamBase` selector values from the consuming code. Until those links are established, the native
+Creative Style request is a known event shape, not a verified callable contract for a picker.
+
+### Overlay implementation lead (user-reported; source pending)
+
+The user reports that an A7 III implementation currently draws a custom film-look menu through
+`fb0` over the preview. The implementation file is not available yet, so this is a lead rather than
+independently verified firmware evidence. If confirmed, it provides a separate route for drawing
+and operating the picker UI without relying on Sony's native Creative Style view. The source is
+still needed to identify how each selection changes the image and whether that result reaches
+still JPEG capture as well as the displayed preview.
+
+The existing sibling-project live-picker source is a separate A6400/A6100 implementation: it
+finds mapped OSD_A/OSD_B buffers and draws a banner, while its build profiles and hook addresses
+are target-specific. Do not treat that code as the reported A7 III `fb0` implementation or reuse
+its addresses as A7 III evidence.
+
+## Wave 33 — audit of the 2026-12-06 REA traces; the `0x2044` registry is a notification pump
+
+Driver: `research/deep_analysis/scripts/wave33.py` (`selftest` / `audit` / `registry` / `controls`).
+`SELFTEST PASS` (11 gates). The pinned image hash was rechecked:
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`.
+
+This wave audits the five REA trace bundles of 2026-12-06 (159 + 289 + 330 + 347 records) and
+closes the question they ended on — "the registry owner and runtime dispatch are still unresolved".
+
+### Why REA hit a wall, and why the wall was not in the image
+
+Two method causes, both independent of the firmware:
+
+1. **The import profile.** To get Thumb decoding, REA imported the image with a Cortex-M
+   (`armv7-m`) language profile and seeded selected entries. REA said so itself, and correctly
+   warned that this "must not be treated as a correct mixed-mode cross-reference database". Every
+   "no resolved xref" and "no direct caller" result in those bundles therefore carries no weight —
+   including the two that drove the handoff's conclusions.
+2. **Searching for a stored pointer.** REA looked for a literal word equal to the table base. Wave
+   9 established that this image is position independent and materialises **no** absolute data
+   address anywhere; the identical search returns zero for `av_command_table`, whose consumer has
+   been known since Wave 9. A zero result from that search is a property of the compiler, not
+   evidence about the table.
+
+The project already had the tool for this. One `picmap.py` query answers it.
+
+### N8 — the owner of both `0x2000`-series tables
+
+`picmap.py` resolves the PC-relative (`ldr` literal + `add pc`) channel. Querying the two bases:
+
+| Table | Base | Resolved reference |
+|---|---|---|
+| init dump | `0x647395c8` | `0x63bdf3da` |
+| dirty pump | `0x647397f8` | `0x63bdf44c` |
+| `av_command_table` (Wave 9 control) | `0x64739ca0` | `0x63bdf984`, `0x63be4aec`, `0x63be5868`, `0x63be58e2` |
+
+Both sites are in **`0x63bdf3ac`**, which has one caller (`0x63d3e624`). It is a **property-change
+notification pump**, and it decides between two tables on a state-epoch comparison
+(`[*(0x64356128)+0x998]` against a cached word at `0x645ff4ac`):
+
+- **Init branch** — walks `0x647395c8` with stride 8 and bound `cmp.w r4,#0x230` = **70 rows**.
+  Calls every handler with `force=1`, concatenates the payloads at `sp+8`, stamps an 8-byte header
+  (`type=6`, `id=0x204e`) and sends `0x59a` bytes through `0x63d3e670`. It asserts the concatenated
+  payload is exactly `0x592` bytes and otherwise logs
+  `NotifyInitSizeError current[%d] expected[%d]`.
+- **Steady branch** — walks `0x647397f8` with stride 8 and bound `cmp.w r4,#0x4a8` = **149 rows**.
+  Per row it reads a per-ID dirty byte, calls `handler(ctx, buf, force)`, emits
+  `{type=6, id, payload}` through `0x63d3e670` only if the handler returned a non-zero length, then
+  clears the dirty byte.
+
+The two loop bounds are the ground truth for both extents, and the selftest pins both `cmp.w`
+encodings to bytes. The init table's 70 IDs are a strict subset of the dirty table's 149.
+
+Supporting structure, all newly mapped:
+
+| What | Address | Role |
+|---|---|---|
+| per-ID dirty byte array | `0x646924aa + id` | one byte per property ID |
+| `0x63bdf320` | — | mark dirty (`= 1`); callers `0x63bdf334`, `0x63be4724`, `0x63be477c`, `0x63be4f8c`, `0x63be5040`, `0x63d3fcac` |
+| `0x63bdf384` | — | clear dirty (`= 0`), called by the pump after emitting |
+| `0x63bdf398` | — | read dirty → the pump's third handler argument |
+| per-property value caches | `0x64694408`..`0x64694bf6` | 142 packed blobs, each referenced only by its own handler, twice |
+| `0x6394d760` | — | getter returning the pump context `0x64356128` |
+| `0x63d3e670` | — | the emitter (tail-calls `0x63926718` with `r2 = 0x20002`) |
+
+### N8b — what the `0x2044` row actually does
+
+`0x63bda810(ctx, dest, force)` is nine instructions:
+
+```
+live   = byte[*(ctx + 0x30) + 0x40]
+cached = byte[0x646944ef]                  ; = 0x646944e7 + 8
+if force == 0 and live == cached:  return 0        ; unchanged -> nothing is sent
+cached = live
+memcpy(dest, 0x646944e7, 9);       return 9
+```
+
+So the row **reports** a value and caches it for change detection. It cannot change one. This also
+corrects the REA reading "an input byte at `param1 + 0x30 + 0x40`": the instructions are
+`ldr r4,[r3,#0x30]` then `ldrb.w r4,[r4,#0x40]` — a pointer load and then a byte load, so the
+address is `*(ctx+0x30) + 0x40`, not a flat `ctx+0x70`.
+
+`0x6396a2dc`, which `SET_MOVIE_FORMAT` calls as `(4, 0x2044, packed, packed)` **only when the
+compared format fields changed**, has **223 callers** across the image and returns early unless a
+subscriber bit for the category is set. It is a generic publish primitive.
+
+**Conclusion.** `0x2044` is a property-change notification ID. The producer announces that the
+movie format changed; the registry row serialises the new value for whoever subscribed. The whole
+chain is the report path. It is therefore not a route to sensor geometry, and the handoff's ranking
+of it as "the best remaining static lead" is withdrawn. Five trace bundles were spent on the
+notification channel.
+
+### N9 — corrections to specific REA claims
+
+| REA claim | Verdict |
+|---|---|
+| command row at `0x64739ca4` is `0x4000, 0x63be4c71, 0, 0x63be6121` | **Fields right, base off by one word.** The row starts at `0x64739ca0`; `0x64739ca4` is its handler field. It is record 0 of `av_command_table`, mapped in Wave 6, with 16-byte rows `{id, handler, flag, checker}` — so the `0` REA read as a bare separator is the Wave 6 flag word, and it is `1` in 46 of 322 records. |
+| 149 rows, ids `0x2000`..`0x20b2`, **17** missing, all pointers odd | Row count, span, ascending order and odd pointers **confirmed**; the gap count is **30**, not 17. |
+| aligned `0x2044` words only at `0x637e2398` and `0x64739968` | **Confirmed** (exhaustive, any alignment). |
+| `0x64739940` is an interior row (`0x203f`), not the start | **Confirmed.** `0x647397f8` is also not the start of the *structure*: a 70-row sibling table runs `0x647395c8`..`0x647397f8` immediately before it, and `av_command_table` begins immediately after at `0x64739ca0`. REA did not see either neighbour. |
+| no stored pointer to the table base or the row | **Confirmed and uninformative**, for the reason above. |
+| the size/sizeh lookup is a sparse 7×8 table with the quoted rows | **Confirmed.** Its base is `0x63e48f94` (32-bit words), read by validator `0x63bdf944`, which is called from the **handler**, not the checker. |
+| "the registry owner and runtime dispatch are still unresolved" | **Resolved**: `0x63bdf3ac`, see N8. |
+
+### N10 — the movie-format command path, mapped
+
+`SET_MOVIE_FORMAT` (`0x63be4c70`, av command `0x4000`) names its own fields through the log string
+`SET_MOVIE_FORMAT[size:%d fr:%d asp:%d sizeh:%d proxy:%d proxysize:%d proxyfr:%d raw:%d rawsize:%d]`.
+Request bytes map to state struct `0x645ff774` as `+0x20` size, `+0x24` fr, `+0x2c` asp, `+0x30`
+sizeh, `+0x34` proxy, `+0x38` proxyfr, `+0x3c` raw.
+
+Four legality tables gate the request; three of them were not previously mapped:
+
+| Table | Base | Shape | Index | Reached by |
+|---|---|---|---|---|
+| size × fr | `0x63f939a0` | 7×6 bytes | `6*size + fr` | validator `0x63bdf914` |
+| size × sizeh | `0x63e48f94` | 7×8 words | `8*size + sizeh` | validator `0x63bdf944` |
+| proxysize × raw | `0x63f93268` | 7×6 bytes | `6*proxysize + raw` | inline at `0x63be4d8a` |
+| fr × raw | `0x63f93244` | 6×6 bytes | `6*fr + raw` | inline at `0x63be4daa` |
+
+`0x63bdf944` also **normalises** a zero `sizeh` to the row's default (column 0) and writes it back
+through the caller's pointer.
+
+On accept, the handler does not call into imaging. It packs request bytes `[2..7]` and calls
+`0x63be4c10(packed, packed, 0x63be40d8)`, a **single-slot deferred-completion poster**: it writes
+`{byte flag, u16, u32, fnptr}` into `0x645ff614` and logs
+`receive[%d,%d] before comp[%d,%d] (QUEUEING)`. `0x645ff614` has exactly two touchers — that poster
+and the drainer `0x63be5770`. The stored callback `0x63be40d8` is a **completion predicate**: it
+compares three field pairs between two objects, and on a match writes `0xf000` to a result word and
+logs `SET_MOVIE_FORMAT_COMP[0x%x]`. It applies nothing.
+
+There is also a **forced-format override** at `0x63be4e02`..`0x63be4e2c`: when `byte[obj+0x10]` is
+set, the handler overwrites the state with `size=4`, `fr=2`, `asp=0`, `sizeh=6` regardless of the
+request. That is a lever worth its own trace, since it is the one site that rewrites the accepted
+format after validation.
+
+### N10b — a bounded negative on the format fields
+
+From `picxref.py base 0x645ff774` (its own `SELFTEST PASS`, 13 gates): the whole field group
+`+0x20..+0x3c` sees **41 accesses in exactly five functions** — `0x63be4afc`, `0x63be4c70`,
+`0x63be50bc`, `0x63be6120`, `0x63bea53c`. **No function outside the AV-command module reads any of
+them.** Of 739 offsets touched in this struct, only 22 are shared with other modules, and none of
+those 22 is a format field. (Counts corrected in Wave 36 after a picxref defect fix; the
+field-group figure of 41 accesses in five functions is unchanged.)
+
+Bounds on that negative, stated explicitly:
+
+- `picxref` covers inline PIC, getter thunks and argument thunks — four of the five known
+  addressing channels.
+- Channel 5 (GOT-slot pointer load, Wave 23) is checked separately: `0x645ff774`, `0x645ff614`,
+  `0x64356128`, `0x646924aa` and `0x646944e7` each occur **zero** times as a stored word anywhere in
+  the image, with the GOT itself as a positive control (one stored word, at `0x64756d60`). So none
+  of these objects is reachable through a statically initialised slot. This does not exclude a slot
+  filled at runtime by code that computes the address arithmetically.
+
+So the requested geometry does not travel to the front end by any module reading these fields. The
+hand-off is the deferred-completion queue and whatever the drainer `0x63be5770` runs, which is where
+the next trace belongs.
+
+### N11 — a control that does NOT pass
+
+The per-property caches are packed, so the gap from one blob to the next should equal that
+property's payload length, and the init table's 70 lengths should sum to the `0x592` the pump
+asserts. **The control is inconclusive:** 61 of 70 rows map to a PIC-resolved blob, 3 touch more
+than one, and the summed gaps reach `0x3b7`, not `0x592`. Nine rows have no resolved blob, so the
+sum is over a subset. **`0x592` must not be cited as reproduced.** The row counts do not depend on
+it — they come from the pump's own loop bounds, which the selftest pins to bytes.
+
+### Next trace
+
+1. **`0x63be5770`, the completion-queue drainer.** It is the only other toucher of `0x645ff614` and
+   it runs the stored callback. Follow what it calls between dequeue and completion; that is where
+   the accepted format becomes hardware state.
+2. **The forced-format override at `0x63be4e02`.** Identify the object whose `+0x10` byte gates it
+   and what `size=4, fr=2, asp=0, sizeh=6` corresponds to.
+3. **`asp` downstream.** `asp` is validated by no table (unlike size/fr/sizeh/raw) and is read only
+   inside the command module. Determine whether any accepted `asp` value reaches the front end at
+   all, which decides whether a 3:2 request is even expressible.
+4. Do **not** re-open `0x2044`, the registry at `0x647397f8`, or `0x6396a2dc` as geometry leads.
+
+## Wave 34 — the apply side: the VD_Pre bridge, the state copy graph, and a sixth addressing channel
+
+Driver: `research/deep_analysis/scripts/wave34.py` (`selftest` / `copies` / `vdpre` /
+`liveness`). `SELFTEST PASS` (19 gates). Image hash rechecked.
+
+Wave 33 ended on a live question: the AV command module writes the movie format to
+`0x645ff774`, no other module reads those fields, so how does the format reach the front
+end? This wave answers the structural half, and shows precisely why the field-liveness
+half cannot be answered with the repo's current tooling.
+
+### P1 — the bridge is the vertical-drive handler
+
+`0x639526ac` is the SyncTask vertical-drive pre-handler: `SyncTask.cpp`, log strings
+`VD_Pre S`, `VD_Pre S_OF`, `VD_Pre: start delayed %dV => %dV %dus`. It has zero direct
+callers (a task entry) and 149 callees. Once per vertical drive it:
+
+1. calls the drainer `0x63be5770` with `r0 = 0x640e0998`, which takes lock `0x17`,
+   memcpys the whole `0x9dc`-byte AV state record out of `0x645ff774`, and in the same
+   critical section moves any pending completion record from `0x645ff614` to `0x64600154`;
+2. builds a `0x5c`-byte query record on the stack from the snapshot;
+3. builds a pointer **descriptor** at `0x64356310`;
+4. calls a chain of eight subsystem appliers, each as `f(descriptor, stack_out, index)`.
+
+### P2 — the record is copied, not shared
+
+| Copy | Address | Written by |
+|---|---|---|
+| live | `0x645ff774` | the AV command module (Wave 33) |
+| VD snapshot | `0x640e0998` | drainer `0x63be5770`, memcpy `0x9dc` |
+| VD committed | `0x640e50b8` | `0x63d43916`, a composite copier |
+| CaptureManager | `0x6432f40c` (`0x6432f3cc + 0x40`) | `0x638efdc0`, `CaptureManager_FunctionIF.cpp` |
+
+`0x63d43916` copies `0x9dc`, then `+0x9c0` (`0x50`), `+0x2700` (`0xce8`), and the
+`+0x3380` / `+0x3400` blocks — so the movie-format record is only the **first region of a
+much larger composite state object**. It is called from VD_Pre and from the sibling
+high-speed handler `0x63951780` (`HS0_Mai S` / `HS1_Mai S` / `HS2_Mai S`).
+
+The CaptureManager object is reached **only** through GOT+`0x3d84` (Wave 23's channel 5):
+15 loaders, all inside its own accessor family `0x638efc7c`..`0x638f0114`. Those accessors
+read the copy at exactly one offset — state `+0xd0`, as `[obj+0x110]` — plus their own flag
+block `+0xa1c`..`+0xa26`. `0x6432f40c` is never a stored word.
+
+**This explains Wave 33's N10b negative.** No module outside the AV-command module reads
+the format fields at `0x645ff774` because downstream code reads a *copy at a different
+base*. The negative was correct and was about the wrong object.
+
+### P3 — the query record and its two consumers
+
+At `0x63952f26` VD_Pre zeroes a `0x5c`-byte stack record and fills it from the snapshot:
+
+| record | from |
+|---|---|
+| `+0x04` | `fr` (state `+0x24`) |
+| `+0x10` | `size` (state `+0x20`) |
+| `+0x14` | `sizeh` (state `+0x30`) |
+| `+0x1c` | `asp` (state `+0x2c`) |
+| `+0x44`, `+0x48` | state `+0x114`, `+0x118` |
+
+The record is stored nowhere and consumed by exactly two predicates:
+`0x63d4300c` reads `+0x38`, `+0x10`, `+0x04`, `+0x48`; `0x6394cc48` reads `+0x10`, `+0x04`,
+`+0x44`, with a 9-entry `tbb` on `byte[0x640e1a4c] >> 4` selecting the row. **Neither reads
+`+0x1c`.**
+
+### P4 — the descriptor, and a sixth addressing channel
+
+`0x63d432a6` and its seven sub-builders fill `0x64356310` (VD) and `0x6435606c` (HS) with
+pointers into the composite state's regions (`+0`, `+0x9c0+0x1c`, `+0xa20+0xc`, `+0x2700`,
+`+0x3380`, `+0x4500+0x44`, …). `0x63d43122` stores the state base itself at `desc[0]`.
+
+So every subsystem downstream of VD_Pre reaches the movie-format record as
+**`desc[slot] + offset`**. The appliers are thin wrappers that cache the descriptor and work
+through its slots; `0x637cabfc` memcpys `0xbc` bytes of it to `0x6420e0ec` and then
+dereferences slots.
+
+**None of `picmap`, `picxref`, `litmap`, `gotxref` or `recscan` resolves that double
+indirection.** It is a sixth addressing channel in this image, after Wave 23's GOT-indirect
+fifth, and it is the reason no downstream field consumer is visible for *any* format field.
+
+The applier chain, each `f(descriptor, stack_out, index)`:
+`0x63bd4b4c`, `0x637cabfc`, `0x63bd7da8`, `0x63ae8c58`, `0x639ce21c`, `0x63c02350`,
+`0x6392f644`, `0x63becef8`.
+
+### P5 — field liveness, and the gap stated plainly
+
+| Base | picxref coverage | `asp` |
+|---|---|---|
+| `0x645ff774` | 674 instances / 1986 accesses / 739 offsets | read 3× — `0x63be4b3e`, `0x63be4ca6`, `0x63be615e`, all in the command module |
+| `0x640e0998` | 254 instances / 747 accesses / 233 offsets | read 1× — `0x63952f50`, the marshalling read |
+| `0x640e50b8` | 2 instances / 0 field accesses | never field-accessed |
+| `0x6432f40c` | GOT-only, invisible to picxref | accessors read state `+0xd0` only |
+
+**This is not a finding that `asp` is dead.** The two well-covered bases are the live record
+and the snapshot, both read by the AV/sync modules; everything downstream goes through the
+descriptor channel, which hides `size`, `fr`, `asp` and `sizeh` equally. A zero result for
+`asp` through these tools carries the same weight as a zero result for `fr`, which certainly
+does have consumers. The question is now crisp and bounded: **does any consumer of
+`0x64356310` or `0x6435606c` load slot 0 and then read `+0x2c`?**
+
+### P6 — the format path and the receiver-timing path are separate
+
+A forward call-graph walk from VD_Pre reaches 2,341 functions within depth 6 and does **not**
+reach the Path A VTOTAL generator `0x63b74f28`, whose only caller remains `0x63b652d0` — the
+function `test18` patched. The movie-format apply path and the receiver-timing path are
+distinct subsystems, so a lever in one does not imply a lever in the other.
+
+### P7 — the completion machinery is acknowledgement only
+
+The poster `0x63be4c10` serves 16 AV commands. The staging slot `0x645ff614` has exactly two
+touchers (poster and drainer); the drainer moves the record to `0x64600154`, which the
+`_COMP` predicates poll: `SET_MOVIE_FORMAT_COMP` `0x63be40d8` and `SET_SPOT_METER_FOCUS_COMP`
+`0x63be4074` both read `[0x64600154+4]` and compare field pairs. They apply nothing.
+
+### Retracted within this wave
+
+An intermediate reading took `[0x6420e0ec+0x24]` as the `fr` field of an imaging-side copy of
+the format record, and concluded that imaging reads `fr` but not `asp`. That is **wrong and
+withdrawn**: `0x637cabfc` receives the *descriptor*, not the state base, so `0x6420e0ec` is a
+descriptor cache and `+0x24` is slot 9, dereferenced as a pointer at `0x637c972c`. No
+imaging-side copy of the format fields was found.
+
+### Next trace
+
+1. **Build the forward descriptor tracker.** For a descriptor base and slot index, find every
+   consumer that loads that slot and the offsets it then reads. This unblocks the liveness
+   question for all four format fields at once, and it is reusable for every other subsystem
+   VD_Pre feeds.
+2. With that in hand, answer the `asp` question on `0x64356310` slot 0 `+0x2c`.
+3. **The forced-format override** at `0x63be4e02`..`0x63be4e2c` (`size=4, fr=2, asp=0,
+   sizeh=6`) still has no identified gate object; it is the only site that rewrites the
+   accepted format after validation.
+4. The eight appliers are unnamed. `0x637cabfc` sits in the `0x637cxxxx` range next to the
+   Path B SGC addresses, so naming them is worth a pass.
+
+## Wave 35 — a forward descriptor-slot tracker, and the aspect field has no consumer
+
+Driver: `research/deep_analysis/scripts/wave35.py` (`selftest` / `slots` / `track` / `asp`).
+`SELFTEST PASS` (16 gates). Image hash rechecked.
+
+Wave 34 identified a sixth addressing channel — subsystems reach the movie-format record as
+`desc[slot] + offset` — and left the field-liveness question open because no tool resolved it.
+This wave builds the tool and answers the question.
+
+### Q1 — the tracker
+
+Two stages, both gated:
+
+1. **Slot recovery.** `0x63d432a6`'s seven sub-builders are straight-line code, so a small
+   symbolic evaluator (`r0` = composite state base, `r1` = descriptor) recovers the layout.
+   **46 slots are assigned: 30 resolve to `state_base + K`, 16 are pointers loaded out of the
+   state** (`*(state+0x4540..0x4558)`) and so are not resolvable from the image at rest.
+   `desc+0x00 = state_base + 0` — the movie-format record. Four slot values are pinned to
+   hand-decoded answers in the selftest (`+0x00`, `+0x04` = `+0x9dc`, `+0x08` = `+0xa2c`,
+   `+0x0c` = `+0x2708`), plus a negative control at an unassigned offset.
+2. **Forward dataflow.** Enter a consumer with a register holding the descriptor, propagate
+   `desc[slot]` loads into `state_base + K`, record every offset then applied, and invalidate
+   registers on write and across calls so no stale base can be carried.
+
+### Q2 — eight descriptor caches, not one
+
+Each of VD_Pre's eight appliers conditionally `memcpy`s `0xbc` bytes — 47 slots — of the
+descriptor into its own buffer, then works through that copy:
+
+| Applier | Cache |
+|---|---|
+| `0x63bd4b4c` | `0x645f38a8` |
+| `0x637cabfc` | `0x6420e0ec` |
+| `0x63bd7da8` | `0x645ff048` |
+| `0x63ae8c58` | `0x643b1658` |
+| `0x639ce21c` | `0x64360508` |
+| `0x63c02350` | `0x64607ab0` |
+| `0x63becef8` | `0x6460188c` |
+| `0x6392f644` | `0x64346dcc` |
+
+Each cache is PIC-formed inside its own applier, which the selftest gates for all eight. The
+consumer set is therefore the eight appliers plus every function that PIC-forms one of the
+caches: **29 frames**.
+
+### Q3 — the result, with its positive control
+
+Across those 29 frames the tracker resolves **27 field accesses at 13 distinct state offsets**:
+
+| State offset | Accesses |
+|---|---|
+| `+0x0004` | 5 (halfword) |
+| `+0x0544` | 1 |
+| `+0x09e4`, `+0x09e8` | 1, 6 |
+| `+0x0a30`, `+0x0a3c`, `+0x0abc`, `+0x0acf`, `+0x0adc` | 1, 1, 1, 6, 1 |
+| `+0x0f54`, `+0x0f69`, `+0x279a`, `+0x3918` | 1 each |
+
+And for the movie-format fields:
+
+| Field | Offset | Accesses |
+|---|---|---|
+| size | `+0x20` | **0** |
+| fr | `+0x24` | **0** |
+| asp | `+0x2c` | **0** |
+| sizeh | `+0x30` | **0** |
+| proxy / proxyfr / raw | `+0x34` / `+0x38` / `+0x3c` | **0** |
+
+**The positive control is built in.** `+0x0004` and `+0x0544` are inside the movie-format
+record and are reached through slot 0, six times. Slot 0 is therefore dereferenced and read by
+these consumers, so a zero count for the format fields is a property of the code, not a dead
+channel or a broken tracker.
+
+### Q4 — the complete consumer set for the aspect field
+
+Collecting Wave 33, Wave 34 and this wave, every read of `asp` in the image is:
+
+| Base | Site | What it is |
+|---|---|---|
+| `0x645ff774+0x2c` | `0x63be4ca6` | `SET_MOVIE_FORMAT`'s change-compare, to decide whether to notify |
+| `0x645ff774+0x2c` | `0x63be4b3e` | the sibling setter `0x63be4afc`, same purpose |
+| `0x645ff774+0x2c` | `0x63be615e` | `CheckSetMovieFormat` |
+| `0x640e0998+0x2c` | `0x63952f50` | VD_Pre marshalling it into the `0x5c` query record |
+| query record `+0x1c` | — | read by neither `0x63d4300c` nor `0x6394cc48` |
+| descriptor slot 0 `+0x2c` | — | 0 of 29 tracked frames |
+| `0x640e50b8`, `0x6432f40c` | — | no field access / state `+0xd0` only |
+
+**Nothing in this image acts on the value of `asp`.** It is accepted, range-checked by no table
+at all, stored, compared for change detection, published as part of notification `0x2044`,
+snapshotted once per vertical drive, and marshalled into a query record that ignores it. The
+same holds for `sizeh`, `proxy`, `proxyfr` and `raw` on the apply side; `size` and `fr` are the
+only two fields with a consumer that reads them (`0x6394cc48` and `0x63d4300c`).
+
+**Consequence for open gate: the aspect field is not a lever.** docs/01's "strongest unresolved
+candidate — format aspect to sensor mode" is now answered in the negative, on the apply side,
+for this firmware build. Setting `asp` to a 3:2 code cannot change the readout because no code
+reads `asp` to select anything.
+
+### Bounds
+
+- The tracker resolves one frame per consumer. It follows a descriptor handed to a callee in
+  `r0`-`r3`, but the only such hand-offs in the appliers are to `memcpy` (`0x63ad2a58`), which
+  is how the eight caches are filled, so there is nothing further to follow in this channel.
+- Each applier also stores *derived* values into its cache at `+0xbc` and beyond. Those
+  per-subsystem layouts are a separate analysis; a format field could in principle be
+  transformed into one of them by an applier, but no applier reads a format field to begin with,
+  which is the point.
+- The `+0x144`..`+0x164` "accepted format shadow" group in `0x645ff774` is a different
+  representation, written by `0x63be4138`, `0x63be4178`, `0x63be45dc`, `0x63be467c`,
+  `0x63be46e0` and read by `0x63be86dc`, `0x63be8710`, `0x63be8744`, `0x63be88b0`,
+  `0x63be8d9c`. Those writers belong to **other** AV commands, not to `0x4000`, and none of
+  them reads `0x645ff774+0x2c`. It is not an `asp` representation, but it has not been mapped.
+
+### Next trace
+
+1. Map the `+0x144`..`+0x164` shadow group and name the commands that own it, to close the last
+   representation of movie-format-like state.
+2. `size` and `fr` are the live fields. `0x6394cc48`'s `tbb` selects on
+   `byte[0x640e1a4c] >> 4`; identify that object and what its nibble means, since that is what
+   decides whether the per-frame path treats a given `size`/`fr` as allowed.
+3. The forced-format override at `0x63be4e02` still has no identified gate object.
+
+
+## Wave 36 — a `picxref` defect: `push`/`pop` modelled as memory accesses
+
+Found while chasing a write to snapshot `+0x10b4` that turned out not to exist. Fix and gate in
+`research/deep_analysis/scripts/picxref.py`; `SELFTEST PASS` (15 gates, two new).
+
+### The defect
+
+`picxref.analyse` handled multi-register transfers with one branch:
+
+```python
+elif st in ("ldm","ldmia","ldmdb","stm","stmia","stmdb","push","pop") and ops[0].type == ARM_OP_REG:
+    b = md.reg_name(ops[0].reg)          # assumed to be the base
+```
+
+For `ldm`/`stm` that is right: capstone puts the base in `ops[0]`, then the register list. But
+`push` and `pop` are **sp-implicit** and capstone emits **no base operand** for them, so `ops[0]`
+is the first *listed* register. Whenever a tracked base happened to be restored by an epilogue,
+the branch invented one phantom access per remaining register in the list.
+
+Concrete instance: `pop.w {r4, r5, r6, r7, r8, sb, sl, fp, pc}` at `0x6394e0cc`, the epilogue of
+`0x6394db1e`, which held `0x640e0998 + 0x10b0` in `r4`. It produced **8 phantom word writes** at
+`+0x10b0`, `+0x10b4`, … that no instruction performs.
+
+### The fix and its gate
+
+`push` and `pop` are removed from the branch, with the reason recorded in a comment. Two gates
+were added next to the existing `ldm` gate:
+
+- negative: the `pop.w` at `0x6394e0cc` must contribute **no** rows;
+- control: the same function must still report its genuine accesses.
+
+**The gate was verified to catch the bug.** With the defect restored it reports 8 rows and
+`SELFTEST FAIL`; with the fix, 0 rows and `PASS`, while the function's genuine access count goes
+from 184 to 176 — the 8 phantoms, and nothing else.
+
+### Corrected counts
+
+Phantoms were false positives, never false negatives, so **no negative result in any earlier wave
+is weakened** — including Wave 34's and Wave 35's `asp` results, which stand unchanged
+(`0x645ff774+0x2c`: 7 accesses, 3 of them reads, at `0x63be4b3e`, `0x63be4ca6`, `0x63be615e`;
+`0x640e0998+0x2c`: 1, the marshalling read at `0x63952f50`).
+
+| Query | Was | Now |
+|---|---|---|
+| `0x645ff774` accesses | 2032 | **1986** |
+| `0x645ff774` offsets | 739 | 739 |
+| `0x645ff774` offsets shared with other modules (Wave 33 N10b) | 26 | **22** |
+| `0x640e0998` accesses | 756 | **747** |
+| `0x640e0998` offsets | 234 | **233** |
+| `0x63bea53c` seeded-path accesses (picxref's own gate) | 583 | **578** |
+
+Wave 33's N10b field-group figure — 41 accesses in exactly five functions, no format field shared
+with any other module — is unchanged, as is Wave 34's copy graph and Wave 35's tracker output
+(the tracker is independent of picxref).
+
+Every wave that quoted a `picxref base` access or offset count before this fix overstates it by
+the number of epilogues that happened to restore a tracked base. The affected numbers above are
+the ones this project's documents cite; others should be re-run rather than trusted.
+
+## Wave 37 — Path B is a reporting path; there is no check to relax
+
+Driver: `research/deep_analysis/scripts/wave37.py` (`selftest` / `flag` / `stages` /
+`misfire` / `publish` / `thresholds` / `verdict`). `SELFTEST PASS` (37 gates).
+
+docs/01 Path B proposes making the receiver tolerate the taller frame by patching "the SGC
+frame-start predicate (`0x637a8928` / `0x637a8948`, the 'is previous frame started' check) or the
+`SetZpdPreOutParams` resource-busy check (`0x637a1e26`) so frame N+1 isn't armed early / the
+misfire doesn't trigger." Those addresses were reached from the camlog signature of the freeze.
+Decoding them shows the **same error Wave 33 found for `0x2044`: the code that prints the symptom
+was taken for the code that decides.**
+
+### Q1 — the "frame started" flag is software bookkeeping
+
+`0x637a8928(obj)` returns bit 0 of a plain word at `obj + 0xa1410`; `0x637a8938(obj, v)`
+read-modify-writes that same word with `bfi`. Both are pinned to bytes in the selftest. Nothing
+here samples a line counter, a frame length or a VTOTAL — it is a flag the firmware sets and
+clears itself (`0x63ce6f16` is the stage reset, which clears this flag and its siblings).
+
+### Q2 — the predicate gates a log call and nothing else
+
+`0x637a8948` is the only in-image user of the getter:
+
+```
+lock(obj+4); if (flag_get(obj)) log("imgSGC:Last frame is not started."); unlock(obj+4)
+movs r1,#1; pop {r4,lr}; b.w 0x637a8938        <-- set the flag, unconditionally
+```
+
+Both arms of the branch converge: the only instructions it skips are a string load and the call
+to the logger `0x6396abc0`, which the selftest gates. The flag-set is a **tail call** after the
+join, so it runs whichever way the branch goes. Inverting this predicate changes no behaviour; it
+only silences a message.
+
+### Q3 — ten stages, one shape
+
+The string `"Last frame is not started."` occurs ten times — `LnkSGC`, `LnkSGC sub`, `RcvSGC`,
+`imgSGC`, `nrSGC`, `OfSGC`, `TrsSGC`, `DrvSGC`, `OutSGC`, `ZpdPreSGC` — each referenced from
+exactly one site, each site inside a reporter of the same shape. Across all ten there is
+**exactly one** write outside a stack frame (`strb r6,[r4,#9]` at `0x637ab9d4`, in the `DrvSGC`
+reporter), and **nine of the ten have no branch that gates anything but diagnostics**. `DrvSGC`
+is the one that does slightly more, and all of it is bookkeeping: its extra branches gate
+`0x637ab648`, `0x637ab6e4` and `0x637ab6f0`, three bit-field setters on `obj + 0xa1108`,
+`+0xa112c` and `+0xa1130`.
+
+### Q4 — the misfire arm writes nothing at all
+
+`0x637a3688` (the `SetZpdPreOutParams` tail) tests `zpd_pre_sgc_check` = `0x63ce98b4`, which is
+the same shape again: bit 0 of `obj + 0x99110`. On the misfire arm it logs
+`"[SetZpdPreOutParams]Last frame misfire?:Resource%d"` and calls two dumpers; the other arm
+returns at once. The two dumpers are `0x637a2b50` (`"HVcnt:D%08x,R%08x…"`, `"Fcnt:…"`) and
+`0x637a2d5c` (`"Satus:D%x,…"`, `"Start:D%x,…"`) — **the camlog lines this project recorded**,
+which confirms the identification. Each makes **zero** stores outside its own stack frame, and
+the only non-accessor function either one calls is the logger. `0x637a3688` itself writes
+nothing. The whole misfire path is a report.
+
+### Q5 — `0x637a1e26` is not a busy check
+
+```
+r3 = got[0x790]; r1 = table[i]; r3 = [obj+0x28]; tst r1, r3; beq skip
+r0 = table[i+4]; blx [[r0]+0xc]          ; i += 8; cmp i,#0xe8; bne
+```
+
+A 29-entry `{mask, listener}` publish loop that calls vtable slot `0xc` — the same shape as Wave
+33's `0x6396a2dc`. The `tst` selects a *recipient*; it does not gate frame arming.
+
+### Q6 — there is no tolerance constant in the region
+
+A tolerance has to be compared against something. Across the whole 64 KiB SGC region
+`0x637a0000`..`0x637b0000` there are only **three distinct immediates** in `0x100`..`0x10000`, and
+the only comparison at line-count scale is `cmp.w r3,#0x8000` — a range bound. **None** of 3734,
+3826, 3300, 3376, 3468, 455, 3840, 2160 or 1080 appears anywhere in it.
+
+**Positive control for that scan:** the same scanner, run over the notification region, finds
+Wave 33's two pinned loop bounds at exactly their known addresses — `0x230` at `0x63bdf410` and
+`0x4a8` at `0x63bdf482`. The scanner does find real bounds; the SGC region has none.
+
+### Verdict
+
+**Path B is withdrawn.** It is not blocked by test18's code-persistence wall — it is empty: there
+is no predicate at these addresses whose outcome changes whether a frame is armed, and no
+constant to relax. The SGC layer tracks per-stage "started" flags and reports when one is still
+set; the line counting it reports on happens elsewhere. That leaves **Path A (VTOTAL) as the only
+software mechanism identified**, and Path A is blocked on camera by test18.
+
+A reusable tool comes out of this: `classify` labels a function *diagnostic-only* when it writes
+nothing outside its stack frame and calls only the logger, pure accessors, or functions that are
+themselves diagnostic; `no_branch_controls_work` is true when no conditional branch in it gates
+anything else. The positive control is `CheckSetMovieFormat` (`0x63be6120`), which the same test
+correctly refuses to call diagnostic.
+
+### Bounds
+
+- `classify` is intraprocedural with recursion depth 3 for the callee test, and reads direct
+  `bl`/`blx` only. A reporter that reached real work through a function pointer would not be
+  caught; none of the ten contains an indirect call.
+- The threshold scan covers Thumb decoding of one 64 KiB region and immediates in
+  `0x100`..`0x10000`. A threshold held in *data* and loaded at runtime would not appear in it —
+  but that is the Path A question (`rt_t18`/`rt_t40`), already answered: VTOTAL is invariant
+  across every capture-side patch.
+- `0x637a8948` has no callers in `functions.json`: these reporters are reached through the
+  per-stage vtables, so the call graph above them is not enumerated here.
+
+## Wave 38 — VTOTAL has a RAM-resident additive override, in .bss
+
+Driver: `research/deep_analysis/scripts/wave38.py` (`selftest` / `chain` / `control`).
+`SELFTEST PASS` (28 gates).
+
+Wave 37 left Path A as the only identified mechanism, blocked because test18's lever was an
+*instruction immediate* and the camera restores code after recording — while its **data** patch
+persisted. So: does VTOTAL have any data-resident input?
+
+### Q1 — the three addends, and which one is an out-parameter
+
+The expression test18 patched, at `0x63b65f30`..`0x63b65f50` inside `0x63b652d0`:
+
+```
+VTOTAL = h[sp+0x114] + h[sp+0x10a] + h[sp+0x108] + 0x1000
+                                                   ^^^^^^ test18 patched this (-> 0x1140)
+```
+
+Of the three addends, `sp+0x108` and `sp+0x10a` are written many times in the function.
+**`sp+0x114` is never stored to directly anywhere in its 0x1374 bytes** (gated): its *address*
+is passed to callees as an out-parameter. So do `sp+0x116`, `+0xec`, `+0xee` and `+0xf2`.
+
+### Q2 — the filler, and the override
+
+`0x63b74e18` is the callee that fills it:
+
+```
+obj = *(GOT + 0x53b4) = 0x643450f8            (channel 5, Wave 23)
+r6  = [sp+0x18]                                = the first outgoing stack arg
+if (h[obj+0xb0] || h[obj+0xb4]) *r6 = h[obj+0xb0] + h[obj+0xb4]
+if (h[obj+0xb2] || h[obj+0xb6]) *r7 = h[obj+0xb2] + h[obj+0xb6]
+```
+
+The argument mapping is pinned end to end: the call site at `0x63b65f1e` does
+`add r0,sp,#0x114` then `stm.w sp,{r0,r7}`, and `0x63b74e18` pushes six registers (`0x18`
+bytes), so its `[sp+0x18]` **is** that argument. `0x63b74c5c`, a sibling filler, carries the
+same `0x1000` constant as a `sub.w r3,r3,#0x1000`.
+
+**The store is conditional.** When both halfwords are zero the slot keeps its prior value. They
+are zero in the image — and so is the whole object: the first `0x200` bytes are all zero, so
+`0x643450f8` lives in **.bss** and the ROM holds no initialiser for it.
+
+So `h[0x643451a8] + h[0x643451ac]` is an **additive bias on VTOTAL, held in RAM, zero by
+default** — the same quantity test18 tried to bias, reachable without modifying a single
+instruction.
+
+### Q3 — the object
+
+`gotxref.py slot 0x64758c68` gives 42 loads in ~35 functions, all across the receiver/imaging
+range `0x63b5xxxx`..`0x63bd6xxx`: a widely shared parameter block. `picxref.py base 0x643450f8`
+returns **0** instances — it is reached only through the GOT, which is why no earlier wave saw
+it.
+
+### Q4 — nothing in the receiver/imaging code writes it
+
+The first write scan had **no positive control** (zero writes at zero offsets, so a detector that
+never fires), and adding displacement tracking through `add`/`sub` changed nothing — 56 reads at
+45 offsets, still zero writes. The control came from scanning **sibling GOT slots into the same
+.bss region**:
+
+| GOT slot | Points at | Load sites | Reads | Writes |
+|---|---|---|---|---|
+| `0x64758c68` | obj+0 (this object) | 42 | 61 / 49 offs | **0** |
+| `0x647562bc` | obj+0x100 | 27 | 95 / 84 offs | 0 |
+| `0x64753c28` | obj+0x500 | 87 | 425 / 358 offs | 0 |
+| `0x64759148` | obj+0x1080 | 9 | 31 / 8 offs | **3** |
+
+The last row is the **positive control**: the same detector finds three register-offset stores
+(`strb r4,[r2,r1]`) there. So the zeros are now meaningful — across 156 load sites, 581 reads at
+491 offsets, this region is **read-only to the receiver/imaging code**.
+
+Two more channels are excluded, each with its own control:
+
+- **Channel 1 (PIC):** `picxref base 0x643450f8` returns 0 instances; `picmap` resolves no site to
+  it. Control: `picmap` does resolve the GOT base.
+- **Channel 2 (MOVW/MOVT):** zero pairs image-wide produce an address in `0x64345000`..`0x64346000`.
+  Control: the same scan finds 127 MOVW/MOVT pairs image-wide, 49 landing in the data region.
+
+**So `obj+0xb0`/`+0xb4` is a dormant hook: read once by `0x63b74e18`, written by nothing this
+analysis can reach.** That is a statement about the code, not a proof about runtime — the block is
+`.bss`, so something must fill it, by bulk transfer or by a register-offset store whose base a
+per-slot tracker cannot attribute. The three pointer hand-offs found were all in `r3`, not the
+`r0` of a fill routine.
+
+### Why this matters
+
+test18's finding was that code reverts and data persists. This wave locates a **data** input to
+the exact expression test18 biased in code. If the kit can write two halfwords at `0x643451a8`
+and `0x643451ac` at the right moment, VTOTAL gains an arbitrary additive bias with no executable
+change — which is the one thing known to survive a recording on this camera.
+
+### Next trace
+
+1. **The writer is still unfound, and three channels are now excluded** (PIC, MOVW/MOVT, and the
+   GOT slots of this region, each with a control). What remains: a bulk fill whose destination
+   register comes from a computed base, or a register-offset store like the control's
+   `strb r4,[r2,r1]`. A whole-image scan for stores whose base register traces back to any of the
+   12 GOT slots in `0x64345xxx`..`0x64346xxx` would close it.
+   **But note the practical asymmetry:** if nothing writes the pair, a RAM poke to it would not be
+   overwritten — which makes it a *better* lever, not a worse one. The static case is now strong
+   enough to test on camera rather than extend further.
+2. Confirm which side of the capture/receiver boundary `sp+0x114` lands on. `rt_t18`/`rt_t40`
+   hold 3734 and were invariant across every *capture-side* patch; this wave does not show that
+   `0x63b652d0`'s output reaches them.
+3. The other out-parameters — `sp+0x116`, `+0xec`, `+0xee`, `+0xf2` — have the same shape and are
+   filled by `0x63b74c5c`, `0x63b75b08`, `0x63dbc474`, `0x63dbc3f8`. Map them too.
+
+## Wave 39 — the camera test for the Wave 38 bias: stage 1, read-only
+
+Driver: `research/deep_analysis/scripts/wave39.py` (`selftest` / `plan`). `SELFTEST PASS` (23 gates).
+Runner: `linux/vtotal_bias_test.sh`. Kit change: one `DUMP` range, `vt_bias_obj`.
+
+### Why the experiment measures before it perturbs
+
+`0x63b74e18` **replaces** VTOTAL's first addend; it does not add to it. Writing `h[obj+0xb0] = N`
+does not make VTOTAL `normal + N` — it makes the first addend exactly `N`. The normal value of
+`sp+0x114` is a stack slot, invisible to a RAM dump, so **the effect of a write is not predictable
+from the image**. Writing blind could set VTOTAL to any value, including one that needs a battery
+pull to clear. Hence two stages.
+
+### Stage 1 (shipped)
+
+A new read-only range in the kit's dump library:
+
+```c
+{"vt_bias_obj", 0x643450f8u, 0x100u},   /* .bss, *(r9+0x53b4) with r9 = 0x647538b4 */
+```
+
+`N_DUMP` 24 → 25. The dump writes nothing to the camera. It reports the live halfwords at
+`+0xb0`/`+0xb2`/`+0xb4`/`+0xb6`, and `rt_t18`/`rt_t40` (the receiver VTOTAL, 3734 stock) were
+already in the table.
+
+Reading the result:
+
+- **all four zero** → the pair is dormant live as well as in ROM, `0x63b74e18` skips its store,
+  and nothing maintains these fields. Stage 2 is worth building.
+- **any non-zero** → something does fill the object, so Wave 38's "written by nothing on any
+  channel" bound is incomplete. Find the writer first; stage 2 must preserve the live value.
+
+### Stage 2 (specified, deliberately not shipped)
+
+Set `h[obj+0xb0] = N`, `h[obj+0xb4] = 0`, dump `rt_t18`/`rt_t40` again. The informative quantity
+is the delta:
+
+```
+VTOTAL_after - VTOTAL_before  =  N - h[sp+0x114]_normal
+```
+
+One run both proves the chain is live and measures the addend's normal value. If VTOTAL does not
+move at all, this path does not feed `rt_t18`/`rt_t40` and the Wave 38 lever is capture-side —
+which is the open caveat Wave 38 recorded.
+
+### Build provenance, and a repo finding
+
+`libJit_m3og_dump.so` was rebuilt with the kit's own pinned toolchain (`ziglang` 0.13.0 from the
+project venv) and the kit's exact flags. New SHA-256
+`8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b`, 37456 bytes (+32), still
+inside the 65520-byte single-packet limit; `m3og.py`'s declared hash was updated to match.
+
+**The control for that build:** rebuilding the *unmodified* source reproduced the committed
+`libJit_m3og_dump.so` **bit for bit**, and its hash matched the one declared in `m3og.py`. So the
+toolchain is right and the only difference in the new library is this change.
+
+That control also turned up something worth recording: of the 29 committed libraries, **only 8
+reproduce from the committed source** — `dump`, `putback`, `test19`..`test24`. The other 21,
+`test1`..`test18`, `norestart`, `nocheck` and `dfelog`, do not, and building from the
+`.pre_test19` sources reproduces only 1, so a stale source is not the explanation; they were
+evidently built with an earlier `zig`. **`libJit_m3og_test18.so` is therefore a binary that
+cannot be reproduced from this repo at this zig version** — worth knowing before test18's result
+is cited again, though it does not affect what that run measured.
+
+### Validation performed
+
+- `m3og.py --selftest`: **0 failed**, including its own gate "every step's library is the pinned
+  build and fits one packet", which checks the updated hash.
+- `m3og.py dump --dry-run`: sends the new 37456-byte library with the new hash.
+- The built library contains **no FP/SIMD instruction** (the kit's flags exist because the core
+  may lack NEON). Positive control in `wave39.py`: the same scanner finds >1000 FP mnemonics in
+  the camera's own code at `0x63cc6000`, with one pinned instance (`vpush {d8}` at `0x63cca9e0`).
+  `0x637a0000`, the SGC code, has none at all — which is why the control names a region instead of
+  assuming one.
+- `wave39.py` gates the design entry, that the 24 pre-existing ranges survive, the library's
+  embedded address and name, the declared-hash match, and a decoy-address negative control.
+- The runner's `--decode` parser was tested on synthetic result files in the dump's exact format
+  (`== mem <name> va .. len ..`, `0xVA <hex>`, `== end`) for all three branches: all-zero,
+  non-zero, and a pre-Wave-39 library with the range absent.
+
+### Not validated
+
+`emu_m3og.py`, the kit's Unicorn harness, needs `windows/tools/modding/designs/og_m3_v2.json` and
+an extracted firmware tree under `work/extracted/`, neither of which is in this repo. So the
+library has **not** been run, even emulated. What is checked is the design, the build, the
+instruction-set constraint, the packet size, and the kit's own selftest.
+
+### Wave 39 run 1 (2026-12-07): the result read-back stalled — a known flake, not the change
+
+First `--go` of stage 1. Everything up to the read-back worked: the camera took the library and
+loaded it (`status 0x00000000`), the known-answer `DeviceInfo.xml` check passed, and the library
+was confirmed deleted afterwards. The **result read-back** then stalled and the step stopped:
+
+```
+StopTest: service answer stalled at 706510 of 353767 bytes
+```
+
+**This is pre-existing and intermittent, not caused by the Wave 39 change.** From the session
+folders under `windows/camera_private/`:
+
+| Session | Library | Outcome |
+|---|---|---|
+| `M3K2_20261204T160324Z_dump` | stock, 37424 bytes | **same stall**, `434176 of 350952` |
+| `M3K2_20261204T160423Z_dump` | stock, 37424 bytes | **completed**, 351442-byte result |
+| `M3K2_20261207T041416Z_dump` | Wave 39, 37456 bytes | same stall, `706510 of 353767` |
+
+The stock library hit the identical failure on 4 December and the retry **one minute later
+completed**. So the remedy is to run the step again.
+
+What the transcript actually shows, which the error message obscures: the payload arrived
+**exactly 512 bytes short** — 85 reads of 4096, then 3584, then 1511, totalling 353255 against a
+declared 353767 — followed by nine zero-length reads. The `got` figure in the message
+(`706510 ≈ 2 × 353255`) is an over-count in the reader's accounting, not bytes on the wire; it is
+misleading to read it as "more data than expected".
+
+Two practical notes for the next run:
+
+- The failed run unmounted without deleting `/tmp_network/m3og_result.txt`, so a retry may find a
+  stale result file. The 4 December retry was not blocked by this, but if the preflight check
+  ("no library, no result file, not busy") fails, that is why.
+- The five stalls were 15 s apart in this run (75 s of waiting) versus instant on 4 December, so a
+  stalled run may sit for over a minute before it gives up.
+
+No conclusion about `vt_bias_obj` yet: the dump never returned. The experiment is unchanged.
+
+### Wave 39 run 2 (2026-12-07): stage 1 SUCCEEDED — the bias pair is dormant live
+
+Session `windows/camera_private/M3K2_20261207T041816Z_dump`, `Stage dump: completed`, result
+352408 bytes, `VERDICT READY (stock)`, identity 3 same / 0 differ. The retry worked, as the
+4 December precedent predicted.
+
+**The answer, read from `mem_vt_bias_obj_0x643450f8.bin` (256 bytes, live):**
+
+| Field | Live value |
+|---|---|
+| `+0xb0` | **0** |
+| `+0xb2` | **0** |
+| `+0xb4` | **0** |
+| `+0xb6` | **0** |
+
+All four zero, live exactly as in ROM. So `0x63b74e18` takes its `cbnz`-guarded skip and never
+stores: **the pair is dormant on a running camera.**
+
+**And the object is not empty: 52 of its 256 bytes are non-zero.** That matters more than the
+zeros do. It means the subsystem owning `0x643450f8` is live and populated at runtime — these
+four fields are *dormant*, not dead memory in an unused structure. It also settles the `.bss`
+question Wave 38 left open: something does fill this object (so "written by nothing on any
+channel" was a bound on the analysis, not on the firmware), yet it leaves `+0xb0`..`+0xb6` at
+zero.
+
+Live layout, for the record:
+
+```
++0x00: 00000000 00000000 56003020 30202030      +0x80: 00000000 00000000 00000000 00000000
++0x10: 00000000 00020002 001000ff 00020100      +0x90: 01010201 00000000 00000000 00000000
++0x20: 0300000e 00008403 7805a219 00000000      +0xa0: 002a0000 00010000 00000000 00000000
++0x30: 00040004 00040004 00040004 00000000      +0xb0: 00000000 00000000 00000000 00000000
++0x40: 40201008 20083010 3d000000 00000000      +0xc0..+0xd0: all zero
++0x50: 00021000 00000000 00000000 00000101      +0xe0: 01000000 00000000 00340038 00000000
++0x60..+0x70: all zero                          +0xf0: 00000000 00000000 00070000 00200060
+```
+
+**Supporting reads from the same session:**
+
+- `rt_t18` and `rt_t40` each hold **3734 at ten offsets** (`+0x1a4`, `+0x1d8`, `+0x20c`, `+0x240`,
+  `+0x274`, `+0x2a8`, `+0x2dc`, `+0x310`, `+0x378`, `+0x5b4`) — the stock receiver VTOTAL, where
+  the project has always said it is.
+- The live code at the test18 site is **stock**: `mem_vtotal_bias_0x63b65f48.bin` begins
+  `01f58051` = `add.w r1, r1, #0x1000`. No leftover patch is confounding the reading.
+- Worth noting for later: the dump's own line "Last frame before USB: frame 41.708 ms
+  (cycle 455 x 3300)" gives the live drive as **H455 × V3300**, not 3734. The 3734 in
+  `rt_t18`/`rt_t40` is a table entry for a mode, not the V count of the frame running at dump
+  time. Any stage-2 comparison must read the same quantity before and after.
+
+**Verdict: stage 1 gives stage 2 a green light** — on the dormancy question. Nothing in the
+firmware is maintaining the pair, so a RAM write to `+0xb0` should not be overwritten.
+
+### Two bugs in `linux/vtotal_bias_test.sh`, fixed
+
+Both cost a run of failed commands and were mine:
+
+1. **Path resolution.** The script `cd`s to its own directory, so a relative path typed by the
+   user resolved against `linux/` instead of their shell's cwd. It now saves `$PWD` first and
+   resolves user paths against it, so `--decode` works from anywhere.
+2. **Wrong source of truth.** The decoder re-parsed the dump *text*, when the kit also extracts
+   every `DUMP` range to its own `.bin` in the session folder. It now prefers
+   `mem_vt_bias_obj_0x643450f8.bin` (new `linux/decode_vt_bias.py`) and falls back to the text
+   only if that file is absent. `--decode` now accepts either the session folder or the
+   `m3og_result.txt` inside it.
+
+Tested on the real session in all four forms: file path and folder path, from `linux/` and from
+the repo root, plus the pre-Wave-39 fallback branch.
+
+### Stage 2's safety interlock, now that the live values are known
+
+The kit verifies a block's stock bytes before writing. A stage-2 block should therefore be
+**narrow**: 8 bytes at `0x643451a8` (`+0xb0`..`+0xb7`) with stock = eight zero bytes. That turns
+the kit's own verification into the interlock — if those fields are ever non-zero on a future
+boot, the write refuses by itself rather than clobbering live state. A wide block over the whole
+object would be wrong: 52 of its bytes are live and will vary.
+
+## Wave 40: stage 2 built — a two-byte RAM write on the VTOTAL bias, with an interlock
+
+Stage 1 licensed this: the bias pair is dormant on a running camera, in an object that is
+otherwise live. Stage 2 sets the first halfword and re-reads VTOTAL.
+
+**The design.** Two new kit levels, neither touching a design block:
+
+| Level | Step | What it does |
+|---|---|---|
+| 44 | `vtbias` | writes 320 to the halfword at `0x643451a8`, two bytes, read back |
+| 45 | `vtbias_off` | writes zeros back — the undo |
+
+320 is deliberately test18's bias, so the two experiments are comparable.
+
+These follow the `GUARD_ONLY` pattern (`norestart`/`nocheck`/`dfelog`), not the block machinery:
+`m3og_design.h` is generated from a JSON that does not live in this repo, so adding a 25th column
+to every block's `poff[24]`/`npatch[24]` was not an option. A single-purpose level needs no
+design change beyond one `#define`.
+
+**The interlock.** Level 44 refuses unless all eight bytes at `0x643451a8` are still zero. This
+is the safety property stage 1 made available: if a future build or boot ever fills those fields,
+the write declines instead of destroying live state. The write is read back, and rolled back to
+the original bytes if the read-back disagrees. Level 45 has no such check — its job is to restore
+zeros. Only ever **two** bytes are written.
+
+**Undoing it.** RAM only; nothing is flashed. `vtbias_off`, a restart or a battery pull all clear
+it. The kit's `putback` does **not** — it restores design blocks, and this is not one. That is
+stated in the step's own description text, which the kit prints before writing.
+
+> **Wave 47 correction (2026-12-07): the claim above that "a restart or a battery pull" clears the
+> write is WRONG, and every copy of it in the kit has been fixed.** The write was read back as 320
+> on two boots after the one it was made in, the second after a 10-second battery pull. `vtbias_off`
+> is the only reliable undo. See Wave 47.
+
+**What it can and cannot establish.** The filler **replaces** the addend rather than adding to
+it, and the addend's normal value is a stack slot (`sp+0x114`) no dump can see. So
+
+```
+VTOTAL_after - VTOTAL_before  =  320 - (that unknown normal value)
+```
+
+The delta is the measurement, and it also recovers the hidden stack value. If VTOTAL lands far
+from 3734 the sensor drive may not run; that is recoverable by a battery pull.
+
+### Verification
+
+`research/deep_analysis/scripts/wave40.py` — **37 gates, all PASS**, plus a separate `diffbuild`
+mode (2/2). It re-derives from the firmware that the GOT slot still holds the object, that
+`VTBIAS_VA` is that object + `0xb0`, and that test18's `0x1000` is still at its site; checks the
+source for the interlock, the read-back, the rollback and the two-byte bound; and checks both
+libraries for packet fit, declared hashes, and zero FP/SIMD.
+
+`m3og.py --selftest`: **0 failed**, including the two new steps' simulated sessions. This needed
+a `canned_result` branch mirroring `write_level`'s output, and `vtbias_off`'s expected outcome
+over a stock camera is `NOTHING TO DO` (its fields are already zero), which is what the kit
+reports.
+
+**Controls that earned their place:**
+
+- **Stage 1's dump library is byte-identical after this change** (`8bcb061b…`). The levels are
+  compile-time isolated, so the already-validated level-1 library is untouched.
+- **`diffbuild`**: the committed `vtbias` library rebuilds bit for bit, and moving `VTBIAS_VA` by
+  `0x100` changes it. This is what actually pins the address.
+- **`--compare` tested on synthetic sessions** across all three branches before the user relies
+  on it: VTOTAL moved (it recovered a planted addend of 1200 from a −880 delta), write took but
+  VTOTAL unmoved (reports the lever inert), and write never took (reported distinctly).
+
+**Two of my gates were wrong, not the code, and both were fixed rather than loosened:**
+
+1. *"the library embeds the bias address as a little-endian word"* — **false premise**. This
+   toolchain emits no `movw/movt` at all and no literal-pool entry for it; the constant is
+   assembled arithmetically. The control that showed this was the gate's own fault rather than a
+   missing address: **`libJit_m3og_dfelog.so`, which the camera has already run, likewise contains
+   no literal for its own target address.** Replaced with the inverted gate plus that control, and
+   `diffbuild` added to pin the address properly. Note the contrast with Wave 39's passing
+   "OBJ embedded as LE word" gate — true there because the dump's `struct range` table holds the
+   VA as *data*; a write level materialises it in *code*.
+2. *the FP/SIMD positive control* — two separate mistakes of mine. I disassembled the firmware in
+   `CS_MODE_ARM` (it is Thumb-2; the pinned `vpush {d8}` decoded as `blhi`), and I used a `0x8000`
+   probe window where Wave 39 used `0x80000`, giving 8 hits against an expected 1000+. With Thumb
+   and the right window: 1458. The library scan stays `CS_MODE_ARM`, which is correct — it is
+   built `-marm`.
+
+**A repo hazard worth recording:** running `bash build_m3og.sh` rebuilds *every* level and so
+overwrote 22 committed `.so` files that do not reproduce at zig 0.13.0 (the known integrity
+finding). I restored them with `git checkout`; `libJit_m3og_dump.so` was not among them, having
+reproduced bit for bit. **Rebuild selectively, or restore afterwards.**
+
+### `linux/vtotal_bias_stage2.sh`
+
+Each camera interaction is a separate, explicit subcommand rather than an automated sequence:
+`--dry-run`, `--baseline`, `--write`, `--after`, `--compare`, `--off`, `--build`. Every step that
+touches the camera first runs `wave40.py selftest` and refuses unless it prints `SELFTEST PASS`.
+`--compare` reads the two most recent dump sessions and prints the delta. Both of the stage-1
+runner's bugs are already avoided here: it resolves user paths against `$CALLER_PWD`, and it
+reads the kit's extracted `.bin` files rather than re-parsing dump text.
+
+### Wave 40 run 1 (2026-12-07): the write works, the interlock works, and two things change the protocol
+
+Six sessions. Read in order they are decisive even though two of them stalled.
+
+| Session | Step | Outcome |
+|---|---|---|
+| `043521Z_dump` | dump | **completed** — baseline: bias `0`, VTOTAL `3734` in all ten slots, code stock |
+| `043606Z_vtbias` | vtbias | stalled on read-back, **no result file** |
+| `043646Z_vtbias` | vtbias | **completed** — `bias fields before: 4001…`, **NOT DONE: not all zero** |
+| `043734Z_vtbias` | vtbias | **completed** — before all zero, after `4001`, **DONE** |
+| `043801Z_dump` | dump | stalled on read-back |
+| `043943Z_vtbias` | vtbias | interrupted by the user |
+
+**The write mechanism is sound.** `043734` wrote `0x0140` = 320 to `0x643451a8` and read it back:
+`DONE: 0x00000002 bytes written in 0x00000001 runs, each read back`.
+
+**The interlock fired on real hardware.** `043646` found `4001 0000 0000 0000` already there and
+refused. That value came from `043606`, the session that produced *no result file* — so **the
+write had already happened** even though the read-back stalled. Worth remembering: the write
+completes before the result is read, so a stall does not mean the write did not happen.
+
+**Two findings that change the protocol:**
+
+1. **A re-plug clears the write.** The bias survived from `043606` to `043646`, 40 s and one whole
+   session later. By `043734` it read zero again, the camera having been re-plugged in between.
+   So the write and the measurement must be in the **same power cycle**. This is expected for a
+   RAM-only write, but it is now measured rather than assumed.
+2. **An immediate re-read would prove nothing.** The runtime tables are only rebuilt when the
+   camera reconfigures the drive — docs/01 records that test18 was judged from a dump taken
+   **after recording**. So something must make the generator re-run while the bias is in place.
+   The protocol now says: write, then record a short clip, then check.
+
+**The stall is not a size effect.** I thought it might be, since the 352 KB dumps stalled and the
+32 KB `vtbias` results completed — but `043606` stalled with a ~32 KB result too. It is
+intermittent at both sizes. Retrying the step is still the remedy.
+
+### Levels 44/45 now report the live VTOTAL themselves
+
+Both levels print the ten VTOTAL slots of `rt_t18` and `rt_t40` either side of the write, so the
+measurement rides in the step's own ~32 KB result and no 352 KB dump is needed at all. The
+refusal arm prints them too — which makes a second `vtbias` run the natural "check" step: it
+refuses (proving the bias survived) *and* reports the current VTOTAL.
+
+New gates in `wave40.py` (**44 total, all PASS**): both table addresses agree with the kit's own
+dump ranges, the ten slot offsets are in the source, the readout runs on both sides, and — the
+control that matters — **those ten offsets really do read 3734 in the live baseline dump**, while
+offsets shifted by two bytes read `0`. `diffbuild` still passes. `m3og.py --selftest`: 0 failed.
+
+Only `libJit_m3og_vtbias.so` and `libJit_m3og_vtbias_off.so` were rebuilt, so the Wave 40 repo
+hazard was avoided this time: no committed library that fails to reproduce was touched.
+
+**One bug of mine, found by its own crash:** the new negative-control gate bound its result to
+`off`, shadowing the `vtbias_off` library bytes, so the later FP scan was handed a list of
+integers. Renamed.
+
+### Wave 40 run 2 (2026-12-07): the data write PERSISTS — and VTOTAL did not move
+
+Three completed sessions, in order:
+
+| Session | Step | Bias before | Outcome | VTOTAL (ten slots, both tables) |
+|---|---|---|---|---|
+| `044710Z_vtbias` | vtbias | `0000…` | **DONE**, after `4001` | `0x0e96` before **and** after |
+| `044754Z_vtbias` | vtbias | **`4001…`** | NOT DONE (refused) | `0x0e96` |
+| `044823Z_vtbias_off` | vtbias_off | `4001…` | **DONE**, after `0000` | `0x0e96` |
+
+**Result 1 — the data write persists across a session boundary.** `044754` found `4001` still in
+place 44 seconds later, after the camera had left service mode, returned as mass storage, and
+been taken into service mode again. **This is the thing test18 could not do.** test18's *code*
+patch was restored by the camera; this *data* write is not. docs/01's decisive comparison — data
+persists, code reverts — now holds for the bias object specifically, which was the entire reason
+Wave 38 went looking for a data-resident lever.
+
+**Result 2 — the undo works.** `044823` took `4001` back to `0000` and read it back.
+
+**Result 3 — VTOTAL did not move.** All ten slots of both `rt_t18` and `rt_t40` read `0x0e96`
+(3734) in every session, before and after every write.
+
+**Result 3 is not yet interpretable, and it is important not to over-read it.** The bias is only
+consumed when the generator `0x63b652d0` runs, and those tables are only rewritten then. Nothing
+in these three sessions shows the generator having run while the bias was set: the camera was in
+service mode or mass-storage mode throughout, and the three runs are 44 s and 29 s apart, which
+is too tight for an exit to movie mode and a recording. So the honest reading is:
+
+- **Established:** the write lands, reads back, survives a service-mode round trip, and undoes.
+- **Not established:** whether a bias in place *while the drive is reconfigured* reaches VTOTAL.
+  An unchanged table is the expected output either way until the generator re-runs.
+
+This is the same trap Wave 33 and Wave 37 fell into from the other side — reading a quantity that
+reports a computation rather than the computation itself. An unchanged `rt_t18` here is evidence
+about the *table*, not yet about the *lever*.
+
+**The structural tension to solve next.** The write can only be made in service mode; the
+generator only runs in normal camera operation; and returning to service mode afterwards may need
+a re-plug, which clears RAM (Wave 40 run 1). The window that run 2 proves exists —
+service → mass storage → service, with RAM intact — is the window a recording has to fit inside.
+Whether a clip can be recorded without a re-plug is a question about camera handling, not
+firmware, and it decides whether this route is testable at all by this method.
+
+Two further notes:
+
+- The `vtbias` result does **not** carry the camera log or the "last frame" line; those belong to
+  the dump level's reporting. So the result file itself cannot confirm whether a recording
+  happened. If the levels should answer that question themselves, they need the dump's frame
+  readout added.
+- `044629Z_vtbias` failed with "the camera did not come back as a service device", the same mode
+  I had logged on 4 December. It is a third intermittent failure mode, distinct from the
+  read-back stall.
+
+### Wave 40 run 3 (2026-12-07): a clip WAS recorded — and my instrument was too narrow
+
+The user confirms a clip was recorded between `044710Z_vtbias` (the write) and `044754Z_vtbias`
+(the check). So the premise of run 2's caveat is settled: **the bias was in place while the camera
+recorded**, and `044754`'s refusal proves it was still `4001` afterwards. That is a stronger
+result than run 2 could claim — the data write survives not just a service-mode round trip but an
+actual recording.
+
+**But the measurement I printed was ten halfwords, and that is not enough to close the question.**
+Those ten slots hold 3734. The dump's own frame line reads `cycle 455 x 3300` — the live drive is
+**V3300**, not 3734 — and 3300 sits elsewhere in the same table (`rt_t18 +0x52c`, `+0x52e`). So
+the ten slots are a mode-table entry that the recorded mode need not touch. Their staying at 3734
+is consistent both with an inert lever and with a live lever writing a different row. **This was
+my error of instrument design, not a camera result:** I pinned ten offsets from Wave 39 and read
+only those, when the table has 1222 halfwords and the relevant row was never identified.
+
+**The fix is to compare everything, and the noise floor turns out to be almost zero.** Two
+independent dumps of a stock camera (`041816Z_dump` and `043521Z_dump`) were compared across all
+52 extracted ranges:
+
+| | |
+|---|---|
+| ranges byte-identical | **49 of 52** |
+| `sync_stamps` | 71 of 1248 bytes differ (free-running timestamps) |
+| `cam_core_state` | 31 of 15616 bytes differ |
+| `image_page` | 6 of 4096 bytes differ (live pixel data) |
+
+`rt_t18`, `rt_t40` and `vt_bias_obj` are **byte-identical between independent sessions**. So
+outside those three volatile ranges, any difference whatsoever is signal. This makes a full dump a
+far better instrument than the ten slots: it would catch a VTOTAL change in *any* row, and also
+in `timing_*`, `size_*`, `readout_*`, `pin_param_table` and the rest.
+
+`linux/diff_dump.py` (new, with its own `--selftest` gating exactly this noise floor) diffs every
+range of two sessions, separates the three known-volatile ranges from real signal, and refuses a
+self-comparison. Wired into the runner as `--diff`, which defaults the baseline to `043521Z_dump`
+and will not auto-select that same session as the "after".
+
+**So the state of the question is:** the write lands, reads back, persists through a recording,
+and undoes cleanly — all established. Whether it reaches VTOTAL is **still open**, because the
+only post-recording measurement taken so far covered ten of 1222 halfwords in a row the recorded
+mode need not use. The next run is `--write`, record, `--after` (a full dump), `--diff`.
+
+### Wave 41 (2026-12-07): `rt_t18` is a 47 x 52 mode table, and the live V is not the column we read
+
+Wave 40 run 3 ended with the instrument discredited but not replaced: ten pinned halfword offsets
+held 3734 while the camera's own transcript reported the live drive as `cycle 455 x 3300`, and
+3300 sat somewhere else in the same range. This wave read the structure instead of guessing at
+offsets, and the answer is unambiguous.
+
+**`rt_t18` (`0x641fece8`) and `rt_t40` (`0x641ff674`) are each exactly 2444 bytes, and
+2444 = 47 x 52 with no remainder.** Decoded as 47 rows of 26 little-endian halfwords from byte 0,
+every repeating value in the dump lines up in a column:
+
+| | |
+|---|---|
+| `c1 c3 c5 c17 c20 c23` | zero in all 47 rows |
+| `c15 == c16 == 4096` | in all 47 rows |
+| `c22 == 513` | in all 47 rows |
+| `c12 == c13` | in all 47 rows — the drive V, duplicated |
+| `c2` | the per-mode-group V: 2987, 3734, 3236, 3129, 9245, 7965, 4530, 5689, 6827 |
+| `c0` | the mode base constant — **4758** for 24p/NTSC |
+
+**And the columns reproduce a derivation the project got from the code.** docs/01 records that
+`FUN_63b74f28` selects base `0x1296` (4758) in 24p/NTSC and computes `VTOTAL = 4758 − 0x400 =
+3734`, with a sibling `3478 = 4758 − 0x500`. Eight rows carry 4758 in `c0`, and in every one of
+them `c2 = 3734` and `c21 = 3478`, exactly. Two independent routes — a literal scan of the
+disassembly in 2026-11, and a blind column decode of a live dump now — agree on the same
+arithmetic, which is the strongest confirmation available that the decode is right and that `c2`
+is the quantity the project has always called the receiver VTOTAL.
+
+That the two tables are adjacent is not a coincidence either: `rt_t40 - rt_t18 = 0x98c = 2444`,
+and `rt_t14` (`0x64200000`) sits one further table along at `rt_t40 + 0x98c`. Each has exactly one
+pointer anywhere in the image (`rt_t18` at `0x647594cc` = GOT+`0x5c18`, `rt_t40` at GOT+`0x289c`,
+`rt_t14` at GOT+`0x494c`), and `gotxref` finds the `rt_t18` slot loaded at exactly one site:
+`0x637b2df4`, inside `0x637b2dc0`. The other two slots are loaded in that same function
+(`0x637b2de2` and `0x637b2e2e`), and all three are pushed onto the stack as arguments to one
+registration call at `0x637b2e44` → `0x637b4a2c`. So they are registered together, as a family of
+same-shaped tables.
+
+**The two consequences for the experiment:**
+
+1. **The ten Wave 39 offsets are one column of ten rows** — `c2` of rows 8, 9, 10, 11, 12, 13,
+   14, 15, 17 and 28 — not ten independent VTOTAL slots. Reading them is reading one quantity.
+2. **The live frame's V is a different column of a different row.** V3300 occurs in `rt_t18`
+   **only** at `r25 c12` and `r25 c13`, and nowhere in `c2` at all; row 25's own `c2` is 3236. So
+   `c2` and the drive V are different quantities, and the Wave 39 instrument could not have
+   answered the question whichever way it read. Run 3 called this an error of instrument design;
+   it was worse than that — the instrument was pointed at the wrong column.
+
+`rt_t18` is a genuine runtime product, not a RAM copy of a ROM table: neither the full 2444 bytes
+nor any single row of it appears anywhere in `av-cam.bin`. It is byte-identical across independent
+sessions because the generator is deterministic, which is exactly what makes it a usable
+instrument.
+
+#### But the generator does not write `rt_t18` — it writes its fourth argument
+
+Tracing the store, not the value. In `0x63b652d0`, `r4 = r3` at `0x63b652ea` (the fourth
+argument) and is never reassigned — the one apparent later write, `ldr r4,[r5,r3]` at
+`0x63b65bb4`, is a literal-pool word misdecoded by a linear sweep, not an instruction; it is the
+`0xbee5ca` that `0x63b652d8` loads. The computed VTOTAL goes to that struct:
+
+```
+[r4+0x4e] = h[sp+0x114]                  <-- the bias-fed addend itself, raw
+[r4+0x50] = h[sp+0x116]                  <-- the second one
+[r4+0x56] = [r4+0x58] = 0x1000           <-- the baseline, stored as data
+[r4+0x5a] [r4+0x5c] [r4+0x5e] [r4+0x60]  <-- the other addends
+[r4+0x72] = [r4+0x76] = X1 + A1 + B1 + 0x1000     uxth
+[r4+0x74] = [r4+0x78] = X2 + A2 + B2 + 0x1000     uxth
+```
+
+The second block at `0x63b660f0`..`0x63b661c6` is the same code with the two halves exchanged, and
+the two paths join at `0x63b661bc`, which is where `+0x76`/`+0x78` are written. `0x63b652d0`
+stores through `r4` at 64 distinct offsets up to `+0x1b0`, and its sole caller — `0x63b7086c`,
+inside `0x63b70xxx` — does `add.w r0, r4, #0x1b2` a few instructions later. **So the destination is
+a caller-supplied descriptor of at least `0x1b2` bytes, not a 52-byte row of a mode table.**
+
+This matters for how a null result must be read:
+
+- **A change in `rt_t18`/`rt_t40` after a biased recording is sufficient** evidence the lever
+  works.
+- **No change is not evidence it failed.** `rt_t18` is downstream of the generator by at least one
+  copy, and that copy is unproven. The project has never shown that `0x63b652d0`'s output reaches
+  these tables — Wave 38's own "next trace" item 2 asked exactly this and it is still open.
+
+The direct instrument would be the descriptor itself: `+0x72`/`+0x74` is literally the quantity the
+bias feeds, and `+0x4e` would show the bias arriving. Finding that struct's runtime address is one
+more level of tracing through `0x63b70xxx`, and is the obvious next static wave.
+
+#### New tooling
+
+`linux/rt_table.py`, with a 37-gate selftest, all passing:
+
+- both tables, in both reference stock dumps, are 2444 bytes and decode to 47 rows;
+- the ten Wave 39 offsets map to exactly `(row, c2)` for the ten rows above, and all read 3734;
+- `c12 == c13`, the six zero columns, and `c15/c16/c22` hold in every row of every table of both
+  sessions;
+- `rt_t18` and `rt_t40` differ **only** in `c6, c7, c21, c25` (`c6:c7` is one 32-bit field), which
+  is why both held 3734 at the same ten offsets;
+- the eight rows holding base 4758 in `c0` all satisfy `c2 = c0 − 0x400` and `c21 = c0 − 0x500`;
+- the control that matters: each session's own transcript line is parsed, gives `(455, 3300)`,
+  and V3300 is found at `r25 c12`/`c13` **and nowhere else**, never in `c2`, with `r25 c2 = 3236`;
+- negative controls: shifting the row base by two bytes breaks `c12 == c13`, and a 50- or 54-byte
+  row does not hold the invariants. The alignment and stride are not arbitrary.
+
+`linux/diff_dump.py` now reports `rt_t18`/`rt_t40` differences as `(row, column)` with the column's
+meaning, keeps the ten Wave 39 offsets as a continuity line, prints each session's own last-frame
+geometry, and folds `rt_table.py`'s gates into its `--selftest`. `vtotal_bias_stage2.sh` gains
+`--table`, which prints one session's decoded table or the changed cells of two.
+
+`wave40.py selftest`: 44 passed, 0 failed, unchanged. No library was rebuilt.
+
+#### Two sessions from after run 3, not previously read
+
+- `045532Z_vtbias` — failed at the unmount with `USBError: No such device`. Nothing was sent.
+- `045611Z_vtbias` — the library **was** sent and run (`write_status 0`, `/tmp/jiritsu/libJit.so`
+  confirmed deleted), the 32435-byte result **was** read back in full after one 15 s stall, and the
+  work area was unmounted — and then the run was interrupted (`KeyboardInterrupt`) before the
+  result was written to disk. So the write almost certainly happened, with the bias at `0000`
+  beforehand and the interlock therefore satisfied, but **the result text is lost**: the transcript
+  records only the first twelve bytes of each 4 KB chunk. Nothing from that run is measurable.
+
+So the pending camera run is unchanged, and begins from whatever state the camera is in now: a
+power cycle since then would have cleared the write, and `--write` reports the before-state either
+way.
+
+### Wave 42 (2026-12-07): three runs lost to one bug in the reader, and the stale file it left behind
+
+Three camera runs in a row produced nothing, and the cause is in our own code, not the camera.
+
+| Session | Step | Outcome |
+|---|---|---|
+| `150015Z_vtbias` | vtbias | library sent and loaded (`write_status 0`, `libJit.so` deleted), then `stalled at 58514 of 32329 bytes` |
+| `150222Z_dump` | dump | USB timeout during authentication — the known flake, nothing sent |
+| `150233Z_dump` | dump | mounted, known-answer read passed, then `stalled at 56466 of 32329 bytes` — and **`library_sent: false`** |
+
+**What actually happened in `150015`.** The helper ran and wrote a 32329-byte result. The camera
+sent it; the host's first 4096-byte read timed out after 15 s and libusb cancelled that transfer,
+so the chunk was lost. The remaining 28233 bytes arrived in seven reads. The part was then 4096
+bytes short, so the loop asked five more times, each timing out, and gave up. **`read_service_answer`
+then threw those 28233 bytes away** — the session folder has a manifest and a transcript and no
+result. So we do not know whether the write landed or the interlock refused, even though the
+helper certainly ran.
+
+**And `56466 of 32329` was never the camera over-sending.** The arithmetic in the message was
+wrong: `len(out) + got` double-counts, because `out` already holds the current part. The real
+numbers are **28233 of 32329** in `150233` and **29257 of 32329** in `150015`. The printed figure
+being nearly twice the declared total is what made this look like a camera fault.
+
+**Why the third run never even sent its library.** `150015` left its 32329-byte result on the
+camera at `../../tmp_network/m3og_result.txt`. `m3og.steps()` opens with a pre-flight that reads
+any stale result, saves it, and deletes it — but the read raised from inside `read()` **before**
+the save and the delete. So the step died in the pre-flight, the file stayed, and the next run was
+set up to trip over the same file again. One lost chunk in `150015` was enough to block every
+run after it.
+
+#### Three fixes, with gates
+
+1. **A stalled read no longer discards what arrived.** The partial bytes ride on the `StopTest` as
+   `.partial`, and `Session.__exit__` writes them to the session folder as `partial_answer.txt`.
+   A stalled read genuinely cannot be resumed — the cancelled transfer's bytes are gone — but a
+   32329-byte text answer that is 4096 bytes short is still most of a measurement.
+2. **The message now reports the honest count.** `len(out)`, not `len(out) + got`.
+3. **A stalled read of a *stale* result no longer ends the run.** The pre-flight catches it, saves
+   whatever arrived as `old_result_0.txt`, deletes the file anyway, and goes on to send its
+   library. The channel is known to survive a stall: in `150233` the `JIRITSU_MOUNT` unmount
+   issued right after the five timeouts answered `00000000` on the expected sequence.
+
+`linux/test_partial_answer.py`, 8 gates, all passing. It drives the real `read_service_answer`
+with a fake driver that loses chunk 0 of a 32329-byte body — the exact 2026-12-07 shape — and
+gates the honest `28233 of 32329`, the absence of the double-counted `56466`, the partial bytes on
+the exception and in `partial_answer.txt`, that a stop rule is still a clean end, a negative
+control that a completed stage saves no partial, and a positive control that a whole answer still
+arrives whole. The eighth gate drives the real `m3og.steps()` with a stalling read of the stale
+result path and requires `library_sent is True`, the file deleted, `old_result_0.txt` saved, and
+`Checks passed` said — all four of which fail before the fix.
+
+`m3og.py --selftest`: 0 failed, unchanged. `wave40.py selftest`: 44 passed, 0 failed.
+`vtotal_bias_stage2.sh` now runs the salvage gates in `verify()`, before every camera step.
+
+#### What is recoverable on the camera right now
+
+`150015`'s 32329-byte result should **still be** at `../../tmp_network/m3og_result.txt`:
+`150233` raised before deleting it, and that path is a RAM tmpfs, so its survival also means the
+camera has not been restarted since. With the pre-flight fix, the next step of any kind will read
+it, save it as `old_result_0.txt` and delete it — recovering `150015`'s measurement, including
+whether the bias write landed. If the camera has been power-cycled since, the file is gone and so
+is the write, and the sequence starts again from `--write`.
+
+### Wave 43 (2026-12-07): the salvage worked, the write is 10 hours old, and the slowness was ours
+
+`151128Z_vtbias` **completed** — the first clean finish since `044823` — and it answered three
+things at once.
+
+**1. The Wave 42 salvage recovered `150015`'s lost result.** The pre-flight read of the stale file
+stalled again, 30281 of 32329 bytes arrived, and this time they were saved as `old_result_0.txt`
+and the file was deleted, so the step went on and sent its library. The hole is 2048 bytes at file
+offset 4092, holding page hashes, the `tv system` line and three `block` lines. **The bias lines
+survived it**, at recovered offset 16105.
+
+**2. `150015` did not write the bias — it refused, because the bias was already set.** The
+recovered text reads:
+
+```
+== write level 0x2c
+bias fields before: 0x643451a8 4001000000000000
+vtotal rt_t18 before: 0x0e96 x10
+vtotal rt_t40 before: 0x0e96 x10
+NOT DONE: the bias fields are not all zero, so something live owns them; nothing is written
+```
+
+and `151128` says exactly the same. `4001` little-endian is **320**, the value stage 2 writes. So
+the write that is in place now was made by **`045611Z_vtbias`** — the run that was interrupted
+before its result reached disk — since `044823Z_vtbias_off` had zeroed the pair and nothing else
+ran in between. **The bias has therefore been live since about 04:56 UTC, roughly ten hours, and
+the camera has not been power-cycled or re-plugged in that time** (the write is RAM-only, and the
+result file's survival in `tmp_network` says the same). What is *not* known is whether the
+generator has run in those ten hours — that needs a recording, and no full dump has completed
+since the bias went in.
+
+**3. The "45 seconds to a minute a run" was never the mass-storage round trip.** Phase timings
+across the last twelve sessions:
+
+| phase | time |
+|---|---|
+| let go of the Linux mass-storage driver | 0.11 – 0.24 s |
+| mass storage → service mode | **1.14 – 1.26 s**, every run |
+| the actual work, clean | **0.55 s** |
+| tail sleep after the stop request | a flat **3.00 s** |
+| **a clean run, end to end** | **4.7 s** (`044710`: 4.79 s, `044823`: 4.72 s) |
+
+Every slow run is explained by the 15-second read timeout alone: one stall = 19.7 s (`044754`),
+two = 34.4 s (`043943`), four = 72.5 s (`043801`), six = 94.6 s (`150015`, `150233`, `151128`).
+The mass-storage phase is also not optional — the camera exposes the service interface
+(`054c:0336`) only after `START_SENSER` goes over the mass-storage interface, so a session has to
+begin there. The two 28.8 s and 34.2 s "let go" outliers were `045532`/`045611`, where the camera
+had actually been disconnected.
+
+#### What changed
+
+- **The read timeout is now measured, not guessed.** Across every session — 545 parts, 935 reads
+  after the first in a part — the slowest gap between consecutive successful reads inside a part
+  is **8.8 ms**, the median 0.2 ms, and the slowest first read of a part 33 ms. The flat 15 s was
+  about 1700x the worst healthy gap. It is now 15 s for the **first attempt** of a part and 2 s
+  for retries (still ~230x the worst healthy gap), so a broken part costs 25 s instead of 90.
+- **The 3 s tail sleep is a poll**, same cap, returns as soon as the camera is back as
+  `054c:0C02` — in practice milliseconds.
+- **A salvaged partial is now status-stripped.** `.partial` is the raw answer and `command()`
+  strips the 4-byte status word; the first salvage did not, so `old_result_0.txt` in
+  `151128Z_vtbias` carries a 4-byte prefix of its own status word. Later ones will not.
+
+**One fix deliberately not made.** "A non-zero short read ends the transfer" would have cut the
+dead waiting to nothing, and it is **wrong on this device**: three archived sessions
+(`041416Z_dump`, `043801Z_dump`, `043943Z_vtbias`) contain a non-zero short read followed by more
+data in the same part. All three had already stalled, so the rule may hold for healthy transfers,
+but the evidence does not support acting on it. Zero-length reads are different and already
+handled — successful 352 KB dumps contain exactly ten of them, one every 32 KB.
+
+`linux/test_partial_answer.py` is now 13 gates, all passing, including that the first attempt asks
+for the long timeout and no later one does, that the six waits of a broken part total 25 s, that
+the tail poll returns immediately when the camera is back and still honours its cap when it is
+not, and that a salvaged partial is status-stripped. `m3og.py --selftest`: 0 failed.
+
+#### The run that is still outstanding
+
+The bias is already set, so no `--write` is needed. Record a clip without unplugging or powering
+off, then `--after` and `--diff`. If the camera does get restarted first, the bias goes with it
+and the sequence starts again from `--write`.
+
+### Wave 44 (2026-12-07): the first real measurement of the lever — and it reads inert
+
+`152137Z_dump` **completed**: 352245 bytes, a full 52-range dump taken with the bias at 320. This
+is the measurement the last six waves were building towards.
+
+**The write is confirmed in place by the diff itself:** `vt_bias_obj` differs from the stock
+baseline in exactly two bytes, `+0xb0` and `+0xb1`, and the bias halfword reads `0 -> 320`.
+
+**Four ranges changed outside the three known-volatile ones:**
+
+| Range | Bytes differing | Reading |
+|---|---|---|
+| `vt_bias_obj` (`0x643450f8`) | 2 of 256, at `+0xb0`/`+0xb1` | **the write itself** |
+| `enc_state_yc` (`0x64134f20`) | 38 of 128 | movie-mode encoder state |
+| `refresh_state` (`0x64354780`) | 9 of 384 | movie-mode refresh state |
+| `staging` (`0x64745700`) | 9 of 1856 | movie-mode staging |
+
+The three non-bias ranges are the camera being in 4K24 XAVC S where the baseline was not: this
+dump's `sfmc_enc_timing` reports `sig_pass 1` with a live descriptor at `0x11769ce8` —
+`fileformat=0x05 -> stream_type=4 (XAVCS_MP4), 3840x2160 @ 24fps, xcheck=PASS` — while
+`043521Z`'s reported `sig_pass 0, sig_fail 3`, no descriptor at all. So the camera did configure a
+movie drive in the interval.
+
+**And nothing about the drive moved.**
+
+- **`sgc1_param` is byte-identical** — the same SHA-256 as `041816Z`, `043521Z` and
+  `20261204T160423Z`. This is the strongest instrument in the kit and it had not been named as
+  one: `sgc1_param +0x38`/`+0x3c` is where `m3og` itself reads the `cycle H x V` it prints, so it
+  is the hardware's own drive geometry, **independent of `rt_t18`/`rt_t40` entirely**. It reads
+  **H455 x V3300** in every dump ever taken, bias or no bias.
+- `rt_t18` and `rt_t40`: **zero cells changed**, across all 47 rows x 26 columns of each.
+- Every `timing_*`, `size_*`, `readout_*`, `dfe_*` range and `pin_param_table`: byte-identical.
+
+`linux/diff_dump.py` now prints the live drive geometry from `sgc1_param` every run, before the
+mode tables, whether it moved or not.
+
+#### What this does and does not establish
+
+**Established.** A 320 bias sat in `0x643451a8` while the camera configured a 4K24 movie drive,
+and afterwards the live drive geometry and every table that describes it were byte-identical to
+stock. The lever, as written, does not move VTOTAL by any route this dump can see.
+
+**Two gaps remain, and they are not small.**
+
+1. **We cannot show that `0x63b652d0` ran.** Its only call site, `0x63b7086c`, sits on the third
+   of at least three guarded branches: `cbz r6` at `0x63b7084e` goes to `0x63b6ed18` instead,
+   `ldr r3,[r5,#0x6b4]` then `cbnz r3` goes on to `cmp r3,#1` and `0x63b69920` at `0x63b70886`.
+   So the movie-format apply path has siblings, and which one runs for 4K24 XAVC S is unknown. A
+   bias on a generator that never ran would produce exactly this result.
+2. **Its output goes somewhere no dump range covers.** Wave 41: the computed VTOTAL is stored into
+   the fourth argument at `+0x72`/`+0x74`/`+0x76`/`+0x78` of a descriptor at least `0x1b2` bytes
+   long, and `+0x4e` holds the bias-fed addend raw. If the bias reached that descriptor and
+   something downstream clamped or ignored it, every range we dump would look exactly as it does.
+
+**So the next work is static, and it is well defined:** find the descriptor's runtime address —
+`+0x4e` would show the bias arriving and `+0x72` what VTOTAL was computed to be, which separates
+"the generator never ran", "it ran and the bias did not reach it" and "it ran, the bias reached it,
+and something downstream discarded the result". Those three are indistinguishable from today's
+dump and call for completely different responses. Tracing `0x63b70xxx` for the descriptor and for
+which branch 4K24 takes is one wave's work and needs no camera.
+
+**One confound to close first, which only the operator can answer:** whether the movie drive was
+configured *after* the bias went in at `045611Z` (≈04:56 UTC) or before it. `043521Z` is the last
+dump with no encoder descriptor and it predates the write; a clip was recorded around `044710`,
+which also predates it. If no movie-mode entry has happened since `045611`, the drive was never
+reconfigured with the bias in place and this dump proves nothing about the lever.
+
+### Wave 45 (2026-12-07): the generator is one arm of four, behind a single byte
+
+Wave 44's null is ambiguous in a way worth naming precisely: *a bias on a generator that never ran
+looks exactly like a bias that was computed and ignored.* This wave reads the generator's only
+call site and finds that the first of those is a live possibility.
+
+`0x63b7081c` is the sole caller of `0x63b652d0`, and it is a function start (`push.w {r4..lr}`).
+Its opening is a guarded four-way dispatch:
+
+```
+sb = the GOT, 0x647538b4
+r3 = *(sb + 0x25a4)      = 0x64616546        two words in the image point here
+r6 = BYTE [r3 + 6]       = byte 0x6461654c
+if r6 != 0               -> 0x63b6ed18   and 0x63b652d0 NEVER RUNS
+m  = [arg1 + 0x6b4]
+if m == 0                -> 0x63b652d0   the Path A VTOTAL generator
+elif m == 1              -> 0x63b69920
+elif m == 2              -> 0x63b6c238
+else                     -> nothing at all
+```
+
+So **one byte decides whether the Wave 38 lever sits on a live path.** It is `.bss` — the object
+reads zero across its whole `0x20` bytes in `av-cam.bin`, so the ROM holds no initialiser and its
+live value is unknown. That is precisely the shape of the question Wave 39 answered for the bias
+pair itself, and it gets the same answer: **a new read-only `DUMP` range, `mode_sel` at
+`0x64616546`, `0x20` bytes.** `+6` is the byte.
+
+The object is widely shared: `gotxref slot 0x64755e58` gives **20 load sites** across
+`0x63b63b94`..`0x63bc975c`, so this is a mode word the whole receiver/imaging layer consults, not
+a local flag.
+
+#### The descriptor is the same object on every arm — which is the real lead
+
+Worth recording for the next wave, because it collapses four questions into one: `r4`, the
+descriptor the generator writes its VTOTAL into, is **argument 4 to both `0x63b6ed18` and
+`0x63b652d0`**, and a stack argument to `0x63b69920` and `0x63b6c238`. In `0x63b7081c` it is
+`[sp,#0xe4]` — the **sixth argument** (9 registers pushed, `sub sp,#0xbc`, so incoming stack args
+start at `sp+0xe0`). So whichever arm runs, the answer lands in the same place, and finding that
+one address would read out all four paths at once: `+0x4e` shows the bias arriving raw, and
+`+0x72`/`+0x74`/`+0x76`/`+0x78` what VTOTAL was computed to be.
+
+At its caller `0x63bb5574` that argument is the caller's `[sp+0x24]`, a forwarded pointer, so it
+is not a static address and one more level of tracing is needed.
+
+**A second lever, noticed in passing and not yet pursued.** At `0x63bb5546`, just before that
+call, the caller does `mov.w r2,#0x1000` then `strh.w r2,[r4,#0x74]` — writing **4096 into the
+state object as data**, where `0x63b652d0` later reads `h[r5+0x74]`. test18 patched four
+instruction immediates of `0x1000` and the camera restored the code. This one is a store into RAM.
+
+#### Verification
+
+`research/deep_analysis/scripts/wave45.py`, **25 gates, all passing**:
+
+- the only two words in the image pointing at the selector object are `0x64707f6c` and the GOT
+  slot `0x64755e58`, and that slot holds `0x64616546` — the address was derived, not guessed;
+- the object reads zero across `0x20` bytes in ROM, so it is `.bss`;
+- the literal the dispatch loads really is the slot displacement `0x25a4`; `0x63b70842` is
+  `ldrb r6,[r3,#6]`; `0x63b7084e` is `cbz r6` past the generator's arm; `0x63b7085e` is
+  `ldr.w r3,[r5,#0x6b4]`;
+- all four arms resolve to the four named functions, and the generator has **exactly one** call
+  site in the whole image;
+- the generator's `r4` is `mov r4,r3` (argument 4), and the apparent later `ldr r4,[r5,r3]` at
+  `0x63b65bb4` is a literal-pool word **the function itself loads** (from `0x63b6558a`) — the
+  control for Wave 41's "never reassigned";
+- the design declares the range only under `#if LEVEL == 1`, `N_DUMP` is 26 for the dump level and
+  25 for the rest, the runner pins the rebuilt library, the old hash is kept so a leftover copy is
+  still recognised, and the library fits one upload packet (37484 of 65520).
+
+`wave45.py diffbuild`: the committed dump library **rebuilds bit for bit**, and moving `mode_sel`'s
+address by `0x100` changes it — so the address really is baked in.
+
+#### The repo hazard, measured rather than feared
+
+Editing `m3og_design.h` rebuilds every library, and Wave 40 warned about replacing committed
+binaries that do not reproduce. Measured: from the **unchanged** repo, `libJit_m3og_dump.so`,
+`libJit_m3og_vtbias.so`, `libJit_m3og_vtbias_off.so` and `libJit_m3og_putback.so` rebuild bit for
+bit; the other **21 do not**, and did not before this wave — a pre-existing condition consistent
+with docs/01's note on `test18`. The new range is therefore declared under `#if LEVEL == 1`, so
+the write levels' bytes are untouched and only `libJit_m3og_dump.so` changed. Confirmed: after the
+rebuild, `git status` lists only that library and the header.
+
+#### Two stale gates in `wave40.py`, fixed
+
+Both failed on a *correct* camera once the world moved past them:
+
+1. "stage 1's dump library is untouched by this change" pinned the v14 dump hash. Wave 45 changed
+   that library deliberately; the gate now pins the Wave 45 build and says which one it expects.
+2. "the live bias halfwords were all zero" read **the newest** dump session. Once Wave 44 dumped a
+   camera that had a write in place, the newest session held 320 and the gate failed. Stage 1's
+   reading is a fact about one named session, so it now reads the stock `043521Z` — and the write
+   side is gated too: any later session carrying a write must read exactly `[320, 0, 0, 0]`.
+   `wave40.py selftest` is now **45 passed, 0 failed**, and stronger than before.
+
+#### The next camera step
+
+`--after` alone, read-only, no write needed: the dump now carries `mode_sel`, and `+6` says
+whether the generator is reachable. If it is non-zero, the Wave 38 lever has been on a dead branch
+all along and Wave 44's null is fully explained. If it is zero, the question moves to
+`[arg1+0x6b4]` and to the descriptor.
+
+### Wave 46 (2026-12-07): the guard byte is zero, the salvage paid for itself, and the reset did not clear the write
+
+`153655Z_dump` stalled **1024 bytes short** of 352474 — and the Wave 42 salvage turned that from a
+lost run into the best dump of the day. `partial_answer.txt` holds 351450 bytes, and on inspection
+**all 53 ranges are byte-complete except `image_page`**, which is one of the three that vary on
+their own anyway. The helper's own closing `== done, bytes before this line: 0x000560cb` had
+arrived too. The 1024-byte hole fell inside a single volatile range.
+
+**The answer Wave 45 asked for: `mode_sel` reads all zeros, `+6` included.**
+
+```
+mode_sel @ 0x64616546: 0000000000000000000000000000000000000000000000000000000000000000
+mode_sel +6 (the guard byte): 0
+```
+
+So `cbz r6` at `0x63b7084e` is **taken**, `0x63b6ed18` is not called, and **the generator is not
+blocked by that byte.** One of the two explanations for Wave 44's null is now ruled out — with the
+same caveat Wave 38 earned the hard way: this is the byte's value at dump time, with the camera in
+service mode, not a proof of its value at the moment the drive was configured. It is zero in ROM
+and zero live, and no writer to it has been looked for yet.
+
+What remains of the branch question is `m = [arg1 + 0x6b4]`: `0` reaches the generator, `1` goes to
+`0x63b69920`, `2` to `0x63b6c238`, anything else nowhere. That field is in the state object whose
+address we still do not have — the same object that holds `+0x74`, where the caller writes **4096
+as data** (Wave 45). So one address now answers three questions: which arm runs, whether the
+second `0x1000` baseline is writable, and — via the descriptor — what VTOTAL was computed to be.
+
+#### The reset did not clear the bias
+
+The operator reset the camera before this run. The bias **still reads 320**:
+
+| | `043521Z` (stock) | `152137Z` (bias, recorded) | `153655Z` (bias, after the reset) |
+|---|---|---|---|
+| `vt_bias_obj +0xb0` | 0 | **320** | **320** |
+| `mode_sel +6` | (not dumped) | (not dumped) | **0** |
+| `sgc1_param` H x V | 455 x 3300 | 455 x 3300 | 455 x 3300 |
+| `enc_state_yc` | baseline | 38 of 128 differ | **back to baseline** |
+
+This needs stating carefully, because it cuts against Wave 40 run 1, which showed a re-plug
+clearing the write. Two readings fit:
+
+- the reset was not a power cycle of the camera's application, so `.bss` was never
+  reinitialised — the likeliest reading, since `.bss` is zeroed at process start; **or**
+- the write survives more than a re-plug, which would be a significant change to what
+  docs/01 records.
+
+**The discriminating evidence is in the table:** `enc_state_yc` went *back to the stock baseline*
+while the bias did not. So the reset did re-run some initialisation — enough to clear the movie
+encoder state — and still left the `.bss` bias standing. That is a partial reinitialisation, not a
+boot. Which kind of reset it was is a question for the operator; until it is answered, "a restart
+clears the bias" should be treated as **unverified for this kind of reset**, and `--off` as the
+only reliable undo.
+
+And a third null, with the drive unchanged again: `sgc1_param` byte-identical, `rt_t18`/`rt_t40`
+byte-identical, in a dump where the bias was in place and the camera had been reset.
+
+#### Two tools, both from mistakes this run exposed
+
+**`linux/extract_result.py`** (6 gates, all passing) turns any m3og result text — complete or
+salvaged — into the kit's `mem_*.bin` files, named exactly as the kit names them, so `diff_dump.py`
+and `rt_table.py` work on a stalled run unchanged. It checks every block's hex against its declared
+length and writes only the complete ones. Gates:
+
+- the control that matters: parsing the **completed** `152137Z` result reproduces all 52 of the
+  kit's own `.bin` files **byte for byte**;
+- every block's hex matches its declared length;
+- negative control: a text cut in half reports a short block and writes nothing for it — **this
+  control found a real bug**, that a hole can land mid-hex-line and leave an odd number of
+  nibbles, which `bytes.fromhex` rejects. Such a line is now dropped and the range reported short;
+- and the real salvage is complete in every range but `image_page`.
+
+**`--diff` no longer quietly compares the wrong sessions.** It picked the newest session holding
+extracted ranges, so when `153655Z` stalled and had none, it silently fell back to `152137Z` and
+printed a result that read as fresh — the operator's `--diff` output this run was a repeat of the
+previous one, with nothing to say so. It now prints `comparing <before> -> <after>` and, when a
+newer session holds a result text but no extracted ranges, says so and gives the
+`extract_result.py` line to fix it.
+
+Every selftest green: `wave40` 45/0, `wave45` 25/0, `m3og.py` 0 failed, `rt_table` 37/37,
+`diff_dump`, `extract_result` 6/6, `test_partial_answer` 13/13.
+
+### Wave 47 (2026-12-07): the write survives a power cycle — the camera resumes a saved RAM image
+
+The operator pulled the battery for 10 seconds before the `153655Z` run. **The bias still read
+320.** That is not what the kit said would happen, and chasing it down corrected a wrong belief
+that had been in this project since Wave 38 and in five places in the kit.
+
+#### The boot fingerprint
+
+A free-running counter was not good enough to settle whether the camera had rebooted: `camv` went
+from 2,673,958,683 to 20,616,359 between the two sessions, which looks like a restart but is also
+within reach of a u32 wrap over the 15 minutes between them. So the evidence is taken from the
+kernel log instead. Every session's klog begins **mid-resume**, and the first six printk stamps
+after `WARMBOOT` differ between boots by tens of microseconds while being identical within a boot:
+
+| session | boot fingerprint | bias at `+0xb0` |
+|---|---|---|
+| `041816Z_dump` | `84aa12d1` | 0 |
+| `043521Z_dump` | `84aa12d1` (same boot) | 0 |
+| `152137Z_dump` | `e4f67743` | **320** |
+| `153655Z_dump` | `333f920a` (after the battery pull) | **320** |
+
+Three distinct boots, with the morning pair sharing one as a positive control. **The `045611Z`
+write was read back on two subsequent boots, the second after a full battery pull.**
+
+#### Why: this camera does not initialise at power-on, it resumes
+
+```
+[    0.661989] WARMBOOT
+[    0.662029] PM: Low-level resume complete.
+[    0.662217] Enabling non-boot CPUs ...
+[    0.674279] PM: Waking up from system sleep.
+[    0.674570] PM: early resume of devices complete after 0.265 msecs
+[    0.687169] UDIF: resume start: unified drivers
+```
+
+Every driver **resumes**; none probes. The log never contains an early boot — it starts at 0.62 s,
+already inside the resume. So "RAM only, nothing is flashed" was true and still misleading: a
+power-on restores a saved RAM image, `.bss` is never re-zeroed because the process never restarts,
+and a write that got into that image comes back on every boot.
+
+The mechanism is a hypothesis, not a measurement: most likely a clean power-down after `045611Z`
+saved an image that contained the 320, and every boot since has restored it. What is measured is
+the persistence itself. It also explains why persistence looked inconsistent earlier: in the
+morning, `043646Z` refused (bias already set) and then `043734Z` succeeded (bias zero again), so
+*that* re-plug did clear it — consistent with no new image having been saved after that write.
+
+#### The correction, in five places
+
+The claim "`vtbias_off`, **a restart or a battery pull** all clear it" was in `m3og.py`'s step
+description (which the kit prints to the operator before writing), `m3og.c`, `vtotal_bias_stage2.sh`,
+`wave40.py`'s design text, and Wave 38's FINDINGS section. All five now say **`--off` is the only
+reliable undo**, and give the measurement. The FINDINGS copy keeps the original sentence with an
+explicit correction beside it, so the record of what was believed is not quietly rewritten.
+`m3og.c`'s change is a comment only, so no library was rebuilt and all pinned hashes still match.
+
+`research/deep_analysis/scripts/wave47.py`, **16 gates, all passing**: the four resume lines; that
+every session carries a fingerprint; the positive control that one boot fingerprints the same
+twice; that the two later sessions are each a different boot; that the bias was zero before and 320
+on both later boots; and — the gate that protects the future — that **no live copy of the wrong
+wording is left in the repo**, in each of its four spellings, with the FINDINGS correction present.
+
+#### What this does to the open-gate problem
+
+This is the best explanation yet of three consecutive nulls, and it is not "the bias does not
+work". **If power-on resumes a snapshot instead of configuring the sensor drive, the generator
+never runs at power-on.** The drive's `455 x 3300` was computed on some boot long ago and has been
+restored from flash ever since; the bias has never been present at a moment when anything
+recomputed VTOTAL. Recording a clip in a mode the camera is already in does not necessarily
+recompute it either — which is exactly what Wave 44 tested.
+
+So the next camera experiment is cheap, needs no new code, and does not need a write (**the bias is
+already in place and persistent**): **change the movie record setting to a genuinely different
+drive** — a different frame rate or resolution, e.g. 4K 24p to FHD 120p — then dump. A real mode
+change should force the receiver to reconfigure, and that is the moment the generator would read
+the bias. If `sgc1_param` or `rt_t18`/`rt_t40` move then, the lever works and has simply never been
+given a chance to act.
+
+It also raises the standing of the `0x63bb5546` lead (`strh.w r2,[r4,#0x74]`, 4096 as data): a
+value that lives in a resumed RAM image is reachable by the same kind of write, and unlike an
+instruction immediate the camera has no reason to restore it.
+
+### Wave 48 (2026-12-07): the fourth null retires the bias, and the live VTOTAL turns out to be a table cell
+
+Wave 47 predicted that forcing a genuine drive reconfiguration would give the Wave 38 bias its
+first honest chance. The operator did it — **4K 24p → HD 120p → 4K 24p**, bias live at 320
+throughout — and this is the run that settles it.
+
+**The reconfiguration really happened.** The encoder is left configured for `1920x1080 @ 120fps`,
+and 120 fps cannot be served by a 41.708 ms frame. The sensor drive must have been torn down and
+rebuilt, twice. (`dfe_last_mode`, `mov_mode_info` and `yc_mode_table` are byte-identical to the
+previous session, which is exactly right: the camera ended in the mode it started in. Only
+`enc_state_yc` moved, by 41 bytes.)
+
+**And the drive came back to exactly stock.** `sgc1_param` `455 x 3300`; not one cell of
+`rt_t18`/`rt_t40` changed, in any of the 47 rows. That is the **fourth** null, and the first that
+cannot be explained by "nothing recomputed VTOTAL" — because something demonstrably did.
+
+So the Wave 38 lever is retired. The bias at `0x643451a8` is written, read back, persistent across
+boots, and has now survived a real reconfiguration without moving the drive by one line.
+
+#### Where the live VTOTAL actually is
+
+The same dump answers it. In **both** `rt_t18` and `rt_t40`, row 25:
+
+```
+c8 = 3299      c12 = 3300      c13 = 3300
+sgc1_param +0x3c (the camera's own V) = 3300
+```
+
+and the shape holds across the whole table: **`c8 = V-1`, `c12 = c13 = V`** in 37 of 47 rows, with
+four rows (5, 6, 13, 14) using `V-3` and rows 41–46 unused and *marked* as such (`c8 = 0xffff`,
+`c12 = 0`). The distinct V values read exactly like a sensor-drive table — 190, 260, 286, 340, 357,
+462, 572, 660, 715, 1144, 1320, 1430, 1630, 1650, 2250, 2640, 2730, 2860, 3300 — and **V = 3300
+occurs exactly once in all 47 rows, at row 25.** Row 24 is 2640 and row 26 is 2730, each with its
+own `V-1` in c8.
+
+The gate that matters most: **in every one of the nine dump sessions that carry both ranges —
+spanning 2026-12-04 and 2026-12-07, four different boots — `rt_t18` row 25 c12 equals the
+hardware's own V.** The table cell tracks the hardware without exception.
+
+This is a lever that does not involve the generator, the four-way dispatch, the guard byte or the
+descriptor at all. Wave 39's "VTOTAL slots" were column **2** of rows 8–17 and 28, holding 3734 —
+a different column of different rows, never the live drive. Wave 41 said as much; this run names
+the cell that is.
+
+#### The tables are installed by one function
+
+Each table has **exactly one** aligned pointer in the whole image, and it is a GOT slot:
+`rt_t18` → `*0x647594cc`, `rt_t40` → `*0x64756150`, `rt_t14` → `*0x64758200`. All three slots are
+loaded by **the same function, `0x637b2dc0`**, at `0x637b2dec`/`0x637b2df4`/`0x637b2e30`. It is a
+function start, it passes `movs r1, #0x2f` = **47, the row count**, it builds a 13-slot stack
+argument list of pointers with the tables among them, and calls `0x637b4a2c` once. So it is the
+table *installer*, run during initialisation — which fits Wave 47's picture exactly: installed once
+on a cold init that this camera, booting by resume, may never perform again.
+
+It also has `mov.w r7, #0x1000` at `0x637b2e64` — a third 4096, in the installer.
+
+`research/deep_analysis/scripts/wave48.py`, **29 gates, all passing.**
+
+#### The next lever, and why it is a better one
+
+Write `rt_t18` and `rt_t40` row 25 directly: `c12`/`c13` at `+0x52c`/`+0x52e` and `c8` at `+0x524`.
+Same mechanism the kit already uses for the bias — a small write with a read-back and an interlock —
+but aimed at the value the hardware has provably followed in nine sessions across four boots,
+instead of at an addend feeding a generator that may never run.
+
+The honest uncertainty: these tables may be read **only** when a mode is entered, and the write
+would then need a mode change after it to take effect — which Wave 48 has just shown the operator
+can force on demand. That makes the experiment a clean one: write the cells, force 4K 24p → HD 120p
+→ 4K 24p, dump, and read `sgc1_param +0x3c`. If it moves off 3300, open gate has its lever.
+
+Design notes for that level: write **three** halfwords per table (`c8`, `c12`, `c13`), in **both**
+tables, since they agree byte for byte on the live row and it is not yet known which the runtime
+reads; keep `c8 = c12 - 1`; refuse unless the cells still read exactly `3299/3300/3300`, so the
+step cannot fire twice or on an unexpected state; and provide the exact inverse as the undo, since
+Wave 47 established that a restart will not do it.
+
+### Wave 49 (2026-12-07): levels 46/47 — writing the cell the hardware follows
+
+Wave 48 named the lever; this builds it. Two new helper levels:
+
+| level | step | what it does |
+|---|---|---|
+| 46 | `vrow` | `rt_t18` and `rt_t40` row 25: `c8 = 3619`, `c12 = c13 = 3620` (3300 **+320**) |
+| 47 | `vrow_off` | puts back the stock `3299/3300/3300` — the **only** undo |
+
+Six halfwords in all, each read back. `+320` is the step test18 and the Wave 38 bias both used, so
+the three experiments are comparable, and **a larger VTOTAL is the safe direction**: it lengthens
+the frame (41.708 ms → about 45.76 ms, 21.9 fps) rather than overclocking the sensor.
+
+**The interlock.** Level 46 reads all six cells *before deciding anything* and refuses unless every
+one reads exactly `3299/3300/3300`. So it cannot fire twice, cannot act on a camera in another
+mode, and cannot half-apply — nothing is written until all six have been read and checked. Each
+write is read back, and if any read-back fails, every byte written in that run is put back, newest
+first, and the row is printed again. Level 47 requires the six to hold what 46 wrote and says
+`NOTHING TO DO` if they are already stock. Both levels print the live drive geometry
+(`sgc1_param +0x38/+0x3c`) either side of the write, so the measurement rides in the step's own
+small result instead of needing a 352 KB dump read back.
+
+Level 46 also prints, in its own result, the thing most likely to be misread as failure:
+
+> `NOTE: the drive above may not have moved yet -- the tables are installed once, so force a mode
+> change (4K 24p -> HD 120p -> 4K 24p) and dump to see whether the hardware follows.`
+
+Operator flags: `--vrow-dry`, `--vrow`, `--vrow-off`, documented in the script's header under a
+section that states plainly that the bias is retired and why.
+
+#### Verification
+
+`research/deep_analysis/scripts/wave49.py`, **33 gates**, and `diffbuild`, **5 gates**, all passing.
+
+The gates check the design against the **camera**, not against themselves: each offset is checked
+as `25*52 + 2*c` for its column, the header's stock V against the dumps, and — the one that would
+catch a transcription slip — **in all nine dump sessions both tables read exactly the
+`3299/3300/3300` that level 46 demands, and the hardware's own V equals that cell in every one.**
+
+The two libraries are pinned at `e514ab20…` (`vrow`, 62752 bytes) and `34a9c287…` (`vrow_off`,
+62768 bytes), both within one 65,520-byte packet, both reproducible bit for bit, and both audited
+through `emu_m3og.audit`: **no FP/SIMD instruction and no import** (9818 instructions). The
+interlock is checked in the *built bytes*, not the source: the refusal text, the roll-back text,
+the drive read-out, the mode-change note, all three offsets in both libraries, and a negative
+control that a decoy offset 0x40 past c12 is in neither.
+
+`diffbuild` proves the addresses are baked in — moving c12's offset changes both libraries — and it
+does so by copying the helper directory to a temporary folder and building **there**. The first
+version patched `m3og_design.h` in place and restored it with `git checkout`, which is a
+destructive way to ask a read-only question: a crash mid-build would leave the repo holding a moved
+offset. The scratch copy answers the same question and cannot damage anything. A gate confirms the
+repo's own libraries were never touched.
+
+**The repo hazard, handled as in Wave 45.** The build rebuilds all 33 libraries; the same 21 that
+do not reproduce from this repo were restored, and `dump`, `putback`, `vtbias` and `vtbias_off`
+rebuilt to their committed hashes untouched. Only the two new libraries are added.
+
+#### A stale gate in `wave40.py`, fixed properly
+
+Widening the level guard from a list to a range (`!(LEVEL >= 41 && LEVEL <= 47)`) broke the gate
+"levels 44 and 45 are both accepted by the level guard", which matched the old spelling literally
+and so failed on a *correct* guard. It now **evaluates** the guard's condition: 44 and 45 must be
+accepted, and 2, 12, 48 and 100 must all still be rejected. That tests what it means to test and
+survives the next rewording. `wave40.py` is **46 passed, 0 failed**.
+
+#### The experiment
+
+```
+./linux/vtotal_bias_stage2.sh --vrow --firmware-shown 4.04
+  (then 4K 24p -> HD 120p -> 4K 24p on the camera)
+./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+./linux/vtotal_bias_stage2.sh --diff
+```
+
+`sgc1_param +0x3c` moving from 3300 to 3620 is the result that matters, and `--diff` prints it
+first. If the row reverts to 3300 instead, that is also informative: it would mean something
+rewrites the table on a mode change, and the write would need to be made *while* the new mode is
+being configured rather than before it.
+
+The honest uncertainty remains that these tables may be read only when a mode is entered — which
+is why the mode change is part of the procedure rather than an afterthought.
+
+### Wave 50 (2026-12-07): rt_t18/rt_t40 **disconfirmed**, and rt_t14 carries both of the drive's numbers
+
+The operator wrote row 25, then cycled 4K 24p → HD 120p → 4K 24p **recording in each mode**, then
+dumped. The write was still there — `3619/3620/3620` in both tables, unchanged by three
+reconfigurations — and the drive was still `455 x 3300`.
+
+This is the first result in this project that **disconfirms** a candidate rather than failing to
+confirm one. Wave 48's correlation (row 25 c12 equalled the hardware's V in nine sessions) was
+real but not causal: those tables are a copy, and the copy has now been moved away from the
+hardware while the hardware stayed put.
+
+(An earlier run, `162213Z`, could not say this: it was taken 76 s after the write with no mode
+change, so the drive had had no opportunity to follow. `--diff` now prints each session's encoder
+configuration and says outright when no mode change is evident between two sessions, which is the
+confound that cost that run.)
+
+#### rt_t14 is the better candidate, and the tell was there all along
+
+`rt_t14` is **47 entries of `0x78`**, and it is the only one of the three tables that carries **H as
+well as V**:
+
+```
+rt_t14 entry 25 (0x64200000 + 25*0x78):  +8 = 455 (H)   +0xc = 3300 (V)
+sgc1_param:                              +0x38 = 455    +0x3c = 3300
+rt_t18 row 25:                           c12 = 3300, and 455 occurs NOWHERE in the table
+```
+
+I missed that in Wave 48: `rt_t18` row 25 had V but no H, which should have been a warning that it
+describes something other than the drive. Decoded with the right stride, `rt_t14` reads exactly
+like a drive table — entries 18/21/24 are `(455, 2640)`, 20/23 `(455, 1320)`, 19/22/25
+`(455, 3300)`, 26 `(440, 2730)`, 28 `(525, 2860)`.
+
+The evidence for `rt_t14`:
+
+- entry 25's `(H, V)` equals the hardware's `(H, V)` in **11 of 11** dump sessions;
+- **including the two where `rt_t18` had been written away from it** — `rt_t14` stayed 3300 while
+  `rt_t18` read 3620, and the hardware followed `rt_t14`;
+- exactly three entries in the whole table carry the live V, and they are the three the new level
+  writes.
+
+#### Levels 48/49
+
+| level | step | what it writes |
+|---|---|---|
+| 48 | `vrow14` | V `3300 → 3620` in `rt_t14` entries 19, 22, 25 (one `u32` each, `+0xc`) |
+| 49 | `vrow14_off` | V back to 3300 — the **only** undo |
+
+All three entries are `(455, 3300)`, copies of the same drive, so whichever the runtime selects will
+respond. **H is read as a sanity check and never written** — a gate checks there is no store to the
+H offset in the source.
+
+**The interlock encodes the experimental design.** Level 48 refuses unless each entry is exactly
+`(455, 3300)`, *and* unless `rt_t18`/`rt_t40` row 25 is back at stock — so the run changes one
+thing only, and the refusal names the step to run first:
+
+> `NOT DONE: rt_t18/rt_t40 row 25 still holds 0e24/0e24 and not the stock 0ce4`
+> `Run the vrow_off step first, so this experiment changes one thing only.`
+
+`research/deep_analysis/scripts/wave50.py`, **28 gates, all passing**, including the disconfirmation
+itself as two gates (the write was in place in both tables; the hardware did not follow), that H
+occurs nowhere in `rt_t18` at any offset or alignment, and both libraries pinned, packet-sized and
+audited free of FP/SIMD and imports.
+
+#### Three stale gates, all of them my own errors
+
+The world moving on broke three waves' gates, and each was a real defect in the gate rather than in
+the camera:
+
+1. **`wave40`**: "still rejects levels that do not exist — 2, 12, **48**, 100". Wave 50 *added*
+   level 48, so the probe became a real level. The probes are now 2, 12, 50, 100, and a new gate
+   checks that the probes genuinely lie outside every accepted range, so this cannot recur.
+2. **`wave48`**: "in EVERY session, row 25 c12 equals the hardware's own V". Wave 50 broke that
+   correlation **on purpose**. It now states the durable claim — wherever the cell was still stock
+   it equalled the hardware — plus the dissociation as its own gate, which is the stronger finding.
+3. **`wave49`**: the same "every session" problem, and two gates that matched the level guard's
+   text literally (`LEVEL <= 47`) and failed when Wave 50 widened it to 49. Those now **evaluate**
+   the guard's condition, as `wave40`'s already does.
+
+All green: `wave40` 47/0, `wave45` 25/0, `wave47` 16/0, `wave48` 30/0, `wave49` 33/0, `wave50` 28/0,
+`m3og.py` 0 failed, plus `rt_table`, `diff_dump`, `extract_result`, `test_partial_answer`.
+
+#### The experiment
+
+```
+./linux/vtotal_bias_stage2.sh --vrow-off --firmware-shown 4.04     # single-variable; 48 insists
+./linux/vtotal_bias_stage2.sh --vrow14  --firmware-shown 4.04
+  (then 4K 24p -> HD 120p -> 4K 24p, recording in each)
+./linux/vtotal_bias_stage2.sh --after   --firmware-shown 4.04
+./linux/vtotal_bias_stage2.sh --diff
+```
+
+If `sgc1_param +0x3c` reads 3620, the open-gate lever is found. If `rt_t14` reverts to 3300 on the
+mode change, the table is rebuilt from something further upstream and that something is the next
+target — `rt_t10`, `rt_t1c`, `rt_t44`, `timing_rt_ntsc`, `size_rt_ntsc` and `timing_derived_ntsc`
+are all already in the dump, so the next wave can be read out of a session we already have.
+
+### Wave 51 (2026-12-07): **the lever works — rt_t14 drives the hardware's VTOTAL**
+
+```
+sgc1_param +0x38/+0x3c    H455 x V3300   ->   H455 x V3620
+last frame before USB      41.708 ms     ->    45.753 ms
+```
+
+Writing `V = 3620` into `rt_t14` entries 19, 22 and 25 moved the camera's own sensor drive. After
+thirteen waves and four nulls on the wrong lever, **VTOTAL is changeable from RAM.**
+
+#### Why this is the real thing and not a coincidence
+
+The arithmetic closes exactly:
+
+| | H × V clocks | frame | implied clock | fps |
+|---|---|---|---|---|
+| before | 455 × 3300 = 1,501,500 | 41.708 ms | **36.000 MHz** | 23.976 |
+| after | 455 × 3620 = 1,647,100 | 45.753 ms | **36.000 MHz** | 21.856 |
+
+The implied pixel clock is **unchanged, and it is a round 36.000 MHz** — so the frame lengthened in
+exact proportion to V and nothing else moved. The frame time predicted from V alone is 45.752 ms
+against a measured 45.753 ms. A spurious correlation does not land on a round clock twice.
+
+**It is single-variable.** `rt_t18`/`rt_t40` were put back to stock first — level 48 refuses
+otherwise — and both are now **byte-identical** to the stock baseline. Exactly **six bytes** of
+`rt_t14` differ from stock, and they are precisely the V words of entries 19, 22 and 25. H is
+untouched at 455, as the level promised.
+
+The camera also logged a drive event it had never logged before — `DrvSGC0:Last frame is not
+started` — and the camera log grew from 77 to 811 bytes. The output sync moved from 1.638 ms to
+7.325 ms after frame start. The drive noticed.
+
+#### The salvage paid for itself again
+
+The `vrow14` step stalled at 31457 of 32481 bytes. Its result was recovered on the next run as
+`old_result_0.txt` (32477 bytes), and it answers a question the dump alone could not:
+
+```
+t14[0x13] before: H0x000001c7 V0x00000ce4     ... after: V0x00000e24
+t14[0x16] before: ...                          ... after: V0x00000e24
+t14[0x19] before: ...                          ... after: V0x00000e24
+drive before: H0x000001c7 V0x00000ce4
+drive after:  H0x000001c7 V0x00000ce4          <-- still 3300 at write time
+DONE: 0x0000000c bytes written in 0x00000003 runs, each read back
+```
+
+**The drive had not moved at write time.** It followed later, in the 92 s before the dump. So the
+table is consulted when the drive is next set up, not continuously — consistent with Wave 48's
+finding that `0x637b2dc0` installs these tables once and the runtime reads from them.
+
+`research/deep_analysis/scripts/wave51.py`, **22 gates, all passing.**
+
+#### The loose end, closed by the operator
+
+The operator confirms they cycled 4K 24p → HD 120p → 4K 24p **and recorded a clip in each mode**
+in the 92 s between the write and the dump. So a mode change was **sufficient** to make the drive
+pick up the new table value. Whether it is **necessary** is still open — the step's own result
+proves the drive had not moved at write time, so something between the two made it follow, and a
+mode cycle was present. One run would settle necessity: write, wait, dump, touching nothing.
+That decides how usable the lever is in practice, not whether it works.
+
+#### What this does and does not achieve
+
+It achieves the stated Wave-1 goal: the receiver's VTOTAL is changeable, so the frame can be made
+taller. It does **not** yet give open gate, because the extra 320 lines went into *blanking* — the
+encoder is still configured for 3840x2160 and the recorded picture is unchanged. VTOTAL is the
+frame period; what open gate needs is the **active readout height**, and that lives somewhere else.
+
+Two concrete leads, both already in the dumps and needing no camera:
+
+- `rt_t18` row 25 `c2 = 3236` and `c14 = 2566`, in the table that carries V but **not** H. That is
+  now a positive reading of Wave 50's negative result: `rt_t18` describes the *active* geometry,
+  which is why writing its VTOTAL copy changed nothing while `rt_t14`'s changed the drive.
+- `size_rt_ntsc`, `size_rows_27_28`, `size_rom_ntsc`, `timing_rt_ntsc`, `timing_derived_ntsc`,
+  `readout_a_ntsc`/`readout_b_ntsc`, `dfe_img0`/`dfe_img1` and `avc_row4` are all dumped already.
+
+The headroom question is also now measurable rather than theoretical: V can be raised and the
+camera keeps running (`lost sync seen: no`), so the next experiment can ask how far — and whether
+the active window can be opened into the room VTOTAL has just made.
+
+### Wave 52 (2026-12-07): the rt_t14 entry map, and the active geometry is already in the table
+
+Static, from the dumps already taken. The operator confirms the 4K → 120p → 4K cycle with a clip
+recorded in each mode preceded the Wave 51 dump, so a mode change was **sufficient** for the drive
+to pick up the new table value; necessity is still open.
+
+#### The entry map
+
+`rt_t14` is 47 entries of `0x78` = 30 words. Reading entries whose geometry is known and different
+pins the fields without any guesswork:
+
+| entry | w0 id | w2 H | w3 V | w12 width | w20 height |
+|---|---|---|---|---|---|
+| 21 | 50 | 455 | 2640 | 1920 | 1080 |
+| 24 | 76 | 455 | 2640 | 3840 | 2160 |
+| **25** | **77** | **455** | **3300 → 3620** | **3840** | **2160** |
+| 26 | 19 | 440 | 2730 | 5012 | 2820 |
+| 27 | 137 | 1 | 1 | 6000 | 3376 |
+| 28 | 31 | 525 | 2860 | 6000 | 3376 |
+
+**`e24` and `e25` are identical in all 30 words but two** — the mode id and `w3`. Two entries for
+the same `3840 x 2160` output differing only in frame length is independent evidence that `w3` is
+V, arrived at without touching the camera. And Wave 51's write moved `w3` and **nothing else** in
+the entry.
+
+**`e28` already describes `6000 x 3376`.** Open gate does not need a geometry this firmware has
+never seen — it needs the 4K entry pointed at a taller window. `2560`, the 3:2 height for a 3840
+width, is also already present, in `pin_param_table +0x26` and `+0x2e`.
+
+#### sgc1_param carries two row copies of rt_t18/rt_t40 — and they are stale
+
+`sgc1_param +0xa8` and `+0xfc` are each a 52-byte row in **rt_t18's exact column layout**, taken
+from row 25 of `rt_t18` and `rt_t40` respectively:
+
+- columns 0, 2, 4, 14, 15, 16 copied **verbatim** (4502, 3236, 128, 2566, 4096, 4096);
+- columns 12, 13, 18, 19 copied at **half** value (3300→1650, 3300→1650, 60502→30251, 162→81);
+- **c8 is the halved V minus 1, recomputed** — 1649, not 3299/2 = 1649.5. So this is a
+  recomputation, not a memcpy with a shift. The gate that checks this caught my first attempt at
+  stating the relation, which had c8 simply halved.
+
+So `rt_t18` is not inert — its row feeds a parameter block. But **the copies are stale**: in the
+two sessions where `rt_t18` row 25 held 3620, the copy still held 1650, half of the *old* 3300; and
+in the Wave 51 session the drive is at 3620 while the copy is still 1650. A mode cycle with three
+recordings did not refresh them. So they were built once, and `rt_t18`'s role remains unsettled —
+this wave makes the question sharper without answering it.
+
+`research/deep_analysis/scripts/wave52.py`, **29 gates, all passing.**
+
+#### The next experiment, and the thing to be careful about
+
+The obvious move is `e25 w20`: raise the height from 2160, with a matching rise in `w3` so the
+frame has room for the extra lines. Wave 51 already showed V can be raised and the camera keeps
+running (`lost sync seen: no`), so the headroom is real rather than theoretical. For a 3:2 frame at
+3840 wide the target is 2560, which needs V ≈ 3300 × 2560/2160 ≈ 3911.
+
+What to be careful about: **the output geometry is asserted in at least six more places**, and the
+encoder chain has to agree or the frame is produced and then mis-encoded. The census, all from
+ranges already dumped:
+
+| where | holds |
+|---|---|
+| `rt_t14` e24/e25 w12/w20 | 3840 x 2160 |
+| `enc_state_yc` +0x18/+0x1a, +0x20/+0x22, +0x28/+0x2a | 3840 x 2160, three times |
+| `yc_mode_table` +0x8c/+0x8e, +0x96/+0x98 | 3840 x 2160 |
+| `avc_row4` +0x4/+0x6 | 3840 x 2160 |
+| `create_ch_23976` +0x18/+0x1a | 3840 x 2160 |
+| `size_rt_ntsc`, `size_rom_ntsc`, `dfe_drv`, `fe_rec_0a`, `fe_rec_19` | 3376 (the sensor side) |
+| `pin_param_table` +0x26, +0x2e | **2560** |
+
+So the honest expectation for a `w20` write alone is *not* a taller recording: it is a readout and
+an encoder that disagree. That is still worth measuring — it would show whether `w20` is live at
+all, which is the same question `w3` faced — but the experiment should be framed as "is `w20`
+live", not "does this give open gate", and the undo must be exact.
+
+A cheaper first question, needing no write: whether raising V alone changed anything downstream in
+those encoder ranges. The Wave 51 dump can answer it, and the next wave should start there.
+
+### Wave 53 (2026-12-07): the VTOTAL lever is isolated — good news and bad news
+
+Asked of the Wave 51 dump with no camera time: **did raising V alone move anything downstream?**
+
+**No.** All **23** encoder and readout ranges are byte-identical to the previous session —
+`enc_state_yc`, `yc_mode_table`, `avc_row4`, `create_ch_23976`, `mov_mode_info`,
+`pin_param_table`, `dfe_img0`/`dfe_img1`, `dfe_drv`, `size_rt_ntsc`, `size_rom_ntsc`,
+`size_rows_27_28`, `timing_rt_ntsc`, `timing_derived_ntsc`, `timing_ntsc_27_28`,
+`readout_a_ntsc`/`readout_b_ntsc`, `rt_t10`, `rt_t1c`, `rt_t44`, `reglist`, `fe_rec_0a`,
+`fe_rec_19`. Not one byte.
+
+The whole causal chain for VTOTAL is **three links**:
+
+```
+rt_t14 e25 w3   ->   sgc1_param +0x3c   ->   the sensor drive
+```
+
+`rt_t14` changed by exactly six bytes, `sgc1_param` by exactly two (at `+0x3c`), and nothing else
+outside the volatile set moved. The comparison is not vacuous: the volatile ranges did move, so
+these are genuinely two different sessions.
+
+**Good news.** The lever perturbs nothing. The camera simply runs a longer frame; no downstream
+state has to agree. That is precisely why it worked where the Wave 38 bias did not — and it means
+V is a safe knob to explore, including how far it can go.
+
+**Bad news for open gate.** The active height is **not** derived from V. `e24` and `e25` carry the
+same `w20 = 2160` with different `w3` (2640 and 3300), and `rt_t18` rows 24 and 25 likewise share
+`c2 = 3236` while their VTOTAL differs. Height and frame length are independent fields. **More
+frame time does not buy more picture** — the height fields must be written too, and the six places
+that assert `3840 x 2160` will not follow on their own.
+
+`research/deep_analysis/scripts/wave53.py`, **15 gates, all passing.**
+
+#### Two gates I had to correct, both my own sloppiness
+
+1. "The new value appears nowhere else" **failed on `dfe_lnk0+0x1b8`.** That reads 7240 = `0x1c48`
+   — the low half of the address word `0xfc0a1c48` in a table of 4-byte (address, value) pairs. It
+   is a scanning artifact of reading u16 at every 2-byte offset, and the **stock** dump holds it
+   too. Asking "does 3620 appear anywhere else" was the wrong question; the gate now asks whether
+   the write made a trace value appear somewhere it was **not already**, which is the real one.
+2. Then "and none lost one either" failed, correctly: six sites *did* lose a trace value, and they
+   are exactly the `rt_t18`/`rt_t40` row-25 cells that `--vrow-off` reverted before the `rt_t14`
+   write. That is the documented single-variable preparation, so the gate now names those six.
+
+#### Where this leaves open gate
+
+The lever is real but it is a *timing* lever. Getting a taller picture needs the height side, and
+Wave 52's census says that means agreeing changes in `rt_t14 w20` plus the encoder's own
+assertions. Two orders of business, in this order:
+
+1. **Is `w20` live at all?** The same question `w3` faced, answered the same way: write it, force a
+   mode change, dump. Expect a readout and an encoder that disagree rather than a taller
+   recording — the point is liveness, not a usable frame. `rt_t14 e25 w20` and a matching `w3`
+   rise, with an exact inverse as the undo.
+2. **How far can V go?** Free to ask alongside, and it bounds what any height change can cost in
+   frame time. `lost sync seen: no` at 3620 says there is headroom; nobody has measured the edge.
+
+### Wave 54 (2026-12-07): levels 64/65 — is rt_t14's HEIGHT word live?
+
+`w3` drives the hardware (Wave 51) and that lever is isolated (Wave 53), so the next question is
+`w20`, the height, which is what open gate actually needs. Two new levels:
+
+| level | step | what it writes |
+|---|---|---|
+| 64 | `vheight` | `rt_t14` **e25 only**: height `2160 → 2560`, V `→ 3620` |
+| 65 | `vheight_off` | height `→ 2160`, V `→ 3300` — the **only** undo |
+
+Two corrections to the obvious design, both from reading the table rather than assuming:
+
+- **Only e25.** Wave 51 wrote V in e19, e22 *and* e25 because all three are `H455 V3300` — the 24p
+  timing — but their **geometry differs**: e19 is `2000x1124`, e22 is `1920x1080`. Writing their
+  height would change unrelated modes. (This also means Wave 51's attribution is not airtight:
+  three entries were written and the drive followed, and the camera was in 4K 24p, so e25 is the
+  likely source but e19/e22 are not excluded. A one-entry write would settle it.)
+- **64/65, not 50/51.** Levels 51–63 are already `test12`–`test24`.
+
+And one deduction fixes the V to pair with it. **e24 is the 4K 30p mode** — the same 2160 output
+lines in `V=2640`, i.e. **1.222 line-times per output line, the tightest case on record.** 2560
+lines at that rate need 3129, so the 3620 Wave 51 proved runs is ample. The frame time was deduced,
+not guessed.
+
+**The level says plainly, in its own result, what not to expect:**
+
+> `NOTE: expect the readout and the encoder to DISAGREE -- 3840x2160 is asserted in six other`
+> `places that this does not touch. The question is only whether the drive follows the height at`
+> `all.`
+
+The interlock refuses unless e25 reads `(H455, W3840, Ht2160)` with V either 3300 or 3620, *and*
+unless e19/e22 are back at V3300 so e25 is the only modified entry. Width is read as a check and
+never written. Both words are read back; a failure restores both.
+
+`research/deep_analysis/scripts/wave54.py`, **35 gates, all passing**, including that each offset
+equals `4 ×` the word index Wave 52 pinned, that the siblings really are 2000x1124 and 1920x1080,
+the line-time deduction, and the warning text present in the built bytes.
+
+#### The same stale gate, twice more — and it is now a better gate
+
+`wave48` and `wave49` both failed again on "the cell equalled the hardware's V in every session".
+The cause is the **opposite** of last time: Wave 51 wrote `rt_t14`, so the hardware moved to 3620
+while `rt_t18` sat at its stock 3300. So that claim has now been broken in both directions, and
+both breaks say the same thing:
+
+| | rt_t18 c12 | hardware V | |
+|---|---|---|---|
+| 9 sessions, neither table written | 3300 | 3300 | equal |
+| `162213Z`, `162458Z` — rt_t18 written | **3620** | 3300 | **writing it does nothing** |
+| `163533Z` — rt_t14 written | 3300 | **3620** | **the hardware moves without it** |
+
+`wave48` now carries those as two named dissociation gates instead of one brittle universal, which
+is a stronger statement than the correlation it replaced: `rt_t18` row 25 c12 is not causal, shown
+both ways round. This is the third time a gate of mine has failed because it asserted "in every
+session" about a quantity an experiment was about to change on purpose; the pattern is worth
+naming, and the fix is always to state which sessions the claim is about.
+
+All green: `wave40` 47/0, `wave45` 25/0, `wave47` 16/0, `wave48` 32/0, `wave49` 34/0, `wave50`
+28/0, `wave51` 22/0, `wave52` 29/0, `wave53` 15/0, `wave54` 35/0, `m3og.py` 0 failed, plus
+`rt_table`, `diff_dump`, `extract_result`, `test_partial_answer`.
+
+#### The run
+
+```
+./linux/vtotal_bias_stage2.sh --vrow14-off --firmware-shown 4.04   # level 64 insists
+./linux/vtotal_bias_stage2.sh --vheight    --firmware-shown 4.04
+  (then 4K 24p -> HD 120p -> 4K 24p, recording in each)
+./linux/vtotal_bias_stage2.sh --after      --firmware-shown 4.04
+./linux/vtotal_bias_stage2.sh --diff
+```
+
+What to read: **`sgc1_param +0x3c` should go to 3620 as before — that is the control.** The new
+question is whether anything reflects 2560: a changed byte in `dfe_img0`/`dfe_img1`, `size_rt_ntsc`,
+`enc_state_yc`, or a new value in `sgc1_param`'s untouched fields. Wave 53 established that a V
+change alone moves **nothing** in 23 ranges, so any downstream movement at all is attributable to
+the height.
+
+### Wave 55 (2026-12-07): the height write landed; the run cannot answer liveness
+
+Three things happened in the `165959Z` session and only the first was intended.
+
+**1. The write landed exactly as designed.** `rt_t14` differs from stock in **four bytes** —
+e25's V and height, nothing else — and the siblings are at stock, so one entry changed:
+
+| | e19 V | e22 V | e25 V | e25 height | drive V |
+|---|---|---|---|---|---|
+| `163533Z` (Wave 51) | 3620 | 3620 | 3620 | 2160 | **3620** |
+| `165959Z` (this run) | 3300 | 3300 | **3620** | **2560** | 3300 |
+
+**2. The camera restarted** between the two runs — uptime fell **941 s → 118 s** — and the
+installer rebuilt `rt_t14` from firmware. That is why `--vrow14-off` reported `NOTHING TO DO` and
+why the drive was back at 3300 *before* the write. Proof independent of timestamps: level 64
+refuses unless e19/e22 read stock, and it reported `DONE`.
+
+**3. No mode change followed the write** (67 s, no cycling), so the drive was never re-latched.
+**Liveness is untested. This is not a negative result.**
+
+`2560` appears **nowhere** it did not already appear, in the camera's entire dumped memory.
+
+#### Two things the `--diff` against stock got wrong
+
+- **`enc_state_yc`'s "38 of 128 bytes differ" is not signal.** It differs from stock by 37–41
+  bytes in **ten** sessions, including ones recorded before any write existed. **Stock is the
+  outlier**: it is one of only three dumps taken before the camera had configured an encoder
+  (`041816Z`, `043521Z`, `153655Z` are all-zero).
+- Against the Wave 51 session only **3** bytes differ, and all three lie in one word at `+0x58`
+  which holds a **pointer** — `0x60a5da00`, `0x60a5dd00`, `0x65d5fd00`, `0x68ea3a00` across
+  sessions. A buffer address, not geometry.
+
+Both are now fixed in the tool rather than left as lore. `diff_dump.py` reports `enc_state_yc`
+in its own category with the reason, and **prints whether the uptime fell between the two dumps** —
+the check that would have caught the restart immediately. `vtotal_bias_stage2.sh` now says, in
+the recipe itself, not to restart between the write and the mode cycle.
+
+#### Two persistence classes — Wave 47 refined, not contradicted
+
+| object | across the `16:58:01` restart |
+|---|---|
+| `vt_bias_obj +0xb0` (`.bss`) | **survived**: 320 before and after |
+| `rt_t14` e25 V (a table) | **lost**: 3620 → stock 3300 |
+
+"A restart clears it" is **true of the tables and false of `.bss`**. The installer re-runs at boot
+and rebuilds `rt_t18`/`rt_t40`/`rt_t14`; `.bss` is carried through. Both earlier findings were
+right about different objects.
+
+#### The most interesting gate failure yet
+
+"In EVERY session" broke for the **fourth** time, and this break earned its keep. `165959Z` holds
+a **written** e25 (V3620) with the hardware still at 3300. So the table and the drive agree in
+every session *except* one where a write had not yet been latched — which is itself the evidence
+that **the drive copies the table at a mode change rather than reading it continuously**, and
+explains why Wave 51 needed the 4K → 120p → 4K cycle. `wave50` now states that and names the
+exception; `wave48`'s dissociation gate became existential; `wave49`'s exclusion counts rather
+than assumes one.
+
+`research/deep_analysis/scripts/wave55.py`, **21 gates, all passing.** All green: `wave40` 47/0,
+`wave45` 25/0, `wave47` 16/0, `wave48` 33/0, `wave49` 34/0, `wave50` 31/0, `wave51` 22/0,
+`wave52` 29/0, `wave53` 15/0, `wave54` 35/0, `wave55` 21/0, `m3og.py` 0 failed, plus `rt_table`,
+`diff_dump`, `extract_result`, `test_partial_answer`.
+
+#### The re-run, which now answers two questions at once
+
+Because only e25 was written this time, the cycle tests **both** open questions together:
+
+- **Is e25 the live entry?** Wave 51 wrote e19, e22 *and* e25, so its attribution was never
+  airtight (Wave 54 said so). If the drive reaches 3620 from e25 alone, it is settled.
+- **Is the height live?** The same run shows whether anything reflects 2560.
+
+If the drive stays at 3300 after a real mode cycle, the live entry is e19 or e22 and Wave 51's
+attribution needs correcting.
+
+### Wave 56 (2026-12-07): **e19 is the live timing row, and it is the only one**
+
+Three single-entry writes, three before/after pairs, each with the drive confirmed to have run
+in between. Together they finish what Wave 51 started:
+
+| write | pair | table after | live V | verdict |
+|---|---|---|---|---|
+| e25 V + height | `182648Z` → `182816Z` | e25 3620, Ht 2560 | **3300** | NOT live |
+| e19 V (the undo) | `222121Z` → `222434Z` | e19 3620 → 3300 | **3620 → 3300** | **LIVE** |
+| e22 V | `222434Z` → `222952Z` | e22 3620 | **3300** | NOT live |
+
+So Wave 51's three-entry write moved the hardware **because of e19 alone**. The 4K geometry row
+e25 does not supply the drive's timing, and neither does e22. `rt_t14` → `sgc1_param +0x3c` is a
+one-row relationship, and the row is 19.
+
+#### The e19 pair is single-variable, which the morning's run was not
+
+On `190556Z` → `190926Z` the VTOTAL bias also changed **320 → 0** (`vt_bias_obj +0xb0`), so
+attribution had an open confound and the handoff said so. By `222121Z` the bias was already 0 and
+stayed 0, so the undo moved exactly one 32-bit word. The diff is two bytes of `rt_t14` at
+`+0x8f4` — e19's V halfword, `19 × 0x78 + 0xc` — and two bytes of `sgc1_param` at `+0x3c`.
+Nothing else outside the volatile set, so **Wave 53's isolation holds a third time**:
+`enc_state_yc`, `avc_row4`, `create_ch_23976`, `yc_mode_table`, `rt_t18` and `rt_t40` are all
+byte-identical across it.
+
+The e19 patch had also survived **three idle hours** — written at `190819Z`, still live at
+`222121Z` with the drive running 455 × 3620. Nothing rebuilt it because nothing restarted.
+
+#### Why the two nulls are real nulls
+
+A table write does nothing until a mode change, so a null proves nothing unless the drive
+actually ran, and §5 records two runs wasted on exactly that. Both of today's after-dumps
+stalled, and a stall truncates the tail of the result — which is where the encoder summary and
+the klog live. **The evidence survives in `refresh_state` instead.** `+0x14` and `+0x48` are an
+`(n, n+1)` pair that climbs with drive activity inside a boot and **resets at boot**:
+
+```
+e25 pair   390 -> 5344    (+4954)
+e19 pair 10670 -> 47984   (+37314)
+e22 pair 47984 -> 63304   (+15320)
+```
+
+In all three the drive ran between the write and the dump. In the e19 pair the live V changed at
+all, which by itself proves a re-latch, since the drive only re-reads the table on a mode change.
+
+That counter also answers what `diff_dump.py` reported as "cannot tell" whenever a session has no
+klog: **a decrease between two dumps marks a restart.** `diff_dump.py` now falls back to it and
+prints both the restart verdict and the activity delta, so a null can be judged from a stalled
+dump. It is 16-bit; `222952Z` sits at 63304, close to a wrap, and a wrap would read as a decrease.
+
+#### Four gates I had to correct, and one tool that was lying
+
+Four earlier gates failed on a correct camera, all for the same reason §5 warns about: a
+universal claim over a session set that keeps growing. **None was weakened to match** — each kept
+its property and gained a gate for the exception, because the exception is the finding.
+
+- **wave48** classified a session by e25's V alone, so a session with e19 written but e25 stock
+  landed in "neither table written" while its drive had moved. It now reads all three rows, and
+  **dissociation 3** asserts the exception directly: e25 and `rt_t18` stock, drive moved, because
+  e19 was written.
+- **wave49** excluded a session only when e25 was written; it now excludes any written row.
+- **wave50**'s "exactly one session has e25 disagreeing with the hardware" is now **two kinds**:
+  *table ahead of drive* (e25 written, drive unmoved) and *drive ahead of a stock e25* (e19 is
+  live). The second kind is Wave 56.
+- **wave55**'s "one of only three dumps where `enc_state_yc` is all zero" counted a set that
+  grows with every pre-recording dump. The durable claim is that **stock is not special** — it is
+  one of several — and that is what it now asserts.
+
+And `diff_dump.py` was reporting **`staging` as signal** in every diff. It differs by a handful of
+scattered single bytes at repeating offsets between pairs with nothing else in common, including
+`190556Z`/`190926Z` and `182648Z`/`182816Z`. It is volatile bookkeeping and is now in `VOLATILE`.
+Its selftest asserted equality against that set; since `staging` only moves when the drive has
+run and nothing separates the two reference stock dumps, it now asserts that everything differing
+is volatile and that at least the original three do.
+
+#### What this does and does not buy for open gate
+
+It pins the timing path completely: **e19 is the only row worth writing for 4K 24p timing**, which
+retires the e22 and e25 branches and means the e19 height and H fields are the ones to try next.
+It buys **no picture**. Wave 53 already proved the V lever is isolated, and this wave confirms it
+again on two more pairs. The height path remains untested, and codex's static trace
+(`STAGING_TRACE.md`) could not say which row reaches the drive — the fill of the staging block
+sits behind an unresolved indirect callback. **Static analysis could not choose row 19 or 25; the
+camera did.**
+
+`research/deep_analysis/scripts/wave56.py`, **35 gates, all passing.**
+
+### Wave 57 (2026-12-08): **`sgc1_param +0x30` is a byte-exact image of `rt_t14` row 19**
+
+No new disassembly, no new camera time. It fell out of the 20 sessions already
+under `windows/camera_private/`, after the operator's film-sim pack prompted a
+search of every dumped range for e19's timing values.
+
+`sgc1_param + 0x30 + k == rt_t14[19] + k`, for the full `0x78` of the row, in
+**every one of 21 dumps**, and row 19 is the **only one of the 47** that matches.
+The mapping is a constant shift:
+
+| `rt_t14` | field | `sgc1_param` |
+|---|---|---|
+| w2 `+0x08` | hmax 455 | `+0x38` |
+| w3 `+0x0c` | vmax 3300 | `+0x3c` |
+| w12 `+0x30` | width 2000 | `+0x60` |
+| w20 `+0x50` | height 1124 | `+0x80` |
+| w26 `+0x68` | hmax2 910 | `+0x98` |
+| w27 `+0x6c` | **readout lines 1154** | **`+0x9c`** |
+
+Three consequences.
+
+**Row 19 is confirmed live by an independent route.** Wave 56 proved it by
+writing the row and watching the drive follow. This proves it structurally,
+across sessions including untouched stock ones, and 11 of the 30 words carry
+values that tell e19 apart from e22 and e25 — so the match identifies the row
+rather than reflecting values its siblings share. The image is live, not a
+boot-time snapshot: all three sessions where we raised e19's V to 3620 carry
+3620 in the image, and every other session carries 3300.
+
+**w27 reaches the live drive block.** Whatever consumes `sgc1_param` sees it.
+This substantially answers the question two static passes declined to answer —
+`w27` is not an orphan field, and the whole row propagates, not a chosen few.
+It does not establish what the hardware *does* with it; it establishes that it
+arrives.
+
+**It explains Wave 52.** The image spans `+0x30`..`+0xa8`, so the `+0xa8` that
+Wave 52 found stale while `+0x3c` tracked live V is the first byte *past* the
+image — a neighbouring field, not a stale copy of one. The puzzle was an
+off-by-one in our model of the block, not a dissociation in the firmware.
+
+**Falsifiable prediction for level 74.** It writes e19 w27 `1154 -> 1362` and
+nothing else. After the 4K 24p -> HD 120p -> 4K 24p cycle, `sgc1_param +0x9c`
+must read **1362**. If it reads 1154, the image is not refreshed by a mode
+change and this model is wrong. Gated in `scripts/wave57.py` (17 gates).
+
+### Wave 58 (2026-12-08): **the object at `0x641fec38` is the master index of the sensor timing system**
+
+One 176-byte read on the camera (`--context`, session
+`M3K2_20261208T025348Z_context`) settled every open question about the row
+accessor's object at once. Until now the accessor `FUN_637b4920`
+(`ldr r3,[r0,#4]`; `cmp r1,r3`; `ldr r3,[r0,#0x14]`; `movs r0,#0x78`;
+`mla r0,r0,r1,r3`) was proven to be a `0x78`-stride, bound-checked row reader
+that is vtable-dispatched — the words at `0x646bb260` and `0x646bb3b0` both hold
+`0x637b4921` — but the runtime object it reads from had never been in a dumped
+range. A whole-dump search for the word `0x64200000` had returned **zero** hits
+for want of coverage, not for want of truth.
+
+The `--context` read covered `[0x641fec38, 0x641fece8)` and resolved it. **Four
+predictions made before the camera was touched all held, from the raw bytes:**
+
+| field | value | meaning |
+|---|---|---|
+| `+0x00` | `0x646bb248` | **vtable A** — slot 6 (`+0x18`) is `0x646bb260` = `0x637b4921`, the `rt_t14` accessor |
+| `+0x04` | `0x0000002f` | the row **bound, 47** |
+| `+0x14` | `0x64200000` | **`rt_t14`** base (ours, Wave 56/57) |
+| `+0x18` | `0x641fece8` | `rt_t18` base (bionz-x's recorded value) |
+| `+0x40` | `0x641ff674` | `rt_t40` base |
+
+Verified against `av-cam.bin`: the object sits in the loaded image region but
+its `0x641fec38` bytes are **all zero in the image** — it is BSS the boot
+installer fills, which is why a table/object write here does not survive a
+restart (consistent with Wave 55's two persistence classes). Vtable A
+(`0x646bb248`) is in-image and holds twelve in-image Thumb pointers; slot 6 is
+the accessor.
+
+**The object is the index of the whole table family.** Besides the three built
+runtime tables (`rt_t10`/`t14`/`t18`/`t40`/`t1c` at `+0x10`/`+0x14`/`+0x18`/
+`+0x40`/`+0x1c`) it holds the **source tables** the installer builds `rt_t14`
+from: `+0x38 = 0x63e20f58` (timing source, stride `0x18`) and
+`+0x34 = 0x63e21840` (geometry source, stride `0x4c`) — the two addresses the
+mode-descriptor notes already named. Four independent `base + 47*stride ==
+stored_limit` arithmetic checks hold (ID list stride 4, timing source `0x18`,
+geometry source `0x4c`, `table_0x20` stride 8), and `rt_t14` ends exactly where
+the stride-`0x30` table at `0x64201608` begins. It also independently confirms
+bionz-x's "Clock C" (`+0x24 = 0x63e4e79c`) and "Descriptor D"
+(`+0x28 = 0x63e22724`).
+
+**The hook question is now concrete, not inferred.** The object dispatches
+through vtable A, so the single 4-byte word at `0x646bb260` is the `rt_t14` row
+accessor it actually calls. That is a far smaller and safer redirect surface
+than a code trampoline. What is still *not* shown is that a call reaches this
+slot on the sensor-drive path specifically — the structure is confirmed; a live
+call through it is not. Gated in `scripts/wave58.py` (18 gates).
+
+### Wave 59 (2026-12-08): **the LIRO tail is read, and it looks free — a decayed `0xAA` fill**
+
+`HOOK_PLAN.md` Step 0 asked one read-only question before any code injection: is
+the window the film-sim pack treats as free actually free on *this* body? Our
+dumps had never reached it — the highest VA we dumped was `0x64745700`, and the
+image ends at `0x6475e578` — so "free" rested on the pack's word. The operator
+ran six read-only levels (78/83/79/80/81/84) covering `[0x6481b300, 0x648c5ffd)`
+**exactly** (699,645 bytes) in one power-on, including the pack's SHM
+(`0x64860000`) and injected-code (`0x64864000`) windows.
+
+All six ranges are the **same thing**: ~57% of bytes are exactly `0xAA`, and
+~98% are within two bit-flips of `0xAA`. The deviations are dominated by the
+single-bit neighbours of `0xAA` (`0xEA`/`0xAE`/`0xA8`/`0x8A`) — the decay of an
+un-refreshed `0xAA` poison fill, not structure. Across all 174,911 words there
+are **3** that happen to fall in the image VA span (density `1.7e-5`); each is
+itself `0xaa`-family garbage (`0x63aa82ba` and the like), none is adjacent to
+another, none is a real base. No code, no pointers, no table.
+
+**What this establishes:**
+- the window is above the image and holds nothing — consistent with unused DRAM;
+- the two windows the pack writes are the same poison as their neighbours, so
+  the pack is **not resident** — the camera was in a stock-ish state for these
+  reads.
+
+**Stability across a restart — resolved the same session.** The operator
+restarted the camera and re-dumped the SHM and code windows
+(`031804Z`/`031830Z`, ~22 min after `025618Z`/`025702Z`). A freeness read needs
+no mode cycle; the restart is the stronger test, because it shows nothing claims
+the window across a boot. The two reads differ in ~5% of bytes, but the change
+is `0xAA`-family flicker, **not** structured use: ≥96% of changed bytes are
+within 3 bits of `0xAA` in *both* reads, the longest consecutive changed run is
+**3 bytes**, and **no** new in-image pointer appears. So the window stays free
+poison across a restart — but it is **not byte-stable**: ~5% idle bit-flip means
+anything written here must be read back and verified, as the helper already does
+on every write. It is also not zero. These ten gates are in `wave59.py`.
+
+Session-state caveat (not a freeness fact): the Step-0 baseline dump
+`M3K2_20261208T025306Z_dump` was taken with `rt_t14` e22 V still reading **3620**
+(a residual `--ve22` patch); e19/e24/e25, the VTOTAL-bias bytes and the live
+drive (V3300) were stock. `rt_t14` lives far below this tail, so it does not bear
+on freeness, but this dump is not a clean stock baseline.
+
+Gated in `scripts/wave59.py` (42 gates).
+
+### Wave 61 (2026-12-08): **the e19 reversal, run on a verified-clean baseline**
+
+The pending §0b action, finally run — and it produced an unexpected result that
+is more interesting than the one it was designed to get.
+`M3K2_20261208T211455Z_ve19` wrote e19 V 3300 → 3620 at 21:14:55Z;
+`M3K2_20261208T211557Z_dump` followed at 21:15:57Z, 62 seconds later.
+
+**[Proven-from-camera] No recording happened in between, so the propagation to
+`sgc1_param` did not need one.** The card holds **zero** files written after
+21:14:00Z, checked by `find -newermt` across the whole volume. The three newest
+clips (`C0218`–`C0220`) are from **17:27:16–40Z**, about 3 h 47 m *before* the
+write. They are a textbook mode cycle — 4K24 (96 frames), HD120 (540), 4K24
+(120), 4–5 s each — but they belong to an earlier session, not this one. An
+initial draft of this section claimed the operator cycled and recorded between
+the two steps; the card falsifies that and the claim is withdrawn.
+
+So `sgc1_param +0x3c` moved to 3620 within 62 seconds of the RAM write, with no
+clip recorded and no restart. **[Inferred] The trigger is not identified.** The
+candidates are the refresh loop — the `ve19` step itself reported
+`Refresh-loop switch: flag byte 0x40  refresh loop on, NO FORCED RESTART` — a
+mode change without recording, or the imaging path resuming when the helper
+session released the camera. Distinguishing them needs the stage-C logger, and
+this is good news for that plan: **if the copy path re-runs on its own, the
+logger can observe it without the operator driving the camera through modes.**
+
+**The baseline was clean, and this is checkable rather than assumed.**
+`rt_t14` e22 V read **3620** in the previous session
+(`M3K2_20261208T025306Z_dump`, a residual `--ve22` patch) and reads **3300**
+here. Only a power cycle clears that, so the tables were rebuilt from ROM
+between the two sessions and the write landed on stock values. The level's own
+preconditions also passed (e22/e25 stock, e25 height 2160, rt_t18/rt_t40 row 25
+stock, all eight VTOTAL-bias bytes zero) and the step reported
+`DONE: 0x00000004 bytes written in 0x00000001 run, read back`.
+
+**[Proven-from-camera] The staging block tracks e19 specifically, not any row
+edit.** Across the 23 sessions that carry `mem_sgc1_param_0x64326dc4.bin`:
+
+| session | `t14[19]` V | `t14[22]` V | `sgc1_param +0x3c` V |
+|---|---:|---:|---:|
+| `20261207T190926Z` | 3620 | 3300 | **3620** |
+| `20261207T222121Z` | 3620 | 3300 | **3620** |
+| `20261207T222434Z` | 3300 | 3300 | 3300 |
+| `20261207T222952Z` | 3300 | 3620 | **3300** |
+| `20261208T025306Z` | 3300 | 3620 | **3300** |
+| `20261208T211557Z` | **3620** | 3300 | **3620** |
+
+e19 patched → `sgc1_param` V is 3620, now **three** times. e22 patched alone →
+`sgc1_param` V stays 3300, in **two** separate sessions. `20261207T222434Z` is
+the reversal direction from Dec 7: e19 back to 3300, `sgc1_param` back to 3300.
+So the correspondence is specific to row 19 and moves in both directions.
+
+Taken with Wave 57 (`sgc1_param +0x30` is a byte-exact image of `rt_t14` row 19)
+and Wave 60 (one producer builds the block from seven tables at one index,
+matching at five offsets, three of them uniquely row 19), the read path from e19
+to the published staging block is as well evidenced as dumps can make it.
+
+**[NOT established] That the sensor drive changed.** This shows the staging
+block carries the patched V, not that recorded frames differ. **There is no clip
+recorded under the patch** — the card proves none was made — so this cannot be
+checked from existing footage, and the comparison still needs a camera session:
+patch e19, record 4K 24p, then compare against stock.
+
+**A usable stock control already exists for that comparison.** `C0218`
+(4K24, 96 frames), `C0219` (HD120, 540) and `C0220` (4K24, 120), 17:27Z
+2026-12-08, were recorded while the live 4K24 drive was V3300 — at worst e22 was
+still patched, and e22 is proven not to reach `sgc1_param` (two sessions). A
+matching patched triple would make a fair pair. Framing was not controlled, so
+treat field-of-view comparisons as indicative rather than decisive, and prefer
+holding the camera fixed for the next pair.
+
+**[Note] The dump stalled** at 350,845 of 353,917 bytes — the known Wave 39
+flake. `linux/extract_result.py` salvaged **43 of 44** ranges; only `dfe_mux0`
+(40 of 200 bytes) was dropped, and it does not bear on this result.
+
+### Wave 62 (2026-12-08): **the patched timing survives a 16 s recording — and my `rt_t24`/`rt_t28` prediction is falsified**
+
+Two results from one session, one positive and one a correction of my own work.
+
+#### 1. [Proven-from-camera] e19 V=3620 is sustained through a full 4K 24p recording
+
+Sequence, all on one power-on: `--baseline` (stock) → 10 s 4K24 clip (`C0222`)
+→ `--ve19` (`M3K2_20261208T223800Z_ve19`, `identity 3 same / 0 differ`,
+`DONE: 0x00000004 bytes written in 0x00000001 run, read back`) → **16 s 4K24
+clip** (`C0223`, 384 frames) → `--after`
+(`M3K2_20261208T224629Z_dump`, salvaged, 53 ranges).
+
+After the recording:
+
+```
+rt_t14[19] +0x0c (V) = 3620      rt_t14[22] +0x0c (V) = 3300
+sgc1_param +0x3c  (V) = 3620     sgc1_param +0x38  (H) = 455
+```
+
+**The firmware did not revert the patch.** `m3og.py:85` records that the loop
+raises `S-Ele Refresh ng force exception` after ten refreshes of a lost output
+sync and *puts the 4.04 bytes back*. At the observed rate that threshold is
+about a second. Sixteen seconds of recording passed without it firing.
+
+**[Proven-from-camera] The refresh loop shows no distress.** Comparing the stock
+baseline against the post-recording dump:
+
+| range | result |
+|---|---|
+| `refresh_latch` (`0x64688a80`) | **0 of 24 words differ** — no fault latched |
+| `refresh_state +0x14` | `0x180` → `0x244a` (**+8906**) |
+| `refresh_state +0x48` | `0x181` → `0x244b` (**+8906**) |
+
+The two counters advanced by the same 8,906 and remain **exactly one apart** —
+the healthy signature `m3og.py:66` documents. So roughly 8,900 refresh
+iterations ran across the patched recording with no latched error and no
+divergence. (8,906 counts over the 612 s between dumps is ~14.6/s, somewhat
+above the "about nine times a second" in `m3og.py:66`; the rate may vary with
+mode. Noted, not resolved.)
+
+This is positive evidence the patched timing was **accepted**, not merely
+tolerated for an instant. It still does **not** show the sensor readout changed:
+that needs the clips, and `C0222` (stock, 10 s) versus `C0223` (patched, 16 s)
+is the controlled pair for it, shot back to back on one power-on. The operator
+confirms the only flicker is Christmas lighting, not the sensor.
+
+#### 2. [Falsified] `sgc1_param +0x0fc` and `+0x130` do NOT come from `0x63e4e79c` / `0x63e22724`
+
+Wave 60 predicted these two offsets were sourced from context fields `+0x24` and
+`+0x28`, with bases `0x63e4e79c` and `0x63e22724`. Stage F added both as
+read-only ranges and this session dumped them. **The prediction is wrong:**
+
+```
+sgc1_param +0x0fc (0x34 bytes) searched in rt_t24 (2444 bytes): 0 occurrences
+sgc1_param +0x130 (0x12 bytes) searched in rt_t28  (846 bytes): 0 occurrences
+```
+
+Not at row boundaries and **not at any alignment**. Both tables hold live data
+(68.4% and 41.3% nonzero), so the addresses are real — they are simply not these
+sources.
+
+**The error was mine and it was a sourcing error, not a codex one.** I took the
+two bases from a *single* session's context dump (`M3K2_20261208T025348Z_context`)
+and wrote in Wave 60 that the values were "constant across all 22 sessions". The
+context object `0x641fec38` is dumped in only that one session, so that claim had
+no support. The stage-E and stage-F briefs inherited it and codex implemented it
+faithfully.
+
+**So Wave 60 stands at five of seven, with the remaining two now disproven rather
+than merely untested.** The fix is one more read-only range: **dump the context
+object `0x641fec38` in the same session as `sgc1_param`**, so its fields are read
+instead of assumed.
+
+#### 3. The five proven offsets reproduce in two further sessions
+
+Both of today's dumps re-tested, bringing the total to 24 sessions:
+
+| `sgc1_param` | source | rows matched | unique to 19 |
+|---|---|---|---|
+| `+0x000` | `rt_t10[19]` | {18, 19} | no |
+| `+0x030` | `rt_t14[19]` | {19} | **yes** |
+| `+0x0a8` | `rt_t18[19]` | {19} | **yes** |
+| `+0x0dc` | `rt_t1c[19]` | {19} | **yes** |
+
+Identical in the stock baseline and the patched session.
+
+#### Operational notes
+
+`sudo ./linux/vtotal_bias_stage2.sh --baseline` leaves its session folder
+**root-owned**, which blocks `extract_result.py`. `linux/run.sh` restores
+ownership only when it invokes `sudo` itself; invoked as root it takes the direct
+`exec` path at `run.sh:34-36` and the `chown -R` never runs. Worth fixing to
+chown back via `SUDO_UID` even when already root.
+
+Both dumps stalled near the end again (359,462 of 362,534 and 356,304 of
+~356,695) and both salvaged cleanly — 53 and 55 ranges, losing only `reglist`
+and nothing load-bearing.
+
+#### 4. The clip pair: clean footage, no distortion, FOV not measurable
+
+`C0222` (stock, 10 s) and `C0223` (patched, 16 s). Container parameters are
+identical: 3840x2160 coded 3840x2160, 24000/1001, 240 frames / 10.010 s versus
+384 frames / 16.016 s, 98.4 Mb/s versus 97.2 Mb/s.
+
+**[Proven-from-camera] The patched clip is clean.** No tearing, banding or
+corruption; frame count matches duration exactly; `ffmpeg` reports no dropped or
+duplicated frames. A 16-second 4K 24p recording completed normally with
+`rt_t14` e19 V = 3620 live.
+
+**[Proven-from-camera] Neither clip shows aspect distortion.** Both frame the
+same subject with normal proportions. Had the *active* readout height changed
+while the output kept 2160 lines, vertical squash or stretch is the expected
+artefact. None is present.
+
+**[NOT established] Field of view.** Framing differs between takes -- the
+subject is larger and higher in `C0223` -- because the camera was repositioned
+after `C0221` was re-shot for focus. The pair is not a controlled FOV
+comparison and no readout-height conclusion can be drawn from it.
+
+**This is the expected outcome, not a null result.** V is VTOTAL, total lines
+including blanking; active height is the separate `T14_HEIGHT_VALUE 2560`.
+Raising VTOTAL adds blanking, not scene, so unchanged FOV is what this patch
+should produce. What the clips establish is that the sensor accepted ~9.7% more
+total lines for 16 seconds of continuous 4K 24p with no latched fault -- the
+timing headroom a taller active readout would require.
+
+A decisive FOV test needs the *active height* moved, not VTOTAL, with a
+controlled pair: tripod, identical framing and focus, ideally a ruled target in
+frame so vertical coverage can be measured rather than eyeballed.
+
+### Wave 63 (2026-12-08): **e19 height IS live to the staging block, but does NOT change the recording**
+
+The decisive height experiment, `ve19ht`, run for the first time. It writes two
+words to `rt_t14` e19: w20 1124 -> 1332 (`0x64200938`) and V 3300 -> 3911
+(`0x642008f4`). Write confirmed: `DONE: 0x00000008 bytes written in 0x00000002
+runs, each read back`. Sequence on one power-on: `--baseline` + stock 4K24 clip
+(`C0224`) -> `--ve19ht` + patched 4K24 clip (`C0225`) -> `--after`.
+
+#### [Proven-from-camera] Both words propagate to the staging block
+
+| | `rt_t14` e19 V | e19 w20 | `sgc1_param +0x3c` | `sgc1_param +0x80` |
+|---|---:|---:|---:|---:|
+| baseline (before) | 3300 | 1124 | 3300 | 1124 |
+| after ve19ht + rec | **3911** | **1332** | **3911** | **1332** |
+
+The w20 word lands at `sgc1_param +0x80` because the whole e19 row is mirrored to
+`sgc1_param +0x30` (Wave 57), and `0x30 + (w20 offset 0x50) = 0x80`. The full
+`+0x30` block still equals `rt_t14[19]` byte-for-byte. So e19's height word is
+**live** in the sense that matters structurally: it flows through the same
+producer/staging path as V, and it held through the mode cycle and recording.
+
+#### [Proven-from-camera] The recorded field of view did NOT change
+
+`C0224` (stock) and `C0225` (patched) were shot on a tripod, same framing, same
+room scene. Quantitative comparison of a t=3 s frame from each (downscaled
+grayscale, row-wise horizontal-edge profile, cross-correlated for vertical
+shift/scale):
+
+- best vertical lag: **0 rows**, correlation **0.996**
+- strongest horizontal-edge rows identical in both: 10, 120, 180, 190, 980, 990 px
+
+No vertical shift, no vertical scaling. Had the active readout grown, a taller
+scene mapped into the same 2160 output would show as vertical compression or a
+feature shift. There is none. Both clips are clean 3840x2160 24000/1001, no
+corruption, frame count matching duration.
+
+#### The conclusion: rt_t14 height is necessary but not sufficient
+
+The `ve19ht` level warned it exactly: *"it does not promise a taller recording,
+because output geometry is asserted elsewhere, including baked ROM u16 heights."*
+This run proves that warning on hardware. **Patching `rt_t14`'s source height is
+live all the way to `sgc1_param`, yet the output geometry is clamped downstream.**
+The level names the likely clamps: baked ROM u16 heights at `avc_row4`
+(`0x63e341ea`) and `create_ch_23976` (`0x63e38a92`). Those are the next targets:
+the open-gate goal now needs the *downstream* height assertion moved, not just
+the `rt_t14` source. A `rt_t14` height patch alone is confirmed insufficient.
+
+#### Note
+
+All three sessions were `sudo`-run and left root-owned (the `run.sh:34-36`
+chown-skip bug, still unfixed). All salvaged cleanly after a `chown`: the
+after-dump dropped only `image_page` and `rt_t1c`, neither load-bearing here.

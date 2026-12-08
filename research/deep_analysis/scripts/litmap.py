@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Literal-pool map built from KNOWN function extents, with a mandatory positive control.
+"""Literal-pool map with legacy extent and CFG-span scans, both positively gated.
 
 Why this exists: Wave 7 established two ways to get a false negative on this image.
   1. `md.disasm(img, BASE)` over the whole image desyncs at the first data byte and stops, so a
@@ -9,7 +9,8 @@ Why this exists: Wave 7 established two ways to get a false negative on this ima
 The only reliable anchor set is the function starts in functions.json. This module decodes each
 function from its own start and records every PC-relative literal load.
 
-Build once, reuse:  python litmap.py build   -> litmap.json  (local/ignored)
+Build legacy mode:  python litmap.py build --mode raw  -> litmap.json (local/ignored)
+Build CFG mode:     python litmap.py build --mode cfg  -> litmap.json (local/ignored)
 Self-test:          python litmap.py selftest
 Query:              python litmap.py who-loads 0x64739ca0
 
@@ -34,12 +35,27 @@ def hx(v):
     return "0x%08x" % v
 
 
-def iter_literal_loads(img, funcs, limit=None, cap=0x10000):
-    """Yield (site_va, literal_storage_va, literal_value) for every PC-relative load."""
+def iter_literal_loads(img, funcs, limit=None, cap=0x10000, mode="raw"):
+    """Yield (site_va, literal_storage_va, literal_value) for PC-relative loads.
+
+    ``raw`` preserves the original recorded-extent scan. ``cfg`` follows the same
+    structural_map CFG spans as picxref/picmap and deduplicates instruction addresses
+    within each function, so inline pools and jump tables do not truncate the scan.
+    """
     from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB, CS_MODE_LITTLE_ENDIAN
     from capstone.arm import ARM_OP_MEM
+    if mode not in ("raw", "cfg"):
+        raise ValueError("mode must be 'raw' or 'cfg'")
     md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
     md.detail = True
+    if mode == "cfg":
+        import sys
+        sys.path.insert(0, R)
+        from structural_map import trace_cfg_lite, CODE_END
+        md_lite = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
+        md_lite.detail = False
+        mv = memoryview(img)
+        all_anchors = {int(f["va"], 16) for f in funcs}
     n = 0
     for f in funcs:
         va = int(f["va"], 16)
@@ -47,7 +63,23 @@ def iter_literal_loads(img, funcs, limit=None, cap=0x10000):
         off = va - BASE
         if sz <= 0 or off < 0 or off + sz > len(img):
             continue
-        for x in md.disasm(img[off:off + sz], va):
+        if mode == "cfg":
+            hard_stop = min(CODE_END, va + sz)
+            _, _, _, _, _, spans = trace_cfg_lite(md_lite, img, mv, va, hard_stop, all_anchors)
+            if not spans:
+                spans = [(va, hard_stop)]
+            seen_addr = set()
+            def cfg_insns():
+                for b_start, b_end in sorted(spans):
+                    for x in md.disasm(mv[b_start - BASE:b_end - BASE], b_start):
+                        if x.address in seen_addr:
+                            continue
+                        seen_addr.add(x.address)
+                        yield x
+            insns = cfg_insns()
+        else:
+            insns = md.disasm(img[off:off + sz], va)
+        for x in insns:
             ops = x.operands
             if x.mnemonic.lower().startswith("ldr") and len(ops) > 1 \
                     and ops[1].type == ARM_OP_MEM and md.reg_name(ops[1].mem.base) == "pc":
@@ -60,19 +92,20 @@ def iter_literal_loads(img, funcs, limit=None, cap=0x10000):
             return
 
 
-def cmd_build():
+def cmd_build(mode="raw"):
     img, funcs = load_image(), json.load(open(os.path.join(R, "functions.json")))
     by_value, by_storage = defaultdict(list), defaultdict(list)
     total = 0
-    for site, tgt, val in iter_literal_loads(img, funcs):
+    for site, tgt, val in iter_literal_loads(img, funcs, mode=mode):
         by_value[val].append(site)
         by_storage[tgt].append(site)
         total += 1
-    json.dump({"by_value": {hx(k): [hx(s) for s in v] for k, v in by_value.items()},
+    json.dump({"mode": mode,
+               "by_value": {hx(k): [hx(s) for s in v] for k, v in by_value.items()},
                "by_storage": {hx(k): [hx(s) for s in v] for k, v in by_storage.items()},
                "total_loads": total, "distinct_values": len(by_value)},
               open(OUT, "w"))
-    print(f"literal loads: {total}; distinct values: {len(by_value)}; "
+    print(f"mode: {mode}; literal loads: {total}; distinct values: {len(by_value)}; "
           f"distinct pool slots: {len(by_storage)}")
     print(f"wrote {OUT}")
 
@@ -111,12 +144,17 @@ def cmd_selftest():
         f = byva.get(fva)
         if not f:
             sys.exit(f"SELFTEST FAIL: control function {hx(fva)} missing from functions.json")
-        for site, tgt, val in iter_literal_loads(img, [f]):
+        for site, tgt, val in iter_literal_loads(img, [f], mode="raw"):
             got_by_site[site] = (tgt, val)
             if struct.unpack_from("<I", img, tgt - BASE)[0] != val:
                 bad_val.append((site, tgt, val))
             if tgt % 4:
                 misaligned.append(tgt)
+
+    cfg_by_site = {}
+    for fva in needed_funcs:
+        for site, tgt, val in iter_literal_loads(img, [byva[fva]], mode="cfg"):
+            cfg_by_site[site] = (tgt, val)
 
     fails = []
     for fva, site, want in KNOWN_LOADS:
@@ -126,6 +164,14 @@ def cmd_selftest():
               f"got={hx(got[1]) if got else None} want={hx(want)}")
         if not ok:
             fails.append(f"{hx(site)}")
+
+    cfg_ok = all(site in cfg_by_site and cfg_by_site[site][1] == want
+                 for _, site, want in KNOWN_LOADS)
+    print(f"  [{'PASS' if cfg_ok else 'FAIL'}] CFG-span positive control: "
+          f"{sum(site in cfg_by_site and cfg_by_site[site][1] == want for _, site, want in KNOWN_LOADS)}"
+          f"/{len(KNOWN_LOADS)} known literal loads recovered")
+    if not cfg_ok:
+        fails.append("cfg_positive_controls")
 
     # Negative controls: (1) non-load instruction site must not be reported as a load;
     # (2) sentinel absent value 0xDEADBEEF must not appear in control results.
@@ -171,7 +217,10 @@ def cmd_who_loads(val):
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "selftest"
     if cmd == "build":
-        cmd_build()
+        mode = "raw"
+        if "--mode" in sys.argv:
+            mode = sys.argv[sys.argv.index("--mode") + 1]
+        cmd_build(mode)
     elif cmd == "selftest":
         cmd_selftest()
     elif cmd == "smoke":

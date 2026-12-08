@@ -1,0 +1,46 @@
+# CODEX KICKOFF — Wave 30: Trace `DEV`/`PQD0`/`DevYcSetter`/`YC` -> `IMOLA` for the `Y = 226` Clamp (`av-cam.bin` 4.04)
+
+Read-only reverse engineering ONLY on A7 III (`ILCE-7M3`) FW 4.04 `av-cam.bin` (`BASE = 0x635C6000`, `GOT = 0x647538B4`). NO `.so`/camera patches, NO `git push`.
+
+## New Empirical Hardware Proof Since Wave 29 (Do Not Re-Test)
+- **`C0183.MP4`** (`3840x2160`, `PP8`, `s-log3-cine`, `ISO 2000`, `1/100`, `SLOG3_EXT` verified `DONE`/`STATE SLOG3_EXT` in `M3K3_20261204T184055Z_apply`, **Menu `PP8 > Knee` set to `Manual` with `Point = max` and `Slope = +5`**):
+  - `222`: `0.355%`, `223`: `0.360%`, `224`: `0.415%`, `225`: `0.606%`, **`Y = 226`: `13.095%` (`35,842,561` px — identical wall!)**, `227`: `0.046%` (`286x` drop).
+- **What this rules out:** Menu Knee (`Auto (0x50, 0x40)` vs `Manual Max (+5 -> 0x40)`) does **NOT** change the `Y = 226` ceiling. Look elsewhere downstream of the EC curve: **`DEV`/`PQD0` (`0xF3015xxx`, `DevYcSetter`/`DevYcpSetter`), ISP `0x78xx` descriptor consumers, `EC -> YC` handoff (`0x63B62FC4`/`0x63BC5298` + `[EC+0x5A6..0x5A9]`), `3DLUT`, or `APL0`/`IMOLA` range clamping.**
+
+## High-Signal Anchors Already Located (Start Here)
+1. **Upstream `CXD90045` hardware contracts in `/tmp/bionz-x-research`:**
+   - Read `/tmp/bionz-x-research/docs/evidence/0815-a6400-cxd90045-10bit-pre-imola-donor-audit.md` (especially `DEV / PQD0`, `DevYcSetter` 23 regs max 9-bit `0x1FF`, `DevYcpSetter` 4 regs, `VFX0/1`, `APL0`, `IMOLA`) and `/tmp/bionz-x-research/docs/A6400_VIDEO_QUALITY_GOALS.md` (Pillars 3 & 4).
+   - Search `/tmp/bionz-x-research` (excluding lockfiles) for `DevYcSetter`, `DevYcpSetter`, `0xf3015`, `7807`, `PQD0`, `YClip`, `WClip`, `range`, `226`, `224` to reuse any already-decoded `CXD90045` `0xF3015xxx` register map.
+2. **A7 III FW 4.04 `DevYcSetter` / `DevYcpSetter` RTTI & Vtables (`av-cam.bin`):**
+   - `DevYcSetter` string `0x63ef5bed` -> RTTI `0x646edf1c` -> vtable **`0x646ba068`** (`0x6378197d`, `0x63cddbc1`, ...)
+   - `DevYcpSetter` string `0x63ef5c0c` -> RTTI `0x646edf28` -> vtable **`0x646ba078`** (`0x6378199d`, `0x63cddbd3`, ...)
+   - Notice `0x646edf1c..` / `0x646ba068..` spans the 12 `Dev*Setter` classes (`DevYcSetter`, `DevYcpSetter`, etc.).
+3. **A7 III `EC -> YC` & `3DLUT` & `IMOLA` anchors:**
+   - `[EC]` (`0x64184340`, `GOT+0xA25C` = `0x6475DB10`): `[EC+0x5A6] = 8` (offset), `[EC+0x5A7] = 136` (`0x88`, gain `255/239`), `[EC+0x5A8]`, `[EC+0x5A9]`, `[EC+0x163C..0x163D]`.
+   - `EC -> YC` handoff chain: `0x63BC7FD4` -> `0x63B62FC4` and `0x63BC5298` (`EC_YCSetUp` / `EC_YCYKnee` outputs).
+   - ISP descriptor writer `0x63D25AB4` (tags `0x7807`, `0x7808`, `0x780A`, etc.) called from `0x63BAE984`.
+   - `Create3DLUT` (`0x63f7ad9f`), `Copy3DLUT` (`0x63f7ae25`), `SetAntiClipping` (`0x63e9aecd`/`0x63e9bd8a`), `yc_cst` (`0x63eb6a0c`), `DataflowInfra_StdYc::PIN_YC_CAPTURE_GAMMA` (`0x63ec9c6c`), `sfmc_enc_input_yc` (`0x63ebabf3`).
+
+## Mandatory Startup Check
+```bash
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+```
+
+## Target Investigation Checklist
+1. **Map `DevYcSetter` (23 regs) & `DevYcpSetter` (4 regs) in `av-cam.bin` (`0x646ba068..` / `0xF3015xxx`):**
+   - Identify the exact MMIO register offsets (`0xF3015xxx`) programmed by `DevYcSetter` / `DevYcpSetter` (and any nearby `Dev*Setter` in `0x646edf1c..`).
+   - Trace which A7 III function(s) call `DevYcSetter` / `DevYcpSetter` during Movie `PP8` (`gamma 0x1f`) setup, and what constants or `.rodata`/`.data` tables feed them (especially **Y clip / white clip / black clip / full-vs-legal range / Y offset & gain (`[EC+0x5A6..0x5A7]` / `0x641848E6..`)**!).
+2. **Trace every remaining consumer of `[EC+0x5A6..0x5A9]` (`0x641848E6..`), `0x63B62FC4`, and `0x63BC5298`:**
+   - Find what actually reads `0x641848E6` (`8`) and `0x641848E7` (`136`) and `[r4+0x0e..0x18]` / `[EC+0x1638..0x163D]`, and trace them into ISP tag packing (`0x63D25AB4` tags `0x78xx`) or `DEV`/`PQD0`/`VFX`/`APL` MMIO writes.
+3. **Check `0x63D25AB4` ISP descriptor tags (`0x78xx`) & `SetAntiClipping` / `3DLUT` / `IMOLA` (`0x639F12BC` / `0x639E09B0`):**
+   - List all callers of `0x63D25AB4` / `0x63D25B20` (or nearby `0x78xx` tag IDs) to see what other ISP blocks program Y/C clipping or scaling alongside `0x7807`/`0x7808`/`0x780A`.
+   - Check whether `APL0` (`0xF385xxxx`) or `IMOLA` (`0xF3422000` / `0x639F12BC`) clips `Y` to `<= 226` or `<= 235` or passes `0..255` verbatim (confirm `DEV` vs `APL0` vs `IMOLA` as the `Y = 226` site).
+4. **Produce a concrete next-patch / falsification target & persistence verdict:**
+   - If the `Y = 226` clamp register/table/gate is located (e.g. a `DEV` `DevYcSetter` reg, `.rodata`/`.data` parameter table, or `.text` literal), state its exact **VA, file offset (`VA - 0x635C6000`), MMIO register / table semantics, and DATA-vs-CODE persistence verdict** under `test18`!
+   - Also check whether testing `0x63E45868[0x1F]` (`0x63E458E4`) `0 -> 1` or higher `0x63E7D90C` entries (`> 887`) has any remaining theoretical effect once `DevYcSetter`/downstream is traced.
+
+## Deliverables & Local Commit Protocol
+1. Update `docs/11-bionzx-targets-map.md` (add `### Follow-up: DEV / DevYcSetter & Downstream Clamp Trace (Wave 30)` under `§1`) and append Wave 30 to `research/deep_analysis/FINDINGS.md`.
+2. Update the top summary banner in `research/deep_analysis/HANDOFF_ANTIGRAVITY.md`.
+3. Re-run `$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest`.
+4. Commit **locally** on branch `deep-analysis` ONLY (`NO git push`, `NO` `.json`/binary build outputs inside the repo). Keep intermediate `.c`/clone files in `/tmp`.

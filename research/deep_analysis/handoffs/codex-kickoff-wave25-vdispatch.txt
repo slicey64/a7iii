@@ -1,0 +1,151 @@
+You are continuing static reverse-engineering of Sony A7III (ILCE-7M3, fw 4.04) `av-cam.bin`
+in `$HOME/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 25** — use
+**REA + Ghidra 12.2** together with the repo's Capstone tooling (`picxref`, `gotxref`, `ptrslice`,
+`recscan`) to:
+  1. Produce R15 positive controls and build `scripts/vdispatch.py` (virtual-dispatch scanner).
+  2. Close the `sfmc_enc_timing_setup` (`0x636b12e4`, slot 2 / `msg+0x14` `fileformat` / `st=5`)
+     link left open in Wave 24.
+  3. Re-audit key pre-Wave-24 "0 references" negatives against Channel 5 (`scripts/gotxref.py`).
+
+================================================================================
+MANDATORY STARTUP, REA PROTOCOL & HARD CONSTRAINTS (non-negotiable)
+================================================================================
+1. Read BEFORE running scans (Constraint #9):
+   - `research/deep_analysis/HANDOFF_ANTIGRAVITY.md` (§2 Hard Constraints, §3 All 5 Channels,
+     §4 Rules R1–R15, §5 Tooling, §8 Error Log 1–21).
+   - `research/deep_analysis/FINDINGS.md` — **Wave 22, Wave 23, and Wave 24** in full.
+   - `$HOME/.agents/skills/reverse-engineer-anything/SKILL.md` (summary-first, Evidence IDs,
+     no repeating unchanged failed calls, fallback to `rea` CLI if MCP blocks).
+2. Confirm branch `deep-analysis`. NEVER `git push`, NEVER switch branches, commit locally only.
+3. Verify `$FW` (`$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin`)
+   SHA-256 == `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7` (18,449,784 bytes,
+   Thumb-2 LE, base `0x635C6000`, `.text` end `0x63DCE15C`, `.bss` zero run `0x64046115..0x64696c80`).
+4. **REA + Ghidra 12.2 usage (MANDATORY):**
+   - Check `binary_session({})` first, then call `open_binary` ONCE in the wired `rea` MCP server
+     with explicit raw-binary parameters (do NOT set `REA_GHIDRA_PROJECT_PATH` — REA 7.0.0 rejects
+     existing-project mode on `raw-binary` targets like `av-cam.bin`):
+     `path: "$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"`,
+     `provider_id: "ghidra"`, `format: "raw-binary"`, `architecture: "arm"`,
+     `architecture_variant: "armv7e-m"`, `base_address: "0x635c6000"`, `entry_point: "0x635c6000"`.
+   - **One persistent MCP session only:** The first Ghidra call after `open_binary` triggers cold
+     auto-analysis (~7 minutes / ~425s). Reuse that single open MCP session for all queries.
+     Do **NOT** run repeated one-shot `rea` CLI commands on `av-cam.bin` (`--snapshot` only caches
+     query outputs, not the Ghidra Program, so every CLI call repeats the ~7m import, and sandboxed
+     CLI calls fail on `ReaGhidraBridge` Unix socket bind).
+   - Use **summary-first** (`detail: "summary"` + `inspect_analysis_view`) for large functions.
+   - **Never trust Ghidra pseudocode blindly:** cross-check key offsets, literals, and instructions
+     against raw `av-cam.bin` bytes (`VA - 0x635C6000`) and record REA `evidence_id`s in `FINDINGS.md`.
+   - **If a function returns `procedure_not_found`:** Fresh `0x635c6000`-seeded Ghidra analysis
+     discovers ~60.8k procedures and omits functions reached only indirectly (including the four
+     ctor-chain addresses `0x63651ca0`, `0x63651b58`, `0x636519ec`, `0x63651850`). Do **NOT**
+     loop trying `ram:`, `file-offset:`, or base-relative address variants when an address is
+     missing from `list_procedures` — use `read_bytes` in the open REA session + Capstone
+     (`functions.json` / `gotxref.py`) for those addresses instead.
+   - **Fallback:** Only if the MCP `rea` server itself is blocked/unavailable (e.g. `SocketException`
+     in sandbox), report the blocker cleanly — do NOT fake REA Evidence IDs.
+5. Always invoke Python with `-I` using the Linux Python path provided in the preamble.
+6. **NEVER** kill unrelated `python`/`java` processes.
+7. **NEVER** commit generated firmware-derived maps (`functions.json`, `picmap.json`, `litmap.json`,
+   `dispatch.json`, `mmio.json`, `vdispatch.json`, `batches/`, `labels/`, `rea_evidence/`) or
+   firmware/Ghidra files (`*.bin`, `*.so`, `*.gpr`). Put any exported REA bundles under
+   `research/deep_analysis/rea_evidence/` (gitignored).
+8. **NO firmware patches** and NEVER touch `0x63938454` (`comp==1` DMA-overrun hazard).
+9. Run all 7 baseline Capstone selftests FIRST (`structural_map.py`, `litmap.py`, `picmap.py`,
+   `picxref.py`, `recscan.py`, `ptrslice.py`, `gotxref.py`). Stop if any fails.
+
+================================================================================
+CONTEXT FROM WAVE 24 (do NOT redo what Wave 24 already proved)
+================================================================================
+- `sfmc_enc_timing` vtable is `0x646a8648` (installed via `GOT+0x7628` = `0x6475aedc` holding
+  `0x646a8640`, `+8` in ctor `0x63651850`).
+- `sfmc_enc_timing` sits at **`composite + 0x6b0`**, where `composite` uses vtable
+  `*(GOT+0x556c) + 8` (`0x646a6260 + 8 = 0x646a6268`, installed by `0x636519ec`; ctor chain
+  `0x63651ca0 -> 0x63651b58 -> 0x636519ec -> 0x63651850`).
+- `0x646a8648` slots: slot 0 `0x636515a0` (D1 dtor), slot 1 `0x63c237c4` (D0 dtor),
+  **slot 2 (`+8`) `0x636b12e4` (`sfmc_enc_timing_setup`, 0 direct callers)**, slot 3 `0x636af7d0`.
+- `0x636b12e4` reads `fileformat = *(arg2 + 0x14)` and routes `5 -> st=4 (XAVCS_MP4)` and
+  `6 -> st=5 (XAVC_MXF_L)`. All static gates admit `st=5`. Only the `arg2` (`msg+0x14`) writer
+  across the slot-2 virtual dispatch is unresolved.
+- **Wave 24 S6 lesson (R15)**: Do NOT test a dispatch scanner on slot 0 (`0x636515a0`), because
+  slot 0 is called by direct `bl`, NOT virtual dispatch! A control must be able to succeed.
+
+================================================================================
+JOB 25.1 — REA Decompilation + R15 Positive Controls BEFORE Writing Scanner (GATE)
+================================================================================
+1. In the single open REA MCP session, run `list_procedures` (`detail: "summary"`) first, then
+   using **REA** (`analyze_function` / `procedure_pseudo_code`), decompile the functions present in
+   Ghidra's inventory: `0x636b12e4`, `0x636b0690` (`execute_start`), `0x636b073c`, `0x636b08fc`,
+   `0x63c48f76`, `0x6368e6b4`, `0x63c0cddc`, `0x635e3c50`/`0x635e3c6c` (and any callers of
+   `0x63651ca0` / `0x636b0690` that appear in `list_procedures`).
+   Note: `0x63651ca0`, `0x63651b58`, `0x636519ec`, and `0x63651850` are already decoded in Wave 24
+   `FINDINGS.md` and are NOT in fresh `0x635c6000`-seeded Ghidra's procedure table — verify them
+   with REA `read_bytes` + Capstone (`functions.json` / `gotxref.py`) rather than retrying
+   `analyze_function` on them.
+2. Hand-verify from raw bytes + REA disassembly at least **THREE** real virtual dispatch sites:
+   - At least one **non-zero slot** (`slot_off >= 4`, e.g., `0x635e3c50`/`0x635e3c6c` `[+0x14] -> [+0x30c] -> blx`
+     or `sfmc_enc` / `composite` callers).
+   - At least one **slot-0 (`disp == 0`)** double-dereference virtual dispatch site (`[obj] -> [vptr+0] -> blx`),
+     clearly distinguished from single-dereference function-pointer callbacks.
+   - At least one **sub-object offset** dispatch (`[obj + sub_off]` or `add rSub, rObj, #sub_off` -> vtable -> `blx`),
+     matching how `sfmc_enc_timing` sits at `composite + 0x6b0`.
+   Record each per **R3**: `(function_va, site_va, insns, rObj_origin, slot_offset, rea_evidence_id)`.
+   Do NOT proceed to Job 25.2 until these byte-verified controls are recorded.
+
+================================================================================
+JOB 25.2 — Build `scripts/vdispatch.py` (Strict Primitives & R1/R10/R14/R15)
+================================================================================
+Build `research/deep_analysis/scripts/vdispatch.py` reusing `picxref.py` / `gotxref.py`
+verified primitives (`BASE`, `load`, `md_thumb`, `trace_cfg_lite` spans, `--cap 0x10000`) and
+repeating the exact **Wave 14 per-instruction order**:
+  (1) record dispatch from PRE-instruction state ->
+  (2) compute new binding from PRE-state ->
+  (3) invalidate every written register (`regs_access()[1]` + caller-saved on `bl`/`blx`) ->
+  (4) apply new binding.
+
+Requirements:
+- **Anchored disassembly only (R6)**: iterate `functions.json` extents with `trace_cfg_lite`
+  spans (never whole-image `md.disasm`).
+- **No `disp == 0` conflation**: track dereference depth (`Obj` -> `VPtr(obj, sub_off)` ->
+  `SlotFn(vptr, slot_off)` -> `blx rF` / `bx rF`).
+- **Track sub-object offsets**: propagate `add.w rD, rS, #imm` (`#0x6b0`) and `ldr rD, [rObj, #sub_off]`
+  / stack spills so `composite + 0x6b0` -> `[vtable + 8]` is visible.
+- **CLI**: `selftest` (>= 6 enumerated `[PASS]`/`[FAIL]` gates: Job 25.1 positive controls,
+  direct-`bl` negative, impossible slot `#0x7fc` negative [R14], single-deref vs double-deref
+  slot-0 check, nonzero exit on fail), `scan`, `find-slot <bytes>`, `about-func <va>`.
+- `vdispatch.py selftest` MUST pass 100% before running Job 25.3.
+
+================================================================================
+JOB 25.3 — Trace `sfmc_enc_timing_setup` (`0x636b12e4`) Callers & `msg+0x14` (`fileformat`)
+================================================================================
+Combine `vdispatch.py`, `gotxref.py`, `ptrslice.py`, and **REA decompilation**:
+1. Query `vdispatch.py find-slot 8` (and scan `.text` for `#0x6b0` sub-object arithmetic/offsets
+   plus callers of `0x63651ca0` / `GOT+0x556c` loaders).
+2. Decompile every candidate caller that dispatches slot 2 (`+8`) on `composite + 0x6b0` in REA.
+3. Trace `r1` (`msg`) backward through REA call-paths / `ptrslice.py` to find who writes
+   **`msg+0x14` (`fileformat`)** and **`msg+0x4`**.
+4. Settle whether `fileformat == 6` (`st=5`, `XAVC_MXF_L`) or `0xf` (`st=14`, `HEVC_MP4`) can
+   ever be populated on the A7 III movie path.
+5. **FAILSAFE / FALLBACK (R11):** If provenance crosses an RTOS queue (`0x635e3858` / `0x6392651c` /
+   `LiroSeq` / `UIPC`) or unmodeled heap table, stop cleanly and record the exact queue/table
+   boundary and REA evidence IDs rather than guessing.
+
+================================================================================
+JOB 25.4 — Channel-5 (`gotxref.py`) Re-audit of Key Pre-Wave-24 "0 References" Negatives
+================================================================================
+Check these targets with `gotxref.py resolves` / `slot` (and verify in REA):
+1. `0x646d719c` (`sfmc_enc::sm_output_` 3,456-slot table) and `0x646d7194`.
+2. `recording_stop_command` / `_comp_v` / `_comp_a` metadata pointers (`0x646d6cec`, `0x646d7004`, `0x646d7008`).
+3. `ExlHelper` aspect strings/tables (`docs/07-opengate-vs-bionzx.md` §3).
+4. `0x63e34054` (`config_start_param_avc`) and `0x63e389d8` (`create_ch`) base-pointer loads.
+
+================================================================================
+DELIVERABLES & LOCAL COMMIT PROTOCOL
+================================================================================
+1. Close any opened REA binary session cleanly (`close_binary`).
+2. Commit `research/deep_analysis/scripts/vdispatch.py` (with `.gitignore` already updated).
+3. Append `## Wave 25 — ...` to `research/deep_analysis/FINDINGS.md` (citing REA `evidence_id`s,
+   raw byte offsets, controls, and `"Open after Wave 25"` table; update Wave 24's pointer).
+4. Update `research/deep_analysis/HANDOFF_ANTIGRAVITY.md` §5 tooling table for `vdispatch.py`.
+5. Re-run ALL selftests (`structural_map`, `litmap`, `picmap`, `picxref`, `recscan`, `ptrslice`,
+   `gotxref`, `vdispatch`) after your final edit and verify `git status` is clean.
+6. Commit locally (`Wave 25: ...`). NEVER `git push`.

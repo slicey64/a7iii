@@ -754,6 +754,80 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #define GUARD_OFF 0x02u
 #define GUARD_NOFORCE 0x40u
 #define DFELOG_VA 0x6404d242u
+/* deep_analysis FINDINGS Wave 38/39: the two halfwords 0x63b74e18 sums into VTOTAL's first addend
+ * (0x643450f8 + 0xb0 and + 0xb4). Both were read as zero on a running camera (Wave 39 stage 1), so
+ * setting one activates a dormant path rather than disturbing a live value. */
+#define VTBIAS_VA 0x643451a8u
+/* The two runtime drive tables, and the ten slots in each that hold the receiver's VTOTAL
+ * (3734 stock; deep_analysis FINDINGS Wave 39). Levels 44/45 print these so one small session
+ * reports both the bias field and the live VTOTAL, with no 352 KB dump to read back. */
+#define RT_T18_VA 0x641fece8u
+#define RT_T40_VA 0x641ff674u
+/* deep_analysis FINDINGS Wave 48. rt_t18/rt_t40 are the same 47 x 52-byte per-mode drive table
+ * (Wave 41). Row 25 is the LIVE 4K 24p row: c8 = 3299, c12 = c13 = 3300, and sgc1_param +0x3c --
+ * the hardware's own V -- reads 3300. Across all 47 rows the shape is c8 = V-1, c12 = c13 = V
+ * (37 rows exactly; rows 5/6/13/14 use V-3, rows 41-46 are unused and marked c8 = 0xffff), and
+ * V = 3300 occurs exactly ONCE in the table, at row 25. In every one of the nine dump sessions
+ * carrying both ranges -- two days, four boots -- row 25 c12 has equalled the hardware's V.
+ * Levels 46/47 write that cell, which is a lever on VTOTAL that does not involve the Path A
+ * generator 0x63b652d0, the four-way dispatch 0x63b7081c, its guard byte or its descriptor at
+ * all. Wave 44/46/48 showed the Wave 38 bias moves nothing, even across a forced reconfiguration.
+ * Row 25 offsets: c8 = 25*52 + 2*8 = 0x524, c12 = 0x52c, c13 = 0x52e. */
+#define VROW_C8_OFF 0x524u
+#define VROW_C12_OFF 0x52cu
+#define VROW_C13_OFF 0x52eu
+#define VROW_STOCK_V 3300u
+/* +320, the same step test18 and the Wave 38 bias used, so the three experiments are comparable.
+ * A LARGER VTOTAL is the safe direction: it lengthens the frame (41.708 ms -> about 45.76 ms,
+ * 21.9 fps) rather than overclocking the sensor. */
+#ifndef VROW_VALUE
+#define VROW_VALUE 3620u
+#endif
+/* The live drive geometry, so the measurement rides in this level's own small result instead of
+ * needing a 352 KB dump read back (FINDINGS Wave 39 run 1, Wave 42). */
+/* deep_analysis FINDINGS Wave 50. Writing rt_t18/rt_t40 row 25 moved nothing: the drive stayed
+ * 455 x 3300 across a full mode cycle with three recordings. So those tables are a copy, not the
+ * source. rt_t14 is the better candidate and the tell was there all along -- it is 47 entries of
+ * T14_STRIDE, and entry 25 holds BOTH of the live drive's numbers, H at +8 and V at +0xc, equal
+ * to sgc1_param +0x38/+0x3c in 11 of 11 dump sessions. rt_t18 never carried H at all: 455 does
+ * not occur anywhere in it. Entries 19, 22 and 25 are all (455, 3300), three copies of the same
+ * drive, so levels 48/49 write all three and whichever the runtime selects will respond. */
+#define RT_T14_VA 0x64200000u
+#define T14_V_OFF 0x0cu
+#define T14_E_A 19u
+#define T14_E_B 22u
+#define T14_E_C 25u
+#define T14_STOCK_V 3300u
+#define T14_STOCK_H 455u
+#ifndef T14_VALUE
+#define T14_VALUE 3620u
+#endif
+/* deep_analysis FINDINGS Wave 54. w12/w20 of an rt_t14 entry are the width and height, pinned by
+ * reading entries of known, different geometry (Wave 52): e21 1920x1080, e24/e25 3840x2160,
+ * e26 5012x2820, e27/e28 6000x3376. Level 64 raises e25's height to the 3:2 open-gate value 2560
+ * and sets V to the 3620 Wave 51 already proved runs.
+ *
+ * ONLY e25. Wave 51 wrote V in e19, e22 and e25 because all three are H455 V3300 -- the 24p
+ * timing -- but their GEOMETRY differs: e19 is 2000x1124 and e22 is 1920x1080. Only e25 is the
+ * 4K mode, so only e25's height may be touched. (That also means Wave 51's attribution is not
+ * airtight: three entries were written and the drive followed, and the camera was in 4K 24p, so
+ * e25 is the likely source but e19/e22 are not excluded. A one-entry write would settle it.)
+ *
+ * WHY 3620 IS ENOUGH FRAME TIME. e24 is the 4K 30p mode: the same 2160 output lines in V=2640,
+ * i.e. 1.222 line-times per line, which is the tightest case on record. 2560 lines at that rate
+ * need 3129 line-times, and 3620 is already proven to run with lost-sync clear. */
+#define T14_W_OFF 0x30u
+#define T14_H2_OFF 0x50u
+#define T14_READOUT_OFF 0x6cu
+#define T14_E_4K 25u
+#define T14_STOCK_WIDTH 3840u
+#define T14_STOCK_HEIGHT 2160u
+#ifndef T14_HEIGHT_VALUE
+#define T14_HEIGHT_VALUE 2560u
+#endif
+#define SGC1_VA 0x64326dc4u
+#define SGC1_H_OFF 0x38u
+#define SGC1_V_OFF 0x3cu
 #define DFELOG_BITS 0x0fu
 #define ULOG_SUB_PHYS 0x03162054u
 #define ULOG_SUB_TOTAL 0xb68b8u
@@ -761,13 +835,25 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #define CAMLOG_LAST_SIZE 0x2024u
 #define CAMLOG_FIRST_PHYS 0x031c412cu
 #define CAMLOG_FIRST_SIZE 0xa044u
-#define N_DUMP 24
+/* v15: mode_sel, rt_t24 and rt_t28 are read only by the dump level, so only LEVEL 1 carries them.
+ * Keeping them out of the write levels leaves their bytes identical to the committed builds, which
+ * matters because one of them (test18) is not reproducible from this repo at this zig version
+ * (docs/01, 2026-11-28) and must not be replaced by a rebuild. */
+#if LEVEL == 1
+#define N_DUMP 28
+#else
+#define N_DUMP 25
+#endif
 static const struct range DUMP[N_DUMP] = {
     {"staging", 0x64745700u, 0x740u},
     {"drvp_ids_cols", 0x63e20220u, 0x9f0u},
     {"size_rows_27_28", 0x63e22044u, 0x98u},
     {"timing_ntsc_27_28", 0x63e211e0u, 0x30u},
     {"timing_pal_27_28", 0x63e21648u, 0x30u},
+#if LEVEL == 1
+    {"rt_t24", 0x63e4e79cu, 0x98cu},
+    {"rt_t28", 0x63e22724u, 0x34eu},
+#endif
     {"rt_t10", 0x64201608u, 0x8d0u},
     {"rt_t14", 0x64200000u, 0x1608u},
     {"rt_t18", 0x641fece8u, 0x98cu},
@@ -786,5 +872,21 @@ static const struct range DUMP[N_DUMP] = {
     {"enc_state_yc", 0x64134f20u, 0x80u},   /* encoder state +0x780..+0x800: +0x798 input picture info (+0x7ac depth flag, +0x7b0 compress, +0x7b4 chroma), +0x7e0 AVC row pointer */
     {"yc_mode_table", 0x6433a2ecu, 0x35cu}, /* .bss, built at boot (zero in ROM). 0x24-byte entries at +0x68..+0x338, copied into the movie state by 0x63d41680: +0x00 size, +0x04 pool A, +0x08, +0x0a w/h, +0x10 pool B, +0x14 comp, +0x15, +0x16 w/h, +0x1c pool C, +0x20, +0x21. hd_comp0 patches +0xb0/+0xf8/+0x11c entries' +0x10/+0x14 */
     {"mov_mode_info", 0x64356f70u, 0x120u}, /* .bss, returned by 0x63959620, written by 0x6395ab3c, packed into the codec message by 0x6395a644: +0xca..+0xd1 geometry -> msg+0x1a..+0x21, +0xd8/+0xdc u32 pair -> msg+0x30..+0x37 (so +0xde -> msg+0x36, the input_image_bit_depth slot), +0xe4 -> msg+0x2f (input_image_compress). Read-only check of what the encoder was actually handed. */
+    {"vt_bias_obj", 0x643450f8u, 0x100u},   /* .bss, *(r9+0x53b4) with r9 = 0x647538b4 (deep_analysis FINDINGS Wave 38).
+       0x63b74e18 reads +0xb0 and +0xb4 and, only if either is non-zero, stores their sum through its first outgoing
+       stack argument; 0x63b652d0 sets that argument to sp+0x114 and then builds VTOTAL as
+       h[sp+0x114] + h[sp+0x10a] + h[sp+0x108] + 0x1000 at 0x63b65f30..0x63b65f50 -- the 0x1000 being the immediate
+       test18 patched in code. +0xb2/+0xb6 feed the second output the same way. Zero in ROM, and no write to this
+       object was found on any addressing channel; this range is here to learn whether it is zero LIVE, which would
+       make the pair a dormant additive bias on VTOTAL that can be set in RAM instead of patching code. */
     {"pin_param_table", 0x6461ad46u, 0x400u}, /* .bss, *(r9+0x1c64) with r9 = 0x647538b4; 0x63d48764 builds the 0x68-byte encoder pin from it. +0x38 -> pin+0x2f = input_image_compress (1/2/3 kept by 0x636898d0, else 0). +0x10..+0x1e maps mode index 0..0xe to a class 0..3 (clamped to 3). +0x2c0 + class*4 is the 4-byte curve whose interpolated value (0x6396c9e0) becomes pin+0x36 = input_image_bit_depth. Also +0x280/+0x290/+0x2d0/+0x2e0/+0x310 + class*4 curves -> pin+0x32/+0x31/+0x3f/+0x3e/+0x42. */
+#if LEVEL == 1
+    {"mode_sel", 0x64616546u, 0x20u},       /* .bss, *(r9+0x25a4) with r9 = 0x647538b4; 20 load sites across
+       0x63b63xxx..0x63bc9xxx (deep_analysis FINDINGS Wave 45). 0x63b7081c -- the only caller of the Path A VTOTAL
+       generator 0x63b652d0 -- reads BYTE +6 of this object at 0x63b7083e and, if it is NON-ZERO, calls 0x63b6ed18
+       instead, so the generator never runs. Only when +6 is zero does it switch on [arg1+0x6b4]: 0 -> 0x63b652d0
+       (the generator), 1 -> 0x63b69920, 2 -> 0x63b6c238, anything else -> nothing at all. Byte +6 therefore decides
+       whether the Wave 38 bias sits on a live path, which is the first thing to settle after Wave 44's null: the
+       bias was in place through a recording and neither sgc1_param nor rt_t18/rt_t40 moved a byte. */
+#endif
 };

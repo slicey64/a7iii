@@ -1,0 +1,55 @@
+# CODEX KICKOFF — Wave 31: `DevYcSetter` Table **Consumer** + Exhaustive `Y = 226` Falsification (`av-cam.bin` 4.04)
+
+Read-only reverse engineering ONLY on A7 III (`ILCE-7M3`) FW 4.04 `av-cam.bin` (`BASE = 0x635C6000`, `GOT = 0x647538B4`). NO `.so`/camera patches, NO `git push`.
+
+## What Wave 30 Settled (Do Not Redo)
+- Menu `PP8 > Knee = Manual, Point = max, Slope = +5` does **NOT** move the wall: `C0183.MP4` still shows `Y = 226` at `13.095%` (`35,842,561` px) and `227` at `0.046%`. Knee mode is ruled out as the ceiling control.
+- `DevYcSetter` RTTI `0x646EDF1C` / vtable `0x646BA068`; `DevYcpSetter` RTTI `0x646EDF28` / vtable `0x646BA078`. Constructor wrappers `0x6378197C` / `0x6378199C`; callback wrappers `0x63CDDBC0` / `0x63CDDBD2`, both forwarding to **`0x63ACD120`**. These are setup/dispatch wrappers, not register writers.
+- The `.rodata` DEV/PQD0 table is at **`0x63E4656C`** (file offset `0x88056C`). **Row layout is `{ u16 descriptor_id, u16 width_bytes, u32 device_addr }`** (little-endian), NOT `{addr, id, width}` — the block is delimited by an all-zero 8-byte row at `0x880564` and `0x88096C`, which is the proof of field order. The first revision of Wave 30 used the wrong order and shifted every ID by one row; it has been corrected in `docs/11` §1 and `FINDINGS.md`.
+  - `DevYcSetter`: 23 rows, IDs `0x0FD9..0x0FEF`, `0x63E4656C..0x63E46623` (file `0x88056C..0x880623`).
+  - `DevYcpSetter`: 4 rows, IDs `0x0FF0..0x0FF3`, `0x63E46624..0x63E46643` (file `0x880624..0x880643`).
+  - The block is **128 contiguous rows** (`0xF3015A00..0xF3015BA4`, IDs `0x0FD9..0x1058`, last row `0x63E46964`) with **no separator at row 23 or 27** — the class split is a count match against the A6400 donor audit, not a structural boundary. Do not treat it as proven.
+- **The 12 two-byte `DevYcSetter` registers are the narrowest justified probe set:** `0xF3015A0C, A10, A18, A1A, A1C, A1E, A2C, A2E, A30, A32, A34, A38`. The donor audit reports `DevYcSetter` values up to 9-bit (`0x1FF`), which can only live in a `width = 2` row. An 8-bit-only clip could still sit in a 1-byte row, so do not drop those, but rank the 2-byte rows first.
+- Dead ends, do not re-walk without new reason: EC getters `0x63B7D668`, `0x63B86684`, `0x63B877A4`, `0x63B8775C` are serializers into output buffers; `0x63D25AB4`/`0x63D25B20` are descriptor payload updaters, not the hardware writer; `3DLUT`/`SetAntiClipping`/`Imola` start-packet builders (`0x639F12BC`, `0x639E09B0`) show no per-pixel luma clamp.
+
+## Mandatory Startup Check
+```bash
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+```
+
+## Track A (PRIMARY) — Find the Table's **Consumer**, Not More Class Metadata
+Wave 30 went class-first (RTTI -> vtable -> wrappers) and stalled. Go **table-first** this time.
+
+1. **Find every site that loads the table base** `0x63E4656C` (or any address inside `0x63E4656C..0x63E4696B`, including a base + index form). Use `picxref.py` / `gotxref.py` / `litmap.py` as appropriate; report the PIC-site method used so the xref set is reproducible.
+2. **Decompile the lookup routine(s)** (expect `0x63ACD120` or something it calls). Determine exactly: is the lookup linear, binary-search, or `id - 0x0FD9` indexed? What does it do with `width_bytes` (1 vs 2 vs 4 byte MMIO store)? Does it mask or saturate the value before the store?
+3. **Enumerate callers that pass a constant descriptor ID in `0x0FD9..0x0FF3`.** For each hit, record the ID, the resolved device register, the value passed, and whether the value is a literal, a `.rodata`/`.data` table read, or a runtime EC/YC field. **This is the deliverable that matters** — a single `{ID, register, value, source}` row with a value near 226, 235, 904, or `0x1FF` would be the first real candidate the project has.
+4. If no constant-ID caller exists, find the dispatch/registration structure that supplies IDs at runtime (a descriptor array, a table-of-tables, or a `Dev*Setter::Set` loop) and state exactly where its payload comes from.
+
+## Track B — Make the `226` Negative Result Into **Evidence**
+Every wave so far reports "no 226 found" without a documented search. Close that hole with an exhaustive, counted search, so the negative is citable.
+
+1. **Arithmetic candidates.** The known PP-on gamma `0x1F` path uses offset `8` and gain `136` (`0x88`, i.e. `255/239`-ish). Work out which pre-clamp codes land on `Y = 226` out and search for those, at minimum:
+   - 8-bit: `226` (`0xE2`), `227` (`0xE3`), `235` (`0xEB`), `240` (`0xF0`).
+   - 10-bit legal-range preimages of `226`: `0x386..0x38C` (`902..908`), and the S-Log3 curve ceiling `887` (`0x377`) already known from `0x63E7D90C`.
+   - 9-bit `DevYcSetter` range: `0x1C2` (`450`), `0x1FF` (`511`) as saturation markers.
+2. **Search each candidate three ways and report hit counts for all three**, even when zero:
+   - Thumb immediates: `MOVW`, `MOV`/`MOVS` imm8, `CMP` imm8, `MVN`, and `MOV.W` modified-immediate encodings (do not scan for raw LE bytes only — Wave 30's style of scan would miss `MOV.W`).
+   - `.rodata`/`.data` halfword and byte values, restricted to the already-mapped clusters: `0x63E45868` (per-gamma gate array), `0x63E4656C` (DEV map), `0x63E7D90C` (S-Log3 curve), and the EC parameter tables.
+   - Whole-binary counts for the same candidates, as a denominator so the cluster-restricted result can be judged.
+3. **State the conclusion as a falsification, not a vibe:** either name the site, or state which encodings and which regions were searched with zero hits, so a later wave knows exactly what has been excluded and can rule the clamp out of software entirely if the search is clean.
+
+## Track C — Carry-Over: ISP Tags `0x78EB..0x7920`
+Wave 30 named this as its own next target and did not reach it. `0x63BAE984` programs curve tags `0x7807`/`0x7808`/`0x780A` (verified: `MOVW` at that function). Other callers use `0x78A0..0x78DF`, `0x78B0..0x78BF`, `0x78EB..0x78EF`, `0x78F7..0x7920`, `0x794A`/`0x794B`. `0x63BCD014` applies fixed-point limits including `0..0x7800`, `0..0x400`, `0x3CF..0x800` (verified: `MOVW #0x3CF`).
+- Identify which of these tag groups is written on the **Movie `PP8` gamma `0x1F`** path specifically, and for each, whether its payload is a curve, a matrix, a gain, or a limit. One mapped limit tag is worth more than ten enumerated tag IDs.
+
+## Hard Requirements On Reporting (New This Wave)
+- **Any table claim must state its row layout explicitly** (`{field order, widths, endianness}`) and cite the evidence for that order — a delimiter row, a consistent field range, or a decompiled consumer. The Wave 30 off-by-one came from an unstated assumption; do not repeat it.
+- **Every VA must carry its file offset** (`VA - 0x635C6000`) and a DATA-vs-CODE persistence verdict under `test18`.
+- **Distinguish "inferred from the A6400 donor" from "measured in A7 III `av-cam.bin`"** in every sentence that relies on the donor audit. Donor register counts are a hypothesis generator, not proof of A7 III semantics.
+- If a track yields nothing, say so plainly and record what was excluded. A clean negative with a documented search is an acceptable Wave 31 outcome; an unsupported positive is not.
+
+## Deliverables & Local Commit Protocol
+1. Update `docs/11-bionzx-targets-map.md` (add `### Follow-up: DevYcSetter Table Consumer & 226 Falsification (Wave 31)` under `§1`) and append Wave 31 to `research/deep_analysis/FINDINGS.md`.
+2. Update the top summary banner in `research/deep_analysis/HANDOFF_ANTIGRAVITY.md`.
+3. Re-run `$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest`.
+4. Commit **locally** on branch `deep-analysis` ONLY (`NO git push`, `NO` `.json`/binary build outputs inside the repo). Keep intermediate `.c`/clone files in `/tmp`.
