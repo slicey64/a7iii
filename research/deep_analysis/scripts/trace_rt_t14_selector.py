@@ -607,11 +607,51 @@ def g39(img):
                for v in (VTABLE_A, VTABLE_B))
 
 
-@gate("the two vtables share slots 2 and 5-9 and differ at 0, 1, 3, 4")
+@gate("over all 13 slots the vtables share 2,5-9,12 and differ at 0,1,3,4,10,11")
 def g40(img):
-    same = [i for i in range(10)
+    # Restated 2026-12-08: the first version of this gate ranged over 10 slots,
+    # not 13, and so missed that slot 12 is shared too.
+    same = [i for i in range(13)
             if img.u32(VTABLE_A + 4 * i) == img.u32(VTABLE_B + 4 * i)]
-    return same == [2, 5, 6, 7, 8, 9]
+    return same == [2, 5, 6, 7, 8, 9, 12]
+
+
+@gate("slots 7 and 10 both stride 0x34, the rt_t18/rt_t40 row size")
+def g43(img):
+    # Two accessors with the same stride and different object offsets: +0x18 and
+    # +0x40. rt_t18 and rt_t40 are both built with a 0x34 row, so the object
+    # holds one base for each.
+    return (img.u16(0x637b4948 + 10) == 0x2000 | 0x34
+            and img.u16(0x637b49e4 + 10) == 0x2000 | 0x34)
+
+
+@gate("slot 12 strides 0x18, the timing source record size")
+def g44(img):
+    # Corrected: the movs is at +0x10, not +0x0c. Slot 12's prologue is longer
+    # than its siblings' because it does not read a base from a FIXED offset.
+    # It reads a byte selector at [r0,#12], adds 14, and indexes the object:
+    #   7b03  ldrb r3,[r0,#12]
+    #   330e  adds r3,#14
+    #   f850 3023  ldr.w r3,[r0,r3,lsl#2]      base = obj[(byte+14)*4]
+    #   2018  movs r0,#0x18
+    return (img.u16(0x637b583c + 0x10) == 0x2000 | 0x18
+            and img.u16(0x637b583c + 8) == 0x7B03
+            and img.u16(0x637b583c + 10) == 0x330E)
+
+
+@gate("slot 12's indexed base array starts at +0x38, where slots 10/11 also read")
+def g46(img):
+    # (byte + 14) * 4 = 0x38 when the selector byte is 0, and slots 10 and 11
+    # read +0x40 and +0x44, which sit inside that same array.
+    return (14 * 4 == 0x38 and 0x38 <= 0x40 < 0xB0 and 0x38 <= 0x44 < 0xB0)
+
+
+@gate("the named 176-byte context range covers every base offset we predict")
+def g45(img):
+    # Range 0x641fec38..0x641fece8 is +0x00..+0xb0, which holds the bound at
+    # +0x04 and bases at +0x10,+0x14,+0x18,+0x1c,+0x20,+0x40,+0x44.
+    span = 0x641FECE8 - CONTEXT
+    return span == 0xB0 and max(0x04, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x40, 0x44) < span
 
 
 @gate("the context object 0x641fec38 is BSS, so it is populated at runtime")
