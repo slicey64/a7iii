@@ -148,7 +148,14 @@ esac
 
 # verify the design and the built library before touching the camera
 if [ -x /usr/bin/python3 ]; then
-  FW="${FW:-$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
+# The invoking user's home, even under sudo -- sudo resets HOME to /root, which
+# silently pointed FW and A7_PYTHON at /root/... and failed design verification.
+REAL_HOME="$HOME"
+if [ -n "${SUDO_USER:-}" ]; then
+  _sudo_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)"
+  [ -n "$_sudo_home" ] && REAL_HOME="$_sudo_home"
+fi
+  FW="${FW:-$REAL_HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
   if [ -f "$FW" ]; then
     echo "== verifying the test design against the firmware (wave39 selftest) =="
     FW="$FW" python3 -I -B "$HERE/../research/deep_analysis/scripts/wave39.py" selftest | tail -3

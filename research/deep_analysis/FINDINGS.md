@@ -6947,3 +6947,77 @@ drive (V3300) were stock. `rt_t14` lives far below this tail, so it does not bea
 on freeness, but this dump is not a clean stock baseline.
 
 Gated in `scripts/wave59.py` (42 gates).
+
+### Wave 61 (2026-12-08): **the e19 reversal, run on a verified-clean baseline**
+
+The pending §0b action, finally run — and it produced an unexpected result that
+is more interesting than the one it was designed to get.
+`M3K2_20261208T211455Z_ve19` wrote e19 V 3300 → 3620 at 21:14:55Z;
+`M3K2_20261208T211557Z_dump` followed at 21:15:57Z, 62 seconds later.
+
+**[Proven-from-camera] No recording happened in between, so the propagation to
+`sgc1_param` did not need one.** The card holds **zero** files written after
+21:14:00Z, checked by `find -newermt` across the whole volume. The three newest
+clips (`C0218`–`C0220`) are from **17:27:16–40Z**, about 3 h 47 m *before* the
+write. They are a textbook mode cycle — 4K24 (96 frames), HD120 (540), 4K24
+(120), 4–5 s each — but they belong to an earlier session, not this one. An
+initial draft of this section claimed the operator cycled and recorded between
+the two steps; the card falsifies that and the claim is withdrawn.
+
+So `sgc1_param +0x3c` moved to 3620 within 62 seconds of the RAM write, with no
+clip recorded and no restart. **[Inferred] The trigger is not identified.** The
+candidates are the refresh loop — the `ve19` step itself reported
+`Refresh-loop switch: flag byte 0x40  refresh loop on, NO FORCED RESTART` — a
+mode change without recording, or the imaging path resuming when the helper
+session released the camera. Distinguishing them needs the stage-C logger, and
+this is good news for that plan: **if the copy path re-runs on its own, the
+logger can observe it without the operator driving the camera through modes.**
+
+**The baseline was clean, and this is checkable rather than assumed.**
+`rt_t14` e22 V read **3620** in the previous session
+(`M3K2_20261208T025306Z_dump`, a residual `--ve22` patch) and reads **3300**
+here. Only a power cycle clears that, so the tables were rebuilt from ROM
+between the two sessions and the write landed on stock values. The level's own
+preconditions also passed (e22/e25 stock, e25 height 2160, rt_t18/rt_t40 row 25
+stock, all eight VTOTAL-bias bytes zero) and the step reported
+`DONE: 0x00000004 bytes written in 0x00000001 run, read back`.
+
+**[Proven-from-camera] The staging block tracks e19 specifically, not any row
+edit.** Across the 23 sessions that carry `mem_sgc1_param_0x64326dc4.bin`:
+
+| session | `t14[19]` V | `t14[22]` V | `sgc1_param +0x3c` V |
+|---|---:|---:|---:|
+| `20261207T190926Z` | 3620 | 3300 | **3620** |
+| `20261207T222121Z` | 3620 | 3300 | **3620** |
+| `20261207T222434Z` | 3300 | 3300 | 3300 |
+| `20261207T222952Z` | 3300 | 3620 | **3300** |
+| `20261208T025306Z` | 3300 | 3620 | **3300** |
+| `20261208T211557Z` | **3620** | 3300 | **3620** |
+
+e19 patched → `sgc1_param` V is 3620, now **three** times. e22 patched alone →
+`sgc1_param` V stays 3300, in **two** separate sessions. `20261207T222434Z` is
+the reversal direction from Dec 7: e19 back to 3300, `sgc1_param` back to 3300.
+So the correspondence is specific to row 19 and moves in both directions.
+
+Taken with Wave 57 (`sgc1_param +0x30` is a byte-exact image of `rt_t14` row 19)
+and Wave 60 (one producer builds the block from seven tables at one index,
+matching at five offsets, three of them uniquely row 19), the read path from e19
+to the published staging block is as well evidenced as dumps can make it.
+
+**[NOT established] That the sensor drive changed.** This shows the staging
+block carries the patched V, not that recorded frames differ. **There is no clip
+recorded under the patch** — the card proves none was made — so this cannot be
+checked from existing footage, and the comparison still needs a camera session:
+patch e19, record 4K 24p, then compare against stock.
+
+**A usable stock control already exists for that comparison.** `C0218`
+(4K24, 96 frames), `C0219` (HD120, 540) and `C0220` (4K24, 120), 17:27Z
+2026-12-08, were recorded while the live 4K24 drive was V3300 — at worst e22 was
+still patched, and e22 is proven not to reach `sgc1_param` (two sessions). A
+matching patched triple would make a fair pair. Framing was not controlled, so
+treat field-of-view comparisons as indicative rather than decisive, and prefer
+holding the camera fixed for the next pair.
+
+**[Note] The dump stalled** at 350,845 of 353,917 bytes — the known Wave 39
+flake. `linux/extract_result.py` salvaged **43 of 44** ranges; only `dfe_mux0`
+(40 of 200 bytes) was dropped, and it does not bear on this result.

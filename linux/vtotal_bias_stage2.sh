@@ -276,8 +276,15 @@ CALLER_PWD="$PWD"
 SELF=$(cd "$(dirname "$0")" && printf '%s/%s\n' "$PWD" "$(basename "$0")")
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"
-FW=${FW:-$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}
-A7_PYTHON=${A7_PYTHON:-$HOME/.venv-a7iii/bin/python3}
+# The invoking user's home, even under sudo -- sudo resets HOME to /root, which
+# silently pointed FW and A7_PYTHON at /root/... and failed design verification.
+REAL_HOME="$HOME"
+if [ -n "${SUDO_USER:-}" ]; then
+  _sudo_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)"
+  [ -n "$_sudo_home" ] && REAL_HOME="$_sudo_home"
+fi
+FW=${FW:-$REAL_HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}
+A7_PYTHON=${A7_PYTHON:-$REAL_HOME/.venv-a7iii/bin/python3}
 SCRIPTS="$HERE/../research/deep_analysis/scripts"
 PRIVATE=${PRIVATE:-"$HERE/../windows/camera_private"}   # overridable so --compare can be tested on synthetic sessions
 
@@ -419,7 +426,7 @@ case "${1-}" in
     exec python3 -I -B "$HERE/diff_dump.py" "$BASE" "$NEW" ;;
   --build)
     cd "$HERE/../windows/tools/camera_tests/K2_open_gate/helper" || exit 1
-    PATH="$HOME/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias|vrow|ve19|ve22|hook"
+    PATH="$REAL_HOME/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias|vrow|ve19|ve22|hook"
     exit $? ;;
   --dry-run)  verify; STEP=vtbias;     MODE=--dry-run ;;
   --write)    verify; STEP=vtbias;     MODE=--go ;;

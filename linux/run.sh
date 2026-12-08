@@ -5,14 +5,21 @@
 # Taking the camera over from usb-storage and switching to 054c:0336 runs under sudo for --go,
 # and restores ownership of windows/camera_private to the invoking user afterward.
 cd "$(dirname "$0")" || exit 1
+# The invoking user's home, even under sudo -- sudo resets HOME to /root, which
+# silently pointed the venv and firmware paths at /root/... .
+REAL_HOME="$HOME"
+if [ -n "${SUDO_USER:-}" ]; then
+  _sudo_home="$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6)"
+  [ -n "$_sudo_home" ] && REAL_HOME="$_sudo_home"
+fi
 if [ -x "${LINUX_PY:-}" ]; then
   PY="$LINUX_PY"
-elif [ -x "$HOME/.venv-a7iii/bin/python" ]; then
-  PY="$HOME/.venv-a7iii/bin/python"
+elif [ -x "$REAL_HOME/.venv-a7iii/bin/python" ]; then
+  PY="$REAL_HOME/.venv-a7iii/bin/python"
 elif [ -x "$PWD/.venv/bin/python" ]; then
   PY="$PWD/.venv/bin/python"
 else
-  echo "Linux Python environment with pyusb not found (checked $HOME/.venv-a7iii and linux/.venv)." >&2
+  echo "Linux Python environment with pyusb not found (checked $REAL_HOME/.venv-a7iii and linux/.venv)." >&2
   exit 1
 fi
 case "${M3_SCRIPT:-K1_readonly/m3_check.py}" in
