@@ -171,3 +171,51 @@ the provenance by byte-identity across 21 dumps and 47 candidate rows instead.
 
 What a hook is still wanted for is the harder pair: surviving the installer's
 boot rebuild, and not needing a mode cycle to latch.
+
+### Addendum 2: codex's final revision, verified
+
+Codex finished after 51 minutes and revised §2. It now assesses three windows
+and disqualifies two. Every byte and arithmetic claim was checked here, and all
+of them hold:
+
+| window | bytes | verdict |
+|---|---|---|
+| accessor entry `[0x637b4920,0x637b4924)` | `43 68 99 42` | **disqualified** |
+| writer prologue `[0x638e4814,0x638e4818)` | `38 b5 0d 46` | **disqualified** |
+| writer copy-call `[0x638e482e,0x638e4832)` | `ee f1 14 e9` | the only survivor |
+
+- The accessor entry falls to the in-window-target rule by its **own** vtable
+  pointers: `0x646bb260` and `0x646bb3b0` hold `0x637b4921`, which is inside the
+  window. That is not a contradiction of Addendum 1 — it is the other side of
+  it. A vtable-dispatched function is hooked by redirecting the *pointer*, never
+  by patching the entry bytes, and the very references that make the slot a
+  clean hook are what disqualify the bytes.
+- The writer prologue falls to a direct caller. I decoded the `BL` at
+  `0x6394f44c` (`95 f7 e2 f9`) independently: it targets `0x638e4814` exactly,
+  the first byte of the window.
+- The copy-call survives. I decoded `ee f1 14 e9` independently as
+  `blx 0x63ad2a58`, matching codex. At that point `r0` is `sgc1_param`
+  (`0x64326dc4`), `r1` the source block, `r2` `0x144`.
+
+Two arithmetic checks, both confirmed: the LIRO code address is `0x00f7f7d2`
+from the copy-call window — **inside** Thumb `B.W`'s ±`0x1000000` — and
+`0x10af6e0` from the accessor, outside it. So the one surviving window is also
+the one a direct wide branch can actually reach.
+
+Codex's sharpest point is one it would have been easy to miss: a trampoline here
+**must reissue the `BLX` to its original target rather than copy the four bytes
+to a new address**, because `BLX` with an immediate is PC-relative and would
+branch somewhere else from the injected code. That is the classic displaced-
+instruction bug and it caught it unprompted.
+
+**Where this leaves us.** The copy-call site observes the block on its way into
+`sgc1_param`. Wave 57 already proved that block's `+0x30` *is* e19's row, by
+byte-identity across 21 dumps, so a logging hook there would confirm the
+transfer we have already established rather than reveal the consumer. Codex says
+as much itself. It is therefore a sound hook point for a different question than
+the one that motivated it, and not worth the risk yet.
+
+Both open blockers are now the same shape: **we lack dump coverage**, of the
+LIRO tail and of the accessor's object. Neither needs a hook, and both are
+answered by a read-only dump. Step 0 of `HOOK_PLAN.md` is the whole critical
+path.
