@@ -6903,3 +6903,47 @@ accessor it actually calls. That is a far smaller and safer redirect surface
 than a code trampoline. What is still *not* shown is that a call reaches this
 slot on the sensor-drive path specifically — the structure is confirmed; a live
 call through it is not. Gated in `scripts/wave58.py` (18 gates).
+
+### Wave 59 (2026-12-08): **the LIRO tail is read, and it looks free — a decayed `0xAA` fill**
+
+`HOOK_PLAN.md` Step 0 asked one read-only question before any code injection: is
+the window the film-sim pack treats as free actually free on *this* body? Our
+dumps had never reached it — the highest VA we dumped was `0x64745700`, and the
+image ends at `0x6475e578` — so "free" rested on the pack's word. The operator
+ran six read-only levels (78/83/79/80/81/84) covering `[0x6481b300, 0x648c5ffd)`
+**exactly** (699,645 bytes) in one power-on, including the pack's SHM
+(`0x64860000`) and injected-code (`0x64864000`) windows.
+
+All six ranges are the **same thing**: ~57% of bytes are exactly `0xAA`, and
+~98% are within two bit-flips of `0xAA`. The deviations are dominated by the
+single-bit neighbours of `0xAA` (`0xEA`/`0xAE`/`0xA8`/`0x8A`) — the decay of an
+un-refreshed `0xAA` poison fill, not structure. Across all 174,911 words there
+are **3** that happen to fall in the image VA span (density `1.7e-5`); each is
+itself `0xaa`-family garbage (`0x63aa82ba` and the like), none is adjacent to
+another, none is a real base. No code, no pointers, no table.
+
+**What this establishes:**
+- the window is above the image and holds nothing — consistent with unused DRAM;
+- the two windows the pack writes are the same poison as their neighbours, so
+  the pack is **not resident** — the camera was in a stock-ish state for these
+  reads.
+
+**Stability across a restart — resolved the same session.** The operator
+restarted the camera and re-dumped the SHM and code windows
+(`031804Z`/`031830Z`, ~22 min after `025618Z`/`025702Z`). A freeness read needs
+no mode cycle; the restart is the stronger test, because it shows nothing claims
+the window across a boot. The two reads differ in ~5% of bytes, but the change
+is `0xAA`-family flicker, **not** structured use: ≥96% of changed bytes are
+within 3 bits of `0xAA` in *both* reads, the longest consecutive changed run is
+**3 bytes**, and **no** new in-image pointer appears. So the window stays free
+poison across a restart — but it is **not byte-stable**: ~5% idle bit-flip means
+anything written here must be read back and verified, as the helper already does
+on every write. It is also not zero. These ten gates are in `wave59.py`.
+
+Session-state caveat (not a freeness fact): the Step-0 baseline dump
+`M3K2_20261208T025306Z_dump` was taken with `rt_t14` e22 V still reading **3620**
+(a residual `--ve22` patch); e19/e24/e25, the VTOTAL-bias bytes and the live
+drive (V3300) were stock. `rt_t14` lives far below this tail, so it does not bear
+on freeness, but this dump is not a clean stock baseline.
+
+Gated in `scripts/wave59.py` (42 gates).

@@ -1,4 +1,4 @@
-# Handoff — Sony A7 III "open gate", updated 2026-12-07 19:20Z
+# Handoff — Sony A7 III "open gate", updated 2026-12-08 03:10Z
 
 Base HEAD: `ab81904` (Wave 55). Branch `deep-analysis`; the changes listed in §8 are uncommitted.
 
@@ -7,7 +7,56 @@ is binding: firmware disassembly goes to codex, analysis stays with Claude.
 
 ---
 
-## 0. Latest test: e19 moved the live drive timing; confirm by undo
+## 0. Step 0 of the hooking route is complete — both read-only questions answered
+
+The operator ran the six read-only coverage levels plus `--context` in one
+power-on (terminal in `latest-term-output.txt`; sessions `M3K2_20261208T0253..`
+through `..0259..`). Two findings came back, both gated and in `FINDINGS.md`:
+
+- **Wave 58 — the accessor's object is located and confirmed.** The 176-byte
+  `--context` read of `0x641fec38` resolved the runtime object the `rt_t14` row
+  accessor reads from. Four pre-registered predictions held from the raw bytes:
+  `+0x04 = 47` (bound), `+0x14 = 0x64200000` (`rt_t14`), `+0x18 = 0x641fece8`
+  (`rt_t18`), `+0x40 = 0x641ff674` (`rt_t40`); and `+0x00 = 0x646bb248` is
+  vtable A, whose slot 6 (`0x646bb260`) is the accessor `0x637b4921`. **So the
+  hook point is a single 4-byte vtable word, not a code trampoline.** The object
+  also indexes the whole table family, including the two `rt_t14` source tables
+  (`+0x38 = 0x63e20f58`, `+0x34 = 0x63e21840`). Verified against `av-cam.bin`
+  (BSS in the image, installer-filled). `scripts/wave58.py`, 18 gates.
+  *Still open:* that a call reaches this slot on the sensor-drive path. The
+  structure is proven; a live call through it is not.
+
+- **Wave 59 — the LIRO tail reads as free.** All of `[0x6481b300, 0x648c5ffd)`
+  (699,645 bytes, incl. the pack's SHM `0x64860000` and code `0x64864000`
+  windows) is a decayed `0xAA` poison fill: ~57% exactly `0xAA`, ~98% within two
+  bit-flips, 3 stray in-image-pointer-like words in 174,911 (all `0xaa`-garbage,
+  none adjacent). No code, no pointers, no structure; the pack is not resident.
+  `scripts/wave59.py`, 42 gates. **Stability now resolved:** the operator
+  restarted the camera and re-dumped SHM/code (`031804Z`/`031830Z`); the windows
+  stay free poison across the restart (~5% byte flicker, all 0xAA-family, longest
+  changed run 3 bytes, no new pointer). So it is free but **not byte-stable** and
+  **not zero** — a write here must be read back, which the helper already does.
+
+**Current next actions, in order:**
+1. ~~Stability re-dump~~ **DONE** (`031804Z`/`031830Z`, across a restart; Wave 59):
+   the window stays free poison, not byte-stable — write-then-read-back-verify.
+   **Step 0 is now fully closed.**
+2. **Tie the vtable slot to the sensor path (codex, static).** Does any call
+   that configures the sensor drive dispatch through vtable A slot 6
+   (`0x646bb260`)? That would turn Wave 58's confirmed *structure* into a
+   confirmed *consumer* and justify a logging hook (HOOK_PLAN Step 2). This is
+   disassembly — brief codex per §7a.
+3. The e19 reversal in §0b below is still a valid parallel diagnostic if
+   the operator prefers to keep probing the timing row; it is independent of the
+   hook route.
+
+The Step-0 baseline dump `M3K2_20261208T025306Z_dump` is **not clean stock**:
+`rt_t14` e22 V reads 3620 (residual `--ve22`); everything else, incl. the live
+drive, is stock. Clear it with `--ve22-off` before using that dump as a baseline.
+
+---
+
+## 0b. Latest timing-row test (parallel track): e19 moved the live drive; confirm by undo
 
 The previous e25-only control remains the key negative result: `182648Z_dump` was stock,
 `--vheight` completed at `182716Z`, and the operator confirmed the 4K → 120p → 4K clip cycle before
@@ -388,3 +437,33 @@ assistant did not run the camera or the repository test suites. A final `git dif
 This is still probe preparation/evidence, not a formal Wave 56 finding: there is no committed
 `wave56.py` or new section in `FINDINGS.md` yet. Add those only after the e19 reversal gives a
 clean, mode-cycled comparison and the result can be asserted from named sessions.
+
+## 9. Work completed in this continuation (2026-12-08, Step 0 analysis)
+
+The previous agent built the Step-0 read-only levels (codex; §8 and
+`STEP0_COVERAGE.md`) and started `scripts/wave58.py`; the operator then ran the
+camera (`latest-term-output.txt`). This continuation analysed the results that
+came back — all read-only, no camera time, no firmware edit, no commit:
+
+- **Wave 59 added** (`scripts/wave59.py`, 38 gates, PASS): the LIRO-tail
+  freeness census over the six new `mem_liro_*.bin` ranges, plus the stock/pack
+  and stability-gap gates. New `### Wave 59` section in `FINDINGS.md`.
+- **Wave 58 recorded** in `FINDINGS.md` (the script was present and passing,
+  18 gates, but had no findings section). Its four predictions and the vtable
+  tie were re-verified here against the raw `mem_selector_context_*.bin` bytes
+  and against `av-cam.bin` (image base `0x635c6000` anchored by the imager_code
+  sha; vtable A slot 6 = `0x646bb260` = `0x637b4921`), not relayed.
+- **`HANDOFF.md` §0 rewritten** to record Step 0 complete and the ordered next
+  actions (stability re-dump; codex static tie of vtable-A slot 6 to the sensor
+  path; e19 reversal still valid in parallel).
+- Noted the Step-0 baseline dump carries a residual `--ve22` patch (e22 V=3620);
+  it is not clean stock.
+
+Untracked after this work: `scripts/wave59.py`. Previously untracked and still
+so: `scripts/wave58.py`, the Step-0 helper `.so` files, `latest-term-output.txt`.
+Modified by the previous agent and still uncommitted: `linux/vtotal_bias_stage2.sh`,
+`research/deep_analysis/STEP0_COVERAGE.md`, and the three
+`windows/tools/camera_tests/K2_open_gate/helper/` files + `m3og.py`.
+
+Per §7a this continuation did only analysis/verification over already-extracted
+data and tool-writing over the dumps; no disassembly, no builds, no camera.
