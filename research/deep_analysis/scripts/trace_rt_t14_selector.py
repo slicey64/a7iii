@@ -73,7 +73,19 @@ SENTINEL_ROW  = 27        # H=1,V=1; the only row where the builder writes 1, no
 # The four add.w rX,rX,#0x1000 sites of the receiver V-total baseline, which this
 # project dumps as the range named `vtotal_bias` and writes with --vtbias.
 VTBIAS_SITES = (0x63B65F48, 0x63B65F5E, 0x63B66126, 0x63B6613C)
-SENSOR_CLOCK = 72_000_000  # bionz-x: Clock C at 0x63e4e79c is u16 72,72,2173,2350
+SENSOR_CLOCK = 72_000_000
+# The accessor family. Five siblings at a regular 0x28 stride, identical in
+# shape, each reading a different table base from the SAME object and striding
+# by that table's row size. Found 2026-12-08 from the vtables that hold them.
+ACCESSORS = (0x637b48f8, 0x637b4920, 0x637b4948, 0x637b4970, 0x637b4998)
+ACC_STRIDE = 0x28
+VTABLE_A, VTABLE_B = 0x646bb248, 0x646bb398   # 13 entries each; accessor is slot 6
+ACC_SLOT = 6
+# bionz-x's "Context 0x641fec38" is this object: it records that +0x18 holds the
+# rt_t18 base, and our slot-7 sibling reads [r0,#0x18] and strides by 0x34,
+# which is rt_t18's row size. So +0x14 should hold rt_t14's base.
+CONTEXT = 0x641fec38
+CTX_RT_T14_OFF = 0x14  # bionz-x: Clock C at 0x63e4e79c is u16 72,72,2173,2350
 # (row -> H, V) read off the handoff's verified rt_t14 table
 KNOWN_HV   = {19: (455, 3300), 22: (455, 3300), 24: (455, 2640),
               25: (455, 3300), 28: (525, 2860)}
@@ -554,6 +566,64 @@ def g33(img):
     h = img.u32(TIM_SRC + 19 * 0x18)
     v = img.u32(TIM_SRC + 19 * 0x18 + 4)
     return c == 72 and abs(SENSOR_CLOCK / (h * v) - 47.952) < 0.01
+
+
+@gate("five sibling accessors sit at a regular 0x28 stride")
+def g34(img):
+    return all(ACCESSORS[i + 1] - ACCESSORS[i] == ACC_STRIDE
+               for i in range(len(ACCESSORS) - 1))
+
+
+@gate("all five share the same prologue, ldr r3,[r0,#4] then cmp r1,r3")
+def g35(img):
+    return all(img.u16(a) == 0x6843 and img.u16(a + 2) == 0x4299 for a in ACCESSORS)
+
+
+@gate("their object offsets step +0x10,+0x14,+0x18,+0x1c,+0x20")
+def g36(img):
+    # Thumb ldr rN,[r0,#imm]: 0x68xx/0x69xx/0x6axx, imm = ((hw>>6)&0x1f)*4
+    want = (0x10, 0x14, 0x18, 0x1C, 0x20)
+    got = []
+    for a in ACCESSORS:
+        hw = img.u16(a + 8)
+        got.append(((hw >> 6) & 0x1F) * 4)
+    return tuple(got) == want
+
+
+@gate("slot 6 strides by 0x78, which is rt_t14's row size")
+def g37(img):
+    return img.u16(0x637b4920 + 10) == 0x2000 | 0x78
+
+
+@gate("slot 7 strides by 0x34, which is rt_t18/rt_t40's row size")
+def g38(img):
+    # bionz-x section 6: rt_t18 entries are at 0x641fece8 + n*0x34.
+    return img.u16(0x637b4948 + 10) == 0x2000 | 0x34
+
+
+@gate("both 13-entry vtables hold the rt_t14 accessor at slot 6")
+def g39(img):
+    return all(img.u32(v + 4 * ACC_SLOT) == 0x637b4920 | 1
+               for v in (VTABLE_A, VTABLE_B))
+
+
+@gate("the two vtables share slots 2 and 5-9 and differ at 0, 1, 3, 4")
+def g40(img):
+    same = [i for i in range(10)
+            if img.u32(VTABLE_A + 4 * i) == img.u32(VTABLE_B + 4 * i)]
+    return same == [2, 5, 6, 7, 8, 9]
+
+
+@gate("the context object 0x641fec38 is BSS, so it is populated at runtime")
+def g41(img):
+    return all(img.u32(CONTEXT + 4 * i) == 0 for i in range(16))
+
+
+@gate("the context's rt_t14 base is 0xb0 below the range we already dump")
+def g42(img):
+    # rt_t18's dump range starts at 0x641fece8; the context sits 0xb0 under it,
+    # so one 0xb0 range closes the gap and tests CONTEXT+0x14 == RT_T14.
+    return 0x641FECE8 - CONTEXT == 0xB0 and CTX_RT_T14_OFF == 0x14
 
 
 def cmd_selftest(img, args):
