@@ -213,8 +213,16 @@ def selftest():
          or f'{{"mode_sel", 0x64616546u, 0x20u}}' in design)
     gate("it is guarded so only LEVEL 1 (the read-only dump) carries it",
          re.search(r"#if LEVEL == 1\s*\n\s*\{\"mode_sel\"", design) is not None)
-    gate("N_DUMP is 26 for the dump level and 25 for the rest",
-         "#define N_DUMP 26" in design and "#define N_DUMP 25" in design)
+    gate("N_DUMP is 28 for the dump level and 25 for the rest",
+         "#define N_DUMP 28" in design and "#define N_DUMP 25" in design)
+    dump_match = re.search(r"static const struct range DUMP\[N_DUMP\] = \{(.*?)\n\};", design, re.S)
+    dump_body = dump_match.group(1) if dump_match else ""
+    level1_blocks = re.findall(r"#if LEVEL == 1\s*(.*?)#endif", dump_body, re.S)
+    level1_text = "\n".join(level1_blocks)
+    unguarded = re.sub(r"#if LEVEL == 1\s*.*?#endif", "", dump_body, flags=re.S)
+    gate("rt_t24 and rt_t28 are both in LEVEL 1 DUMP initializer blocks",
+         '"rt_t24"' in level1_text and '"rt_t28"' in level1_text
+         and '"rt_t24"' not in unguarded and '"rt_t28"' not in unguarded)
     want = hashlib.sha256(LIB_DUMP.read_bytes()).hexdigest()
     gate("the runner pins the rebuilt dump library", want in runner, want[:16])
     gate("and the old pinned hash is kept, so a leftover copy is still recognised",

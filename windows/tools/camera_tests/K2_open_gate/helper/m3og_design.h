@@ -835,12 +835,12 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #define CAMLOG_LAST_SIZE 0x2024u
 #define CAMLOG_FIRST_PHYS 0x031c412cu
 #define CAMLOG_FIRST_SIZE 0xa044u
-/* v15: mode_sel is read only by the dump level, so only LEVEL 1 carries it. Keeping it out of the
- * write levels leaves their bytes identical to the committed builds, which matters because one of
- * them (test18) is not reproducible from this repo at this zig version (docs/01, 2026-11-28) and
- * must not be replaced by a rebuild. */
+/* v15: mode_sel, rt_t24 and rt_t28 are read only by the dump level, so only LEVEL 1 carries them.
+ * Keeping them out of the write levels leaves their bytes identical to the committed builds, which
+ * matters because one of them (test18) is not reproducible from this repo at this zig version
+ * (docs/01, 2026-11-28) and must not be replaced by a rebuild. */
 #if LEVEL == 1
-#define N_DUMP 26
+#define N_DUMP 28
 #else
 #define N_DUMP 25
 #endif
@@ -850,6 +850,10 @@ static const struct range DUMP[N_DUMP] = {
     {"size_rows_27_28", 0x63e22044u, 0x98u},
     {"timing_ntsc_27_28", 0x63e211e0u, 0x30u},
     {"timing_pal_27_28", 0x63e21648u, 0x30u},
+#if LEVEL == 1
+    {"rt_t24", 0x63e4e79cu, 0x98cu},
+    {"rt_t28", 0x63e22724u, 0x34eu},
+#endif
     {"rt_t10", 0x64201608u, 0x8d0u},
     {"rt_t14", 0x64200000u, 0x1608u},
     {"rt_t18", 0x641fece8u, 0x98cu},
