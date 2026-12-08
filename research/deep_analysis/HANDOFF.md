@@ -54,15 +54,87 @@ through `..0259..`). Two findings came back, both gated and in `FINDINGS.md`:
    data, not BSS** — a boot rebuild restores it, so runtime writability and
    persistence are unestablished. **So redirecting `0x646bb260` hooks gain reads,
    not the timing row.** It is not the drive hook.
-3. **Next (open).** The hook route now needs a *different* redirect point — one
-   on the path that actually reads e19's row for the drive. Candidates to brief
-   codex on: (a) who direct-calls the accessor `FUN_637b4920` with index 19 (not
-   via the gain helper's selector); (b) the `sgc1_param +0x30` copy-call site
-   `0x638e482e` (Wave 57's proven row-19 image, and the one trampoline window
-   that survived HOOK_POINTS); (c) a logging hook (HOOK_PLAN Step 2) to observe
-   the drive's actual row read at frame time — the only thing that settles a
-   bounded static negative. Decide (a)/(b)/(c) before the next codex brief.
-4. The e19 reversal in §0b below is still a valid parallel diagnostic if
+3. **DONE 2026-12-08 — the A → B → C chain ran and all three stages are
+   verified.** Results in `STAGE_VERIFICATION.md`; read that before acting on
+   any of the three reports. Headlines:
+   - **A found a second slot-6 consumer**, overturning `VTABLE_SLOT_TRACE.md`'s
+     negative: `FUN_63ced432` (`imx410_copy_param_block`) dispatches the slot at
+     `0x63ced4d0` after a mode-ID lookup and **can select row 19** (`ID_LIST[19]
+     = 7`). Verified byte-exact here.
+   - **Wave 60 (ours, while verifying A):** that function builds ONE block from
+     SEVEN context tables at ONE index, ending at `+0x142` against
+     `sgc1_param`'s `0x144` publish, and reads back `[r5+0x3c]`/`[r5+0x38]` —
+     the live V and H. Three offsets testable, all agree at row 19, two
+     uniquely. So it is **very likely the staging producer** `STAGING_TRACE.md`
+     left unidentified — `[Inferred, strongly]`, not proven.
+     `scripts/wave60.py`, 31 gates.
+   - **B corrected us.** `HOOK_POINTS.md`'s "`[sp]` retains the incoming fifth
+     argument" is **wrong**: the prologue is `push {r3,r4,r5,lr}`, so `[sp]` is
+     saved `r3`. Fix that line before anyone builds on it.
+   - **C built the logger** (level 86 `hook`/`hook_off`): a **data-pointer
+     redirect** of `0x646bb260` to a 396-byte interposer at `0x648672e0` with a
+     1808-byte SHM ring at `0x64860000` — no displaced bytes, no branch-range
+     requirement. Hashes pinned and matching; undo shipped; Unicorn harness
+     15 gates. Everything `[Emulated]`/`[Inferred]`: **no camera result.**
+   - **The hook must record `lr`.** Slot `+0x18` has two consumers and `r2 = 0`
+     at all four call sites, so the selector cannot tell them apart. C found
+     this itself and records raw Thumb LR (`0x63ced4d3` producer vs
+     `0x637b52ef`/`52ff`/`530f` gain helper).
+
+   **Still open, and only a camera run closes them:** that `FUN_63ced432`
+   executes on the 4K24 drive path; that its output becomes the `sgc1_param`
+   staging block; and that `0x646bb260` is writable and persistent at runtime
+   (it is image data, so a boot rebuild restores it).
+
+4. **The chain itself, for reuse — it ran in the order A → B → C**, as one
+   chained codex handoff. The hook route needs a redirect
+   point on the path that actually reads e19's row for the drive, and the three
+   candidates are now three briefs:
+   - **A** — `briefs/a_row19_direct_callers.md` → `ROW19_CALLER_TRACE.md`.
+     Who direct-calls the accessor `FUN_637b4920` with index 19, outside the
+     gain helper's selector; **and resolve the slots the mode path does
+     dispatch** (`+0x14`/`+0x1c` on `0x637b3a2c`, `+0xf4` on `0x637b418c`) —
+     the mode path touches this object, just not through slot 6, so that is the
+     likeliest place the answer sits. Also: who fills the staging block
+     (`param_1[2] + 0x160`) with row 19's bytes.
+   - **B** — `briefs/b_sgc1_copy_call_trampoline.md` → `SGC1_TRAMPOLINE_TRACE.md`.
+     Specifies the copy-call window `[0x638e482e, 0x638e4832)` to install-grade
+     and ends with a `## Specification for stage C` section: the register and
+     stack contract, the firing pattern and therefore the scratch-record shape,
+     and any condition under which C should refuse to build. It is allowed to
+     conclude *do not hook here*.
+   - **C** — `briefs/c_logging_hook_step2.md` → `LOGGING_HOOK_DESIGN.md`.
+     HOOK_PLAN **Steps 1 + 2**: the Unicorn harness over real `av-cam.bin`
+     bytes (Step 1 is still unbuilt and gates Step 2), then the read-only
+     logging hook, its undo, and its new helper levels. Targets whatever A
+     names, builds to B's spec, and falls back to `0x638e482e`.
+
+   Run with `scripts/codex_chain.sh` (see §7a). Each stage reads the previous
+   stages' reports, so the chain hard-stops on failure.
+
+   **Why B before C** (the order was A → C → B for a few hours on 2026-12-08;
+   recorded so nobody swaps it back): C already contains its own build review —
+   HOOK_PLAN Step 1's harness runs the stock window as a control and asserts the
+   hooked path matches — so B-as-audit-of-C duplicated the harness, while
+   B-as-spec-before-C duplicates nothing. Two of B's answers are design inputs
+   to C (the firing pattern decides one scratch slot vs a ring; the register
+   contract is what the trampoline must preserve). And B may conclude the window
+   should not be the first injection point at all: before C that saves C's whole
+   stage, after C we have built something we then should not install. B-first can
+   save C; C-first saves nothing. **This holds only while `0x638e482e` is C's
+   likely target** — if A finds a better point, B is specifying a window C is not
+   using, B becomes an independent second candidate, and the B/C order stops
+   mattering. So decide at A.
+
+   **The verification caveat:** an unattended chain runs B and C before Claude
+   has verified A — which §7a's "verify, do not relay" otherwise forbids. The
+   briefs compensate by telling each stage to treat the previous reports as
+   `[Unverified-prior-stage]` and re-derive anything load-bearing from
+   `av-cam.bin`. That is a mitigation, not a substitute: `--pause` stops after
+   each stage for a real verification pass, and is the right mode after A, since
+   the decision above is made there. Nothing from any stage is a finding until
+   verified here, and no stage authorises camera action.
+5. The e19 reversal in §0b below is still a valid parallel diagnostic if
    the operator prefers to keep probing the timing row; it is independent of the
    hook route.
 
@@ -288,24 +360,24 @@ Entries that matter:
 ## 6. Tools
 
 ```sh
-export FW=/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
+export FW=$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
 ```
 
-- Python needing `pmca`/`Crypto`/`elftools`: **`/home/brennan/.venv-a7iii/bin/python3`**
+- Python needing `pmca`/`Crypto`/`elftools`: **`$HOME/.venv-a7iii/bin/python3`**
   (plain `python3 -I` lacks them). Needed by `wave49`, `wave50`, `wave54`, `m3og.py --selftest`.
 - Run every gate before committing:
   ```sh
   for w in 40 45 47 48 51 52 53 55; do python3 -I -B research/deep_analysis/scripts/wave$w.py selftest; done
-  for w in 49 50 54; do /home/brennan/.venv-a7iii/bin/python3 -B research/deep_analysis/scripts/wave$w.py selftest; done
+  for w in 49 50 54; do $HOME/.venv-a7iii/bin/python3 -B research/deep_analysis/scripts/wave$w.py selftest; done
   for t in rt_table diff_dump extract_result; do python3 -I -B linux/$t.py --selftest; done
-  /home/brennan/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py --selftest
+  $HOME/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py --selftest
   ```
 - **Salvage a stalled run**: `python3 -I -B linux/extract_result.py <session_dir>` turns
   `partial_answer.txt` into the kit's `mem_*.bin` files, dropping ranges the hole touched. A
   stalled run is usually still fully usable — one such run produced the best dump of the day.
 - Building helper libraries (zig 0.13.0, `arm-linux-gnueabi`, cortex-a5, no FP/SIMD, one
   65,520-byte packet):
-  `cd windows/tools/camera_tests/K2_open_gate/helper && ZIG_PYTHON=/home/brennan/.venv-a7iii/bin/python3 bash build_m3og.sh`
+  `cd windows/tools/camera_tests/K2_open_gate/helper && ZIG_PYTHON=$HOME/.venv-a7iii/bin/python3 bash build_m3og.sh`
   Then **re-pin the new hashes** in `m3og.py`'s `STEPS` and add a simulator branch for each new
   level, or `--selftest` fails.
 
@@ -397,7 +469,23 @@ what is new, then:
 ./research/deep_analysis/scripts/codex_task.sh brief.md --fg   # foreground
 ```
 
-That script prepends the standing constraints — no camera, no commits, no wave
+For a multi-stage handoff, chain them instead of launching by hand:
+
+```sh
+./research/deep_analysis/scripts/codex_chain.sh              # A -> B -> C
+./research/deep_analysis/scripts/codex_chain.sh --pause      # stop after each stage
+./research/deep_analysis/scripts/codex_chain.sh --from B     # resume at a stage
+./research/deep_analysis/scripts/codex_chain.sh --dry-run    # print the plan
+```
+
+It calls `codex_task.sh` per stage, waits on the `.done` sentinel (never on a
+process — see below), and refuses to start a stage if the previous one failed,
+exited non-zero, or did not rewrite its named deliverable. It also warns when a
+report carries no evidence tags, when the log has no `PASS` lines or any `FAIL`,
+and if `HEAD` moved (a stage committing, which it was told not to do). Run it
+detached; the whole chain takes hours.
+
+`codex_task.sh` prepends the standing constraints — no camera, no commits, no wave
 file, full §6 suite including `wave56.py` and `trace_rt_t14_selector.py`,
 evidence labelling, gate discipline — so a brief only has to carry the task,
 the verified facts codex should not rediscover, and the dead ends already gated
