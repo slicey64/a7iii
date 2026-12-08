@@ -28,24 +28,33 @@ reads [r5+0x3c] and [r5+0x38] back at 0x63ced5ae/0x63ced5b0 and passes them to
 FUN_63cec28c: those are exactly sgc1_param's live V and H, the two fields
 Wave 56 moved on the camera.
 
-Three of the seven offsets are testable against existing data, and all three
-agree at index 19. Two are uniquely 19 across all 22 sessions:
+FIVE of the seven offsets are testable against existing data, and ALL FIVE agree
+at index 19. Three of them are uniquely 19 across all 22 sessions:
 
+    sgc1_param +0x00 == rt_t10[19]        22/22, matches rows {18,19} -- consistent
     sgc1_param +0x30 == rt_t14[19]        22/22, row 19 the ONLY match (Wave 57)
     sgc1_param +0xa8 == rt_t18[19]        22/22, row 19 the ONLY match (NEW)
+    sgc1_param +0xdc == rt_t1c[19]        22/22, row 19 the ONLY match (NEW)
     sgc1_param +0xf0 == (0x63e1fef8)[19]  22/22, from the IMAGE; rows 18/19/20
-                                          are byte-identical there, so this one
-                                          is consistent with 19, not decisive.
+                                          are byte-identical there -- consistent
 
-The other four are not testable, and this is recorded as a limit, not a pass:
-ctx +0x10 (0x64201608) and ctx +0x1c (0x6460bb60) are zero in av-cam.bin (BSS,
-boot-filled); ctx +0x24 (0x63e4e79c) and ctx +0x28 (0x63e22724) hold live values
-that are constant across all 22 sessions but appear NOWHERE in the image, so
-their live source is runtime-built too. None of the four contradicts anything.
+CORRECTION, and the mistake is worth recording: the first version of this wave
+called ctx +0x10 and ctx +0x1c untestable because they are zero in av-cam.bin
+(BSS, boot-filled). That was wrong -- it only checked the IMAGE. Both tables are
+DUMPED, as mem_rt_t10_0x64201608.bin and mem_rt_t1c_0x6460bb60.bin, at exactly
+the addresses the context object holds. Testing them against the dumps adds a
+THIRD uniquely-row-19 offset (+0xdc). The claim below is correspondingly stronger
+than first written.
+
+Only two offsets remain untestable, and that is recorded as a limit, not a pass:
+ctx +0x24 (0x63e4e79c) and ctx +0x28 (0x63e22724) hold live values constant
+across all 22 sessions but appearing NOWHERE in the image, and neither is a
+dumped range -- so closing them needs two new read-only dump ranges on the next
+camera session. Neither contradicts anything.
 
 What this does and does not establish:
   - [Proven] The function's static output layout matches sgc1_param's layout at
-    three independent offsets, two of them uniquely selecting the same index 19.
+    five independent offsets, three of them uniquely selecting the same index 19.
   - [Inferred, strongly] param_4 IS the SGc staging block, so FUN_63ced432 is
     the producer STAGING_TRACE.md left unidentified.
   - [NOT established] The call edge itself. No resolved caller of FUN_63ced432
@@ -109,10 +118,10 @@ IDX = 19
 
 # out_off, length, ctx_field, live_base, stride, dump_name_or_None
 LAYOUT = [
-    (0x000, 0x30, 0x10, 0x64201608, 0x30, None),
+    (0x000, 0x30, 0x10, 0x64201608, 0x30, "rt_t10"),
     (0x030, 0x78, 0x14, 0x64200000, 0x78, "rt_t14"),
     (0x0A8, 0x34, 0x18, 0x641FECE8, 0x34, "rt_t18"),
-    (0x0DC, 0x12, 0x1C, 0x6460BB60, 0x12, None),
+    (0x0DC, 0x12, 0x1C, 0x6460BB60, 0x12, "rt_t1c"),
     (0x0F0, 0x08, 0x20, 0x63E1FEF8, 0x08, None),
     (0x0FC, 0x34, 0x24, 0x63E4E79C, 0x34, None),
     (0x130, 0x12, 0x28, 0x63E22724, 0x12, None),
@@ -225,11 +234,12 @@ def main():
             gate("out +%#05x selects row %d UNIQUELY" % (out, IDX), True,
                  "row %d is the only one of 47 that matches" % IDX)
 
-    gate("three of the seven offsets are testable", testable == 3,
-         "%d testable; untestable (source not in image): %s"
+    gate("five of the seven offsets are testable", testable == 5,
+         "%d testable; untestable (source neither dumped nor live in image): %s"
          % (testable, ", ".join("+%#05x<-%#x" % (o, b) for o, _, b in untestable)))
-    gate("the four untestable sources are recorded, not counted as passes",
-         len(untestable) == 4)
+    gate("the two untestable sources are recorded, not counted as passes",
+         len(untestable) == 2,
+         "ctx +0x24 (0x63e4e79c) and ctx +0x28 (0x63e22724) need new dump ranges")
 
     print()
     print("-- where the row-19 image actually lives, across every dumped range --")
