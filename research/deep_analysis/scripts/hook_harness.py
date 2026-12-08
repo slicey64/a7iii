@@ -57,6 +57,9 @@ ROW_COUNT = 47
 ROW19 = 19
 GAIN_ROW = 41
 MODE_ID_E19 = 7
+MODE_ID_GET_BOUND = 0x63CED106
+MODE_ID_GET_LIST = 0x63CED10A
+MODE_ID_LOOKUP = 0x63CECFE6
 W27_OFFSET = 0x6C
 SGC_PARAM = 0x64326DC4
 
@@ -78,6 +81,7 @@ LOSS_UNKNOWN = 0xFFFFFFFF
 
 STACK = 0x64A00000
 STACK_SIZE = 0x8000
+MODE_LOOKUP_RETURN = STACK + STACK_SIZE - 0x100
 SP_AT_CALL = STACK + 0x4000
 CALLER_LR = 0x63CED5BD
 R12_SENTINEL = 0xC12C12C1
@@ -273,6 +277,22 @@ def execute_once(
         )
 
 
+def invoke_firmware_leaf(
+    uc: Uc, status: dict[str, object], label: str, entry: int,
+    overrides: dict[int, int],
+) -> int:
+    """Run one real Thumb leaf to a mapped emulator return sentinel."""
+    call_state = dict(overrides)
+    call_state[UC_ARM_REG_LR] = MODE_LOOKUP_RETURN | 1
+    execute_once(
+        uc, status, label,
+        start_pc=entry,
+        resume_pc=MODE_LOOKUP_RETURN,
+        overrides=call_state,
+    )
+    return uc.reg_read(UC_ARM_REG_R0)
+
+
 def run_path(
     firmware: bytes, context: bytes, table: bytes, sgc: bytes,
     shm_fixture: bytes, code_fixture: bytes, blob: bytes, hooked: bool,
@@ -369,6 +389,76 @@ def selftest(fw_path: Path) -> int:
             f"context bound={struct.unpack_from('<I', context, 4)[0]}, row19 mode={struct.unpack_from('<I', row, 0)[0]}, "
             f"w27={sample}, sgc1_param+0x30 matches row19={sgc_row_matches}",
         ))
+
+        getter_bytes = firmware[MODE_ID_GET_BOUND - BASE:MODE_ID_GET_LIST + 4 - BASE]
+        lookup_bytes = firmware[MODE_ID_LOOKUP - BASE:MODE_ID_LOOKUP + 0x1C - BASE]
+        mode_code_ok = (
+            getter_bytes == bytes.fromhex("40 68 70 47 80 68 70 47")
+            and lookup_bytes == bytes.fromhex(
+                "10 b5 00 20 06 e0 52 f8 04 4b a1 42 01 d1 c0 b2 "
+                "10 bd 01 30 98 42 f6 d3 ff 20 10 bd"
+            )
+        )
+        gates.append((
+            "mode-ID getters and bounded linear-search body match the pinned firmware bytes",
+            mode_code_ok,
+            f"getters={getter_bytes.hex(' ')}, lookup={lookup_bytes.hex(' ')}, "
+            f"sha256={FW_SHA256}",
+        ))
+
+        getter_gate_added = lookup_gate_added = False
+        try:
+            lookup_uc, _lookup_writes, _lookup_fixtures, lookup_status = setup_machine(
+                firmware, context, table, sgc, shm_fixture, code_fixture, blob, False
+            )
+            ids_pointer = invoke_firmware_leaf(
+                lookup_uc, lookup_status, "mode-ID-list getter", MODE_ID_GET_LIST,
+                {UC_ARM_REG_R0: CONTEXT},
+            )
+            context_bound = invoke_firmware_leaf(
+                lookup_uc, lookup_status, "mode-ID-bound getter", MODE_ID_GET_BOUND,
+                {UC_ARM_REG_R0: CONTEXT},
+            )
+            expected_ids = struct.unpack_from("<I", context, 8)[0]
+            expected_bound = struct.unpack_from("<I", context, 4)[0]
+            getters_ok = ids_pointer == expected_ids and context_bound == expected_bound == ROW_COUNT
+            gates.append((
+                "real firmware getters read ID-list pointer and bound from the named live context",
+                getters_ok,
+                f"list={ids_pointer:#010x} (context +0x08={expected_ids:#010x}), "
+                f"bound={context_bound} (context +0x04={expected_bound})",
+            ))
+            getter_gate_added = True
+
+            selected_row = invoke_firmware_leaf(
+                lookup_uc, lookup_status, "mode ID 7 row lookup", MODE_ID_LOOKUP,
+                {
+                    UC_ARM_REG_R0: 0,
+                    UC_ARM_REG_R1: MODE_ID_E19,
+                    UC_ARM_REG_R2: ids_pointer,
+                    UC_ARM_REG_R3: context_bound,
+                },
+            )
+            gates.append((
+                "real firmware mode-ID scan maps live-context mode ID 7 to row 19",
+                selected_row == ROW19,
+                f"FUN_63cecfe6 returned {selected_row} using r1={MODE_ID_E19}, "
+                f"r2={ids_pointer:#010x}, r3={context_bound}; no rt_t14 fixture supplied",
+            ))
+            lookup_gate_added = True
+        except (HarnessFailure, UcError, struct.error) as exc:
+            if not getter_gate_added:
+                gates.append((
+                    "real firmware getters read ID-list pointer and bound from the named live context",
+                    False,
+                    str(exc),
+                ))
+            if not lookup_gate_added:
+                gates.append((
+                    "real firmware mode-ID scan maps live-context mode ID 7 to row 19",
+                    False,
+                    f"lookup could not complete: {exc}",
+                ))
 
         previous_code = read_pinned(PRE_CODE_DUMP, PRE_CODE_DUMP_SHA256, "earlier LIRO code")
         previous_shm = read_pinned(PRE_SHM_DUMP, PRE_SHM_DUMP_SHA256, "earlier LIRO SHM")

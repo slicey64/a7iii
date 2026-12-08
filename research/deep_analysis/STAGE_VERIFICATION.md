@@ -263,6 +263,66 @@ the same file afterwards. Both counts were right when written.
 
 ---
 
+## Stage D — `PRODUCER_CALLER_TRACE.md` — VERIFIED; verdict NARROWED, and that is decision-relevant
+
+**Verdict: `NARROWED`, and I confirmed the mechanism byte-for-byte rather than
+taking it on report. The practical upshot is that this link cannot be closed
+statically, so no further static work on it is worth commissioning.**
+
+Stage D found the caller that `Ghidra` could not: `FUN_63ced0d0`, reached via
+slot `+0x24` on the controller. But it is a **10-byte forwarding thunk**, and
+reading it settles the question:
+
+```
+0x63ced0d0  03 68   ldr r3,[r0]         ; vptr
+0x63ced0d2  10 b5   push {r4, lr}       ; sp -= 8
+0x63ced0d4  5c 6a   ldr r4,[r3,#0x24]   ; -> FUN_63ced432
+0x63ced0d6  02 9b   ldr r3,[sp,#8]      ; r3 = the CALLER's 5th argument
+0x63ced0d8  a0 47   blx r4
+0x63ced0da  10 bd   pop {r4, pc}
+```
+
+After the 8-byte push, `[sp,#8]` is the caller's first *stack* argument slot —
+i.e. argument 5. So the thunk discards its own incoming `r3` and substitutes the
+stacked 5th argument as `FUN_63ced432`'s `param_4`, the output block. **The
+staging-buffer pointer therefore originates one frame further out, in a caller
+that is itself only reachable through vtable slot `+0x28`.**
+
+| Claim | Result |
+|---|---|
+| Slot `+0x24` dispatch at `0x63ced0d0`–`0x63ced0d8` | holds, byte-exact |
+| Both controller tables: `+0x24 = 0x63ced433`, `+0x28 = 0x63ced0d1` | holds for `0x646bb138` **and** `0x646bb288` |
+| GOT `0x64758a90 = 0x646bb130`, GOT `0x64755634 = 0x646bb280`, constructors add 8 | holds — vptrs `0x646bb138` / `0x646bb288` |
+| `FUN_63ced0d0` sits at `+0x28` in both tables, so its `r0` is the controller | holds |
+| `param_4` is an unresolved incoming stack argument | **holds — it is argument 5, loaded from `[sp,#8]`** |
+
+**Why this closes the question of further static work.** D's slot `+0x28` census
+found 243 dispatch sites image-wide, and only three in the controller class
+(`0x637b3012`, `0x637b3026`, `0x63ced550`) — all with receiver offset `+0x270`,
+which is the *nested context*, not the controller `this`. I spot-checked
+`0x63ced550`: it is inside `FUN_63ced432` itself (`ldr r3,[r3,#0x28]` at
+`0x63ced54e`, receiver `[r4,#0x270]`), exactly as D reports. So there is **no
+statically resolvable slot-`+0x28` dispatch on the controller**, and the chain
+dead-ends one frame short of the staging buffer.
+
+Combined with Wave 60's dump-side negative — the row image exists in exactly two
+places across 51 ranges in 22 sessions, so the producer's buffer is transient —
+**both routes to this link are now exhausted.** The stage-C camera log is the
+only remaining way to close it. That is worth knowing: it means the answer is not
+"analyse harder", it is "run the camera".
+
+**Stage D also closed the harness gap**, which was the real defect left in stage
+C. `hook_harness.py` previously seeded `r6=19` rather than executing the mode-ID
+lookup. It now runs the real `FUN_63cecfe6` bytes against the live context and
+asserts the mapping from firmware code: *"real firmware mode-ID scan maps
+live-context mode ID 7 to row 19: FUN_63cecfe6 returned 19 using r1=7,
+r2=0x63e20978, r3=47; no rt_t14 fixture supplied."* Verified by running it here.
+
+Gates after D: `trace_rt_t14_selector` 59 → **62**, `hook_harness` 15 → **18**,
+`wave60` **34**. All PASS.
+
+---
+
 ## Standing conclusion
 
 The hook route now has a **named 4-byte target** (`0x646bb260`), a **built and

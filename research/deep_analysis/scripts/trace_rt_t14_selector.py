@@ -85,6 +85,10 @@ ACC_SLOT = 6
 # constructor loads 0x646bb130 from GOT slot 0x64758a90 and stores +8.
 CTRL_VTABLE = 0x646bb138
 CTRL_VTABLE_GOT = 0x64758a90
+CTRL_VTABLE_BASE = 0x646bb130
+CTRL_BASE_VTABLE = 0x646bb288
+CTRL_BASE_VTABLE_BASE = 0x646bb280
+CTRL_BASE_VTABLE_GOT = 0x64755634
 # bionz-x's "Context 0x641fec38" is this object: it records that +0x18 holds the
 # rt_t18 base, and our slot-7 sibling reads [r0,#0x18] and strides by 0x34,
 # which is rt_t18's row size. So +0x14 should hold rt_t14's base.
@@ -939,6 +943,67 @@ def g59(img):
                     for va, code in calls.items())
             and img.fw[0x6394F44C - img.base:0x6394F450 - img.base]
             == bytes.fromhex("95 f7 e2 f9"))  # f350 calls writer once per invocation
+
+
+@gate("R15 positive: exhaustive anchored slot +0x24 census isolates the controller-this dispatch")
+def g60(img):
+    # The positive control is a real CFG-anchored site, not a byte-shape
+    # match: FUN_63ced0d0 receives the controller as r0, and the function is
+    # present in both candidate vtables at +0x28. Its slot +0x24 therefore
+    # dispatches on that controller receiver. The second class-associated
+    # site is FUN_63ced432's nested receiver at this+0x270 (the live context).
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import vdispatch
+    _, byva = vdispatch._funcs()
+    rows = vdispatch.scan(img.fw, vdispatch.md_thumb(), byva, 0x10000)
+    slot24 = [r for r in rows if r["slot_off"] == 0x24]
+    tables = {"0x646bb138", "0x646bb288"}
+    class_rows = [r for r in slot24 if tables.intersection(
+        byva[r["function"]].get("table_vas") or [])]
+    got = sorted((r["function"], r["site"], r["sub_off"], r["object_origin"])
+                 for r in class_rows)
+    want = [
+        (0x63CED0D0, 0x63CED0D8, 0x0, "r0@entry"),
+        (0x63CED432, 0x63CED538, 0x270, "r0@entry"),
+    ]
+    slot28 = [r for r in rows if r["slot_off"] == 0x28]
+    controller_slot28 = [
+        r for r in slot28
+        if any("ImagerCtrl" in c for c in (byva[r["function"]].get("class_hints") or []))
+    ]
+    got28 = sorted((r["function"], r["site"], r["sub_off"]) for r in controller_slot28)
+    want28 = [
+        (0x637B2FB0, 0x637B3012, 0x270),
+        (0x637B2FB0, 0x637B3026, 0x270),
+        (0x63CED432, 0x63CED550, 0x270),
+    ]
+    return len(slot24) == 398 and got == want and len(slot28) == 243 and got28 == want28
+
+
+@gate("both controller vtables name the wrapper at +0x28 and producer at +0x24; GOT bases resolve via gotxref")
+def g61(img):
+    return (
+        img.u32(CTRL_VTABLE_GOT) == CTRL_VTABLE_BASE
+        and img.u32(CTRL_BASE_VTABLE_GOT) == CTRL_BASE_VTABLE_BASE
+        and img.u32(CTRL_VTABLE + 0x24) == 0x63CED433
+        and img.u32(CTRL_BASE_VTABLE + 0x24) == 0x63CED433
+        and img.u32(CTRL_VTABLE + 0x28) == 0x63CED0D1
+        and img.u32(CTRL_BASE_VTABLE + 0x28) == 0x63CED0D1
+        and img.u16(0x637B234C) == 0x3308
+        and img.u16(0x637B234E) == 0x6003
+    )
+
+
+@gate("the slot +0x28 wrapper forwards its incoming stack argument as producer r3")
+def g62(img):
+    # push {r4,lr} moves the first incoming stack argument to [sp,#8];
+    # ldr r3,[sp,#8] then passes it unchanged in r3 to BLX r4.
+    return (img.fw[0x63CED0D0 - img.base:0x63CED0DC - img.base]
+            == bytes.fromhex("03 68 10 b5 5c 6a 02 9b a0 47 10 bd")
+            and img.u32(CTRL_VTABLE + 0x28) == 0x63CED0D1
+            and img.u32(CTRL_BASE_VTABLE + 0x28) == 0x63CED0D1)
 
 
 def cmd_selftest(img, args):
