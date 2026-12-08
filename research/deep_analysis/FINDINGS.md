@@ -6854,3 +6854,52 @@ off-by-one in our model of the block, not a dissociation in the firmware.
 nothing else. After the 4K 24p -> HD 120p -> 4K 24p cycle, `sgc1_param +0x9c`
 must read **1362**. If it reads 1154, the image is not refreshed by a mode
 change and this model is wrong. Gated in `scripts/wave57.py` (17 gates).
+
+### Wave 58 (2026-12-08): **the object at `0x641fec38` is the master index of the sensor timing system**
+
+One 176-byte read on the camera (`--context`, session
+`M3K2_20261208T025348Z_context`) settled every open question about the row
+accessor's object at once. Until now the accessor `FUN_637b4920`
+(`ldr r3,[r0,#4]`; `cmp r1,r3`; `ldr r3,[r0,#0x14]`; `movs r0,#0x78`;
+`mla r0,r0,r1,r3`) was proven to be a `0x78`-stride, bound-checked row reader
+that is vtable-dispatched — the words at `0x646bb260` and `0x646bb3b0` both hold
+`0x637b4921` — but the runtime object it reads from had never been in a dumped
+range. A whole-dump search for the word `0x64200000` had returned **zero** hits
+for want of coverage, not for want of truth.
+
+The `--context` read covered `[0x641fec38, 0x641fece8)` and resolved it. **Four
+predictions made before the camera was touched all held, from the raw bytes:**
+
+| field | value | meaning |
+|---|---|---|
+| `+0x00` | `0x646bb248` | **vtable A** — slot 6 (`+0x18`) is `0x646bb260` = `0x637b4921`, the `rt_t14` accessor |
+| `+0x04` | `0x0000002f` | the row **bound, 47** |
+| `+0x14` | `0x64200000` | **`rt_t14`** base (ours, Wave 56/57) |
+| `+0x18` | `0x641fece8` | `rt_t18` base (bionz-x's recorded value) |
+| `+0x40` | `0x641ff674` | `rt_t40` base |
+
+Verified against `av-cam.bin`: the object sits in the loaded image region but
+its `0x641fec38` bytes are **all zero in the image** — it is BSS the boot
+installer fills, which is why a table/object write here does not survive a
+restart (consistent with Wave 55's two persistence classes). Vtable A
+(`0x646bb248`) is in-image and holds twelve in-image Thumb pointers; slot 6 is
+the accessor.
+
+**The object is the index of the whole table family.** Besides the three built
+runtime tables (`rt_t10`/`t14`/`t18`/`t40`/`t1c` at `+0x10`/`+0x14`/`+0x18`/
+`+0x40`/`+0x1c`) it holds the **source tables** the installer builds `rt_t14`
+from: `+0x38 = 0x63e20f58` (timing source, stride `0x18`) and
+`+0x34 = 0x63e21840` (geometry source, stride `0x4c`) — the two addresses the
+mode-descriptor notes already named. Four independent `base + 47*stride ==
+stored_limit` arithmetic checks hold (ID list stride 4, timing source `0x18`,
+geometry source `0x4c`, `table_0x20` stride 8), and `rt_t14` ends exactly where
+the stride-`0x30` table at `0x64201608` begins. It also independently confirms
+bionz-x's "Clock C" (`+0x24 = 0x63e4e79c`) and "Descriptor D"
+(`+0x28 = 0x63e22724`).
+
+**The hook question is now concrete, not inferred.** The object dispatches
+through vtable A, so the single 4-byte word at `0x646bb260` is the `rt_t14` row
+accessor it actually calls. That is a far smaller and safer redirect surface
+than a code trampoline. What is still *not* shown is that a call reaches this
+slot on the sensor-drive path specifically — the structure is confirmed; a live
+call through it is not. Gated in `scripts/wave58.py` (18 gates).
