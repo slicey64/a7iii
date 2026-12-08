@@ -41,12 +41,28 @@ through `..0259..`). Two findings came back, both gated and in `FINDINGS.md`:
 1. ~~Stability re-dump~~ **DONE** (`031804Z`/`031830Z`, across a restart; Wave 59):
    the window stays free poison, not byte-stable — write-then-read-back-verify.
    **Step 0 is now fully closed.**
-2. **Tie the vtable slot to the sensor path (codex, static).** Does any call
-   that configures the sensor drive dispatch through vtable A slot 6
-   (`0x646bb260`)? That would turn Wave 58's confirmed *structure* into a
-   confirmed *consumer* and justify a logging hook (HOOK_PLAN Step 2). This is
-   disassembly — brief codex per §7a.
-3. The e19 reversal in §0b below is still a valid parallel diagnostic if
+2. ~~Tie the vtable slot to the sensor path (codex, static)~~ **DONE — and it is
+   the wrong consumer.** Codex traced it, Claude verified every fact against
+   `av-cam.bin` (`VTABLE_SLOT_TRACE.md`, +gates 47–50 in
+   `trace_rt_t14_selector.py`). The slot-6 dispatch through `0x646bb260` is
+   **real** (`FUN_637b5268`, three `blx [vptr+0x18]` on the `0x641fec38` object,
+   verified), but the only code statically shown to take it is the IMX410
+   **gain/geometry helper**, which reads rows **41/44/29** by mode-ID, never
+   e19's **row 19**. The mode setter (`0x637b418c`) and mode-apply (`0x637b3a2c`)
+   dispatch other slots (`+0xf4`/`+0x1c`/`+0x14`), not slot 6. Two caveats stand:
+   the negative is bounded (anchored call graph), and the slot word is **image
+   data, not BSS** — a boot rebuild restores it, so runtime writability and
+   persistence are unestablished. **So redirecting `0x646bb260` hooks gain reads,
+   not the timing row.** It is not the drive hook.
+3. **Next (open).** The hook route now needs a *different* redirect point — one
+   on the path that actually reads e19's row for the drive. Candidates to brief
+   codex on: (a) who direct-calls the accessor `FUN_637b4920` with index 19 (not
+   via the gain helper's selector); (b) the `sgc1_param +0x30` copy-call site
+   `0x638e482e` (Wave 57's proven row-19 image, and the one trampoline window
+   that survived HOOK_POINTS); (c) a logging hook (HOOK_PLAN Step 2) to observe
+   the drive's actual row read at frame time — the only thing that settles a
+   bounded static negative. Decide (a)/(b)/(c) before the next codex brief.
+4. The e19 reversal in §0b below is still a valid parallel diagnostic if
    the operator prefers to keep probing the timing row; it is independent of the
    hook route.
 

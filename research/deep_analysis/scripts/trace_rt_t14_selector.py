@@ -654,6 +654,17 @@ def g45(img):
     return span == 0xB0 and max(0x04, 0x10, 0x14, 0x18, 0x1C, 0x20, 0x40, 0x44) < span
 
 
+def _vdispatch_rows(img, function):
+    """Use the maintained dataflow scanner for one anchored function."""
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import vdispatch
+    rows, byva = vdispatch._funcs()
+    f = byva[function]
+    return vdispatch.scan_function(img.fw, vdispatch.md_thumb(), f, set(byva))
+
+
 @gate("the context object 0x641fec38 is BSS, so it is populated at runtime")
 def g41(img):
     return all(img.u32(CONTEXT + 4 * i) == 0 for i in range(16))
@@ -664,6 +675,43 @@ def g42(img):
     # rt_t18's dump range starts at 0x641fece8; the context sits 0xb0 under it,
     # so one 0xb0 range closes the gap and tests CONTEXT+0x14 == RT_T14.
     return 0x641FECE8 - CONTEXT == 0xB0 and CTX_RT_T14_OFF == 0x14
+
+
+@gate("gain-geometry helper dispatches through context slot +0x18 three times")
+def g47(img):
+    rows = _vdispatch_rows(img, 0x637B5268)
+    got = sorted((r["site"], r["slot_off"], r["sub_off"], r["object_origin"])
+                 for r in rows if r["slot_off"] == 0x18)
+    want = [(0x637B52EC, 0x18, 0x270, "r0@entry"),
+            (0x637B52FC, 0x18, 0x270, "r0@entry"),
+            (0x637B530C, 0x18, 0x270, "r0@entry")]
+    return got == want
+
+
+@gate("mode-apply dispatches context slots +0x1c/+0x14, not rt_t14 slot +0x18")
+def g48(img):
+    rows = _vdispatch_rows(img, 0x637B3A2C)
+    got = sorted((r["site"], r["slot_off"], r["sub_off"])
+                 for r in rows)
+    want = [(0x637B3A8C, 0x1C, 0x270),
+            (0x637B3AB8, 0x1C, 0x270),
+            (0x637B3AD0, 0x1C, 0x270),
+            (0x637B3B24, 0x14, 0x270)]
+    return got == want and all(r["slot_off"] != 0x18 for r in rows)
+
+
+@gate("mode setter dispatches +0xf4; its observed body has no rt_t14 slot +0x18")
+def g49(img):
+    rows = _vdispatch_rows(img, 0x637B418C)
+    return (len(rows) == 1 and rows[0]["site"] == 0x637B41E2
+            and rows[0]["slot_off"] == 0xF4 and rows[0]["sub_off"] == 0)
+
+
+@gate("the gain helper's selector IDs map to rows 30/29/41/44, not e19 row 19")
+def g50(img):
+    rows = {img.u32(ID_LIST + 4 * i): i for i in range(N_ENTRIES)}
+    return (rows.get(7) == 19 and rows.get(11) == 30 and rows.get(15) == 29
+            and rows.get(172) == 41 and rows.get(175) == 44)
 
 
 def cmd_selftest(img, args):
