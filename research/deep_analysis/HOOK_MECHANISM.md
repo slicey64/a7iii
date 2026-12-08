@@ -93,3 +93,81 @@ it.
 
 The operator has one camera. **Nothing in this direction gets built or run
 without the operator deciding to.** The next step is analysis only.
+
+---
+
+## Addendum (Claude): verifying codex's hook-point report
+
+Codex's `HOOK_POINTS.md` landed. Its three load-bearing new claims were checked
+against `av-cam.bin` here, not relayed. All three hold.
+
+### `FUN_637b4920` is a `0x78`-stride row accessor, and it is vtable-dispatched
+
+Decoded independently:
+
+```
+0x637b4920  ldr  r3,[r0,#4]     bound
+0x637b4922  cmp  r1,r3          index vs bound
+0x637b4924  bcs  0x637b4932     out of range -> fallback
+0x637b4926  cbnz r2,0x637b4938  third arg set -> fallback
+0x637b4928  ldr  r3,[r0,#0x14]  TABLE BASE, from the object
+0x637b492a  movs r0,#0x78       STRIDE, inline
+0x637b492c  mla  r0,r0,r1,r3    base + 0x78 * index
+0x637b4930  bx   lr
+```
+
+`0x78` is `rt_t14`'s stride, written as an immediate in the code. Both fallback
+paths resolve, by their `ldr [pc]` + `add pc` pairs, to the **same** address
+`0x63e22e88`, and that record is **30 zero words** — a safe empty-row return of
+the same shape. Codex's two vtable entries are real: `0x646bb260` and
+`0x646bb3b0` both contain `0x637b4921`.
+
+One point codex did not make, which strengthens its lead: the accessor sits
+`0x1b60` (7,008 bytes) from the `rt_t14` installer at `0x637b2dc0` — the same
+code region as the function that builds the table.
+
+So the answer to "is anything on this path vtable-dispatched" is **yes, this
+accessor is** — more positive than codex's own summary. Codex is still right
+that it is not *proven* to serve the sensor path, because a `0x78`-stride table
+need not be `rt_t14` and `rt_t14` may have several consumers.
+
+### The test that would settle it, and why it came back empty
+
+If the accessor serves `rt_t14`, some runtime object holds `0x64200000` at
+`+0x14` and a bound at `+0x4`. I searched **every** `mem_*.bin` in all dump
+folders for the word `0x64200000`:
+
+```
+total occurrences of 0x64200000 in all dumps: 0
+```
+
+Inconclusive for want of coverage, not for want of truth — the object simply is
+not in a range we dump. In the image the only occurrence of `0x64200000` is the
+GOT slot `0x64758200`, so the object's `+0x14` is filled at runtime from there.
+
+This is the **second** independent reason to widen the dump ranges, after the
+LIRO tail. Step 0 of `HOOK_PLAN.md` should now also hunt the accessor's object:
+a dump that contains a word equal to `0x64200000` with 47 nearby would tie the
+accessor to `rt_t14` and turn the two vtable slots into a confirmed hook point —
+and a vtable slot is a far smaller surface than a trampoline.
+
+### The constraint codex found that matters most
+
+The LIRO tail at `0x64864000` is `0x10af6e0` from the accessor, **beyond Thumb
+`B.W`'s ±`0x1000000` range** (verified). A plain wide branch cannot reach
+injected code from there, so any trampoline would need an indirect jump
+(`ldr pc,[pc,#imm]` plus a literal) rather than a direct branch. That is routine
+but it costs more displaced bytes, which makes the vtable route more attractive
+still.
+
+### What Wave 57 does to this
+
+Wave 57 landed while codex was running and takes pressure off its hardest
+question. We now know the whole e19 row, `w27` included, is copied verbatim to
+`sgc1_param +0x30`, so "does `w27` reach the drive block" no longer needs a
+logging hook. Codex's §3 is right that logging the bulk copy would observe a
+prepared source block rather than prove it came from `w27` — but Wave 57 proves
+the provenance by byte-identity across 21 dumps and 47 candidate rows instead.
+
+What a hook is still wanted for is the harder pair: surviving the installer's
+boot rebuild, and not needing a mode cycle to latch.
