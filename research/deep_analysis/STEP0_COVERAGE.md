@@ -4,6 +4,8 @@
 
 **[Inferred] Binding pipeline:** Claude owns experiment design, evidence judgement, and verification. Codex owns disassembly/decompilation, helper C, builds, hash pins, and simulator branches; this note records the implementation. The operator runs the camera. This follows `HANDOFF.md` §7a.
 
+> **[Inferred] Update notice:** the final update below supersedes the first-pass tail ranges, pins, direct command examples, and the earlier statement that the selector object had not been found. Use the updated wrapper commands and ranges there.
+
 **[Proven-from-firmware]** The camera image’s stated upper boundary is `0x6475e578`; the proposed LIRO tail starts at `0x6481b300`, above that image. The current dump ceiling is `0x64745e40`, so this tail has not been captured. Evidence: the verified address facts in the Step 0 brief; the firmware image mapping checked by `trace_rt_t14_selector.py selftest`; the existing dump ranges in `helper/m3og.c`.
 
 **[Proven-from-firmware]** `rt_t14` is at `0x64200000`, has 47 rows of `0x78`, and row 19 matches `sgc1_param + 0x30` across the 21 dumps checked by Wave 57. `FUN_637b4920` returns `[r0+0x14] + 0x78*r1` and checks the index against `[r0+4]`; words at `0x646bb260` and `0x646bb3b0` hold `0x637b4921`. The object holding that base pointer has not been located. Evidence: the verified Step 0 facts; `wave57.py selftest`; `trace_rt_t14_selector.py selftest`.
@@ -108,3 +110,116 @@ Evidence: `helper/build_m3og.sh` build/hash loop; `m3og.py`, `STEPS`; `sha256sum
 | `trace_rt_t14_selector.py selftest` | `[Inferred]` PASS — 42 passed, 0 failed |
 
 **[Inferred]** No WaveNN file, FINDINGS section, or separate gate was added. The five new steps use `m3og.py`’s existing generic per-step selftest path. `git diff --check` also passed.
+
+## Update — cap-safe ranges, wrapper steps, and selector context (2026-12-07)
+
+**[Inferred] Binding pipeline:** Claude owns experiment design, evidence judgement, and verification. Codex owns firmware disassembly/decompilation, helper C, builds, hash pins, and simulator implementation. The operator runs the camera. This update records Codex's implementation and command results; it does not make a camera finding.
+
+### 1. Split tail reads and exact coverage
+
+**[Inferred]** `RESULT_CAP` is 921,600 bytes. The original canned results were 670,573 bytes for `tail_pre` (72.8%, 251,027 bytes below the cap) and 915,593 bytes for `tail_post` (99.35%, 6,007 bytes below). The two ranges are now split into balanced, independently salvageable chunks. No canned range result exceeds 60% of the cap. Evidence: `helper/m3og.c`, `RESULT_CAP` and levels 78–85; `m3og.py`, `canned_result`; byte counts below.
+
+| Step / level | VA interval, half-open | Size | PA start | Extracted range name | Canned result | Build size | SHA-256 pin |
+|---|---:|---:|---:|---|---:|---:|---|
+| `tail_pre` / 78 `[Inferred]` | `[0x6481b300, 0x6483d980)` | `0x22680` (140,928) | `0x0481b300` | `liro_tail_pre_a` | 335,871 (36.4%) | 7,936 | `81cb5e101d3e987c71718965d0598658b2ce3f9ecfc71bfa04d3e97e5c2bb52d` |
+| `tail_pre_2` / 83 `[Inferred]` | `[0x6483d980, 0x64860000)` | `0x22680` (140,928) | `0x0483d980` | `liro_tail_pre_b` | 335,873 (36.4%) | 7,936 | `ded44a1ecb0fbce912fdf11c183aeeeaed6d786af3d071682d47c97ab2556527` |
+| `liro_shm` / 79 `[Inferred]` | `[0x64860000, 0x64864000)` | `0x4000` (16,384) | `0x04860000` | `liro_shm` | 40,072 (4.3%) | 7,916 | `bcec4540fb312a686ee92f09b0e296fe02c4b6eb5c9a897a7c1f5c4aab7249ff` |
+| `liro_code` / 80 `[Inferred]` | `[0x64864000, 0x64868000)` | `0x4000` (16,384) | `0x04864000` | `liro_code` | 40,074 (4.3%) | 7,916 | `9fd4f9cdde959763599d14515eb99ed0691cba5ff06984156801d90e13858330` |
+| `tail_post` / 81 `[Inferred]` | `[0x64868000, 0x64897000)` | `0x2f000` (192,512) | `0x04868000` | `liro_tail_post_a` | 458,385 (49.7%) | 7,936 | `420434165de0957788978465a356134c8a321599d5391196db572aef88230835` |
+| `tail_post_2` / 84 `[Inferred]` | `[0x64897000, 0x648c5ffd)` | `0x2effd` (192,509) | `0x04897000` | `liro_tail_post_b` | 458,381 (49.7%) | 7,972 | `4a6c9dadba99506a26b9c708ae6a201f9945f820a8d4eb744dbdda73ceb63948` |
+
+**[Inferred]** The six intervals have no gaps or overlaps: they cover exactly `[0x6481b300, 0x648c5ffd)`, i.e. the requested inclusive bytes `0x6481b300` through `0x648c5ffc`, totaling `0xaacfd` (699,645 bytes). Evidence: the constants in `dump_coverage_range()` and the interval/length arithmetic in this table.
+
+**[Inferred]** I measured the largest combined log/listing/verdict portion in the saved full-dump result files: `M3K2_20261207T180905Z_dump/m3og_result.txt` has 134,778 bytes across `klog` (131,583), camera log (`camlog`, 2,983), `/tmp_network` directory listing (83), and `VERDICT`/`GUARD`/`DFELOG` lines (129). This is the largest observed sample, not a bound on every future full dump. The range-level C branch does not call `dump_dir`, `dump_log`, `dump_camlogs`, or the regular `verdict()` path; the simulator's canned range result includes a read-only verdict line that this C branch does not emit. I nevertheless add the measured 134,778 bytes as a conservative overhead: the largest post-tail result would be 593,163 bytes (64.4% of the cap), leaving 328,437 bytes; the largest pre-tail result would be 470,651 bytes (51.1%), leaving 450,949 bytes. Evidence: the named saved result file; `m3og.c`, `LEVEL == 1` dump sections and `READ_ONLY_RANGE_LEVEL` branch; `m3og.py`, canned lengths.
+
+**[Inferred]** The affected existing range libraries were rebuilt and re-pinned. The added `tail_pre_2`, `tail_post_2`, and `context` libraries are also built and pinned. Their sizes and hashes are in the table and `m3og.py`'s `STEPS`; every upload remains below the 65,520-byte packet limit. The general sweep template remains pinned at 8,972 bytes, SHA-256 `279cbfec63cc188dd82641abe62aaf6070836f499737a03e872a2ef6bcc854d9`.
+
+### 2. Wrapper flags
+
+**[Inferred]** `linux/vtotal_bias_stage2.sh` now exposes the read-only steps, and each flag runs the existing Wave 40, Wave 45, and partial-answer `verify()` checks before dispatch. `-dry` variants use `m3og.py --dry-run`; the non-dry variants request the read-only camera step. `--sweep` forwards the remaining `--start`, `--size`, and `--needle` arguments. The wrapper's `--help` output documents these flags.
+
+| Wrapper flag | Helper step | Action |
+|---|---|---|
+| `--tail-pre` / `--tail-pre-dry` | `tail_pre` | `[Inferred]` first pre-tail half |
+| `--tail-pre-2` / `--tail-pre-2-dry` | `tail_pre_2` | `[Inferred]` second pre-tail half |
+| `--liro-shm` / `--liro-shm-dry` | `liro_shm` | `[Inferred]` SHM range |
+| `--liro-code` / `--liro-code-dry` | `liro_code` | `[Inferred]` code range |
+| `--tail-post` / `--tail-post-dry` | `tail_post` | `[Inferred]` first post-tail half |
+| `--tail-post-2` / `--tail-post-2-dry` | `tail_post_2` | `[Inferred]` second post-tail half |
+| `--context` / `--context-dry` | `context` | `[Inferred]` 176-byte selector object |
+| `--sweep` / `--sweep-dry` | `sweep` | `[Inferred]` caller-parameterized sweep; pass `--start`, `--size`, `--needle` |
+
+### 3. Selector context read
+
+**[Proven-from-firmware]** The selector context range is `[0x641fec38, 0x641fece8)`, 176 bytes, physical start `0x041fec38`, immediately below the existing `rt_t18` range at `0x641fece8`. It contains the bound at `+0x04` and all five table-base fields at `+0x10`, `+0x14`, `+0x18`, `+0x1c`, and `+0x20`. Evidence: `trace_rt_t14_selector.py selftest` (46 passed in this checkout), selector accessor/vtable trace, and the existing `rt_t18` range start.
+
+**[Inferred]** Level 85 (`context`) reads the 176 bytes into one buffer, emits that buffer as a named range `selector_context`, decodes the bound and five bases from those same bytes, and prints each field through `m3og.py` on the operator's terminal. The predictions printed are `+0x14 should hold 0x64200000` and `+0x18 should hold 0x641fece8`; each line also prints the observed value and `MATCH`/`MISMATCH`. This is a prediction only until the operator runs the read; the zero-filled simulator is not a camera result. Evidence: `helper/m3og.c`, level 85; `m3og.py`, `parse_result` and `say_result`; context dry-run simulation.
+
+**[Inferred]** The general sweep remains available for later searches. It is no longer needed to locate this particular object or answer these two base-pointer predictions. Evidence: the fixed named context range and the parameterized sweep step.
+
+### 4. End-to-end dry run and diff behavior
+
+**[Inferred]** The complete wrapper dry-run sequence was executed; all eight commands below exited 0. Each run printed Wave 40 `SELFTEST PASS` (47/47), Wave 45 `SELFTEST PASS` (25/25), partial-answer `SELFTEST PASS` (13/13), a `Kit 2, step ... --dry-run` header, one pinned `SET_FILE2` packet, unmount, and `STOP_SENSER`. These were simulated transport runs; none used `--go` or contacted the camera.
+
+```sh
+./linux/vtotal_bias_stage2.sh --tail-pre-dry
+./linux/vtotal_bias_stage2.sh --tail-pre-2-dry
+./linux/vtotal_bias_stage2.sh --liro-shm-dry
+./linux/vtotal_bias_stage2.sh --liro-code-dry
+./linux/vtotal_bias_stage2.sh --tail-post-dry
+./linux/vtotal_bias_stage2.sh --tail-post-2-dry
+./linux/vtotal_bias_stage2.sh --context-dry
+./linux/vtotal_bias_stage2.sh --sweep-dry --start 0x64000000 --size 0x00400000 --needle 0x64200000
+```
+
+**[Inferred]** The dry-run `SET_FILE2` packets carried these helper sizes and hashes; the wrapper then showed its simulated cleanup (result/library deletion, work-area unmount, stop request):
+
+| Step | Upload bytes | SHA-256 |
+|---|---:|---|
+| `tail_pre` | 7,936 | `81cb5e101d3e987c71718965d0598658b2ce3f9ecfc71bfa04d3e97e5c2bb52d` |
+| `tail_pre_2` | 7,936 | `ded44a1ecb0fbce912fdf11c183aeeeaed6d786af3d071682d47c97ab2556527` |
+| `liro_shm` | 7,916 | `bcec4540fb312a686ee92f09b0e296fe02c4b6eb5c9a897a7c1f5c4aab7249ff` |
+| `liro_code` | 7,916 | `9fd4f9cdde959763599d14515eb99ed0691cba5ff06984156801d90e13858330` |
+| `tail_post` | 7,936 | `420434165de0957788978465a356134c8a321599d5391196db572aef88230835` |
+| `tail_post_2` | 7,972 | `4a6c9dadba99506a26b9c708ae6a201f9945f820a8d4eb744dbdda73ceb63948` |
+| `context` | 8,868 | `692b97595d450c9a755044fad1c0edf060362abc2b6a18d5396db4fa4c916381` |
+| `sweep` | 8,972 | `279cbfec63cc188dd82641abe62aaf6070836f499737a03e872a2ef6bcc854d9` |
+
+**[Inferred]** `diff_dump.py`'s `VOLATILE` list was not changed. These LIRO tail and context ranges are the bytes this session is meant to compare; classing them volatile would suppress the changes being sought. No repeated camera captures exist yet to show that any of them vary on their own. Evidence: `linux/diff_dump.py`, `VOLATILE`; the read-only range definitions.
+
+**[Inferred]** `extract_result.py --selftest` passed 6/6 and `diff_dump.py --selftest` passed. As a separate temporary check, I extracted the seven new named range results from canned outputs into `/tmp`; `extract_result` wrote all seven without skips and `diff_dump.compare` loaded all seven with zero differences for identical synthetic sessions. No tool changes were needed. Evidence: command output; `extract_result.py`, `ranges`/`extract`; `diff_dump.py`, `compare`.
+
+### Gate results
+
+**[Inferred]** The handoff §6 suite, newest gates, selector trace, and requested GOT/vdispatch checks were run. `wave40` and `wave45` first reported that `FW` was unset when invoked directly; rerunning with the §6 firmware path passed. The wrapper dry runs also passed their own checks.
+
+| Command | Result |
+|---|---|
+| `wave40.py selftest` | `[Inferred]` PASS — 47 passed, 0 failed |
+| `wave45.py selftest` | `[Inferred]` PASS — 25 passed, 0 failed |
+| `wave47.py selftest` | `[Inferred]` PASS — 16 passed, 0 failed |
+| `wave48.py selftest` | `[Inferred]` PASS — 23 passed, 0 failed |
+| `wave49.py selftest` | `[Inferred]` FAIL — 33 passed, 1 failed; see note below |
+| `wave50.py selftest` | `[Inferred]` PASS — 32 passed, 0 failed |
+| `wave51.py selftest` | `[Inferred]` PASS — 22 passed, 0 failed |
+| `wave52.py selftest` | `[Inferred]` PASS — 29 passed, 0 failed |
+| `wave53.py selftest` | `[Inferred]` PASS — 15 passed, 0 failed |
+| `wave54.py selftest` | `[Inferred]` FAIL — 34 passed, 1 failed; see note below |
+| `wave55.py selftest` | `[Inferred]` PASS — 21 passed, 0 failed |
+| `wave56.py selftest` | `[Inferred]` PASS — 35 passed, 0 failed |
+| `wave57.py selftest` | `[Inferred]` PASS — 17 passed, 0 failed |
+| `linux/rt_table.py --selftest` | `[Inferred]` PASS — 37/37 gates |
+| `linux/diff_dump.py --selftest` | `[Inferred]` PASS |
+| `linux/extract_result.py --selftest` | `[Inferred]` PASS — 6/6 gates |
+| `m3og.py --selftest` | `[Inferred]` PASS — 0 failed; canned helper results |
+| `trace_rt_t14_selector.py selftest` | `[Inferred]` PASS — 46 passed, 0 failed |
+| `gotxref.py selftest` | `[Inferred]` PASS — 6 checks |
+| `vdispatch.py selftest` | `[Inferred]` PASS — 8 checks |
+
+**[Inferred]** The only red gates are `wave49` and `wave54`; in both, the sole failure says “no committed library is modified in the working tree” and names `libJit_m3og_tail_pre.so` and `libJit_m3og_tail_post.so`. Their changed hashes are required for the corrected smaller ranges. I left both gates unchanged. Evidence: each selftest's failure output and the rebuilt helper hashes above.
+
+### Limits and worktree
+
+**[Inferred]** This work cannot show what the camera actually stores in the new ranges, whether those RAM bytes change between sessions, or whether the two context predictions hold at runtime. It establishes the read-only code, its pins, host parsing, and simulated command flow only. The operator must run the camera session; Claude judges the resulting evidence.
+
+**[Inferred]** No camera, service mode, USB, `sudo`, firmware write, `--go`, or commit was used. No wave file, FINDINGS section, or dedicated gate was added. `git diff --check` passed. The generated `tail_pre` and `tail_post` helper binaries are modified tracked files, and the three new helper binaries are untracked build outputs, all intentionally retained with their pins.

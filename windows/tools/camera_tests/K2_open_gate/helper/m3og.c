@@ -118,10 +118,10 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 82)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63, 64 to 69 or 70 to 82"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 85)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63, 64 to 69 or 70 to 85"
 #endif
-#define READ_ONLY_RANGE_LEVEL (LEVEL >= 78 && LEVEL <= 82)
+#define READ_ONLY_RANGE_LEVEL (LEVEL >= 78 && LEVEL <= 85)
 #define READ_ONLY_LEVEL (LEVEL == 1 || READ_ONLY_RANGE_LEVEL)
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
@@ -680,18 +680,62 @@ static void __attribute__((unused)) dump_range(const char *name, u32 va, u32 len
     ps("== end\n");
 }
 
-#if LEVEL == 78 || LEVEL == 79 || LEVEL == 80 || LEVEL == 81
+#if LEVEL == 78 || LEVEL == 79 || LEVEL == 80 || LEVEL == 81 || LEVEL == 83 || LEVEL == 84
 static void dump_coverage_range(void)
 {
 #if LEVEL == 78
-    dump_range("liro_tail_pre", 0x6481b300u, 0x44d00u);
+    dump_range("liro_tail_pre_a", 0x6481b300u, 0x22680u);
 #elif LEVEL == 79
     dump_range("liro_shm", 0x64860000u, 0x4000u);
 #elif LEVEL == 80
     dump_range("liro_code", 0x64864000u, 0x4000u);
-#else
-    dump_range("liro_tail_post", 0x64868000u, 0x5dffdu);
+#elif LEVEL == 81
+    dump_range("liro_tail_post_a", 0x64868000u, 0x2f000u);
+#elif LEVEL == 83
+    dump_range("liro_tail_pre_b", 0x6483d980u, 0x22680u);
+#else /* LEVEL == 84 */
+    dump_range("liro_tail_post_b", 0x64897000u, 0x2effdu);
 #endif
+}
+#endif
+
+#if LEVEL == 85
+static u32 context_le32(const u8 *p)
+{
+    return p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
+
+static void dump_selector_context(void)
+{
+    enum { CONTEXT_LEN = 0xb0 };
+    static const u32 offsets[5] = {0x10, 0x14, 0x18, 0x1c, 0x20};
+    static const u32 strides[5] = {0x30, 0x78, 0x34, 0x12, 0x08};
+    static const char *const names[5] = {"table_0x10", "rt_t14", "rt_t18_rt_t40", "table_0x1c", "table_0x20"};
+    u8 data[CONTEXT_LEN];
+    const u32 va = 0x641fec38u;
+
+    if (!mem_rd(va - PHYS_DELTA, data, sizeof data)) {
+        ps("== mem selector_context va "); px(va); ps(" phys "); px(va - PHYS_DELTA);
+        ps(" len "); px(CONTEXT_LEN); ps("\n!! read failed\n== end\n");
+        return;
+    }
+    ps("== mem selector_context va "); px(va); ps(" phys "); px(va - PHYS_DELTA);
+    ps(" len "); px(CONTEXT_LEN); nl();
+    for (u32 off = 0; off < CONTEXT_LEN; off += 32) {
+        u32 n = CONTEXT_LEN - off < 32 ? CONTEXT_LEN - off : 32;
+        px(va + off); ps(" "); pbytes(data + off, n); nl();
+    }
+    ps("== end\n== decoded selector context at "); px(va); nl();
+    ps("context bound +0x04: "); px(context_le32(data + 0x04)); nl();
+    for (u32 i = 0; i < 5; i++) {
+        ps("context base +"); phex(offsets[i], 2); ps(" stride "); px(strides[i]);
+        ps(" "); ps(names[i]); ps(": "); px(context_le32(data + offsets[i])); nl();
+    }
+    u32 t14 = context_le32(data + 0x14), t18 = context_le32(data + 0x18);
+    ps("selector prediction +0x14 should hold 0x64200000, observed "); px(t14);
+    ps(t14 == 0x64200000u ? " MATCH\n" : " MISMATCH\n");
+    ps("selector prediction +0x18 should hold 0x641fece8, observed "); px(t18);
+    ps(t18 == 0x641fece8u ? " MATCH\n" : " MISMATCH\n");
 }
 #endif
 #endif /* READ_ONLY_LEVEL */
@@ -2315,6 +2359,12 @@ static const char *const LEVEL_NAME =
     "tail_post";
 #elif LEVEL == 82
     "sweep";
+#elif LEVEL == 83
+    "tail_pre_2";
+#elif LEVEL == 84
+    "tail_post_2";
+#elif LEVEL == 85
+    "context";
 #else
     "putback";
 #endif
@@ -2362,8 +2412,10 @@ __attribute__((constructor, used)) static void m3og_main(void)
         if (!loc) {
             ps("VERDICT NOT READY (LIRO header not confirmed; coverage step refused)\n");
         } else {
-#if LEVEL >= 78 && LEVEL <= 81
+#if LEVEL == 78 || LEVEL == 79 || LEVEL == 80 || LEVEL == 81 || LEVEL == 83 || LEVEL == 84
             dump_coverage_range();
+#elif LEVEL == 85
+            dump_selector_context();
 #else
             sweep_word();
 #endif

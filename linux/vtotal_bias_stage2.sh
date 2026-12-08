@@ -232,6 +232,21 @@
 # (FINDINGS Wave 39 run 1): run the same step again. Note the write may ALREADY have happened --
 # it is done before the result is read back, so check with --check rather than repeating --write.
 #
+# STEP 0 READ-ONLY COVERAGE (each flag runs wave40, wave45 and salvage verification first)
+#   --tail-pre / --tail-pre-dry       first half of 0x6481b300..0x6485ffff
+#   --tail-pre-2 / --tail-pre-2-dry   second half of that range
+#   --liro-shm / --liro-shm-dry       0x64860000..0x64863fff
+#   --liro-code / --liro-code-dry     0x64864000..0x64867fff
+#   --tail-post / --tail-post-dry     first half of 0x64868000..0x648c5ffc
+#   --tail-post-2 / --tail-post-2-dry second half of that range
+#   --context / --context-dry         selector object 0x641fec38..0x641fece7, decoded on screen
+#   --sweep / --sweep-dry --start VA --size BYTES --needle WORD
+#   Dry forms are transport simulations; omit -dry for a read-only camera session.
+# Example general sweep:
+#   ./linux/vtotal_bias_stage2.sh --sweep --start 0x64000000 --size 0x00400000 --needle 0x64200000
+# Example context read:
+#   ./linux/vtotal_bias_stage2.sh --context --firmware-shown 4.04
+#
 set -u
 CALLER_PWD="$PWD"
 SELF=$(cd "$(dirname "$0")" && printf '%s/%s\n' "$PWD" "$(basename "$0")")
@@ -403,6 +418,23 @@ case "${1-}" in
   --ve19tall-dry) verify; STEP=ve19tall; MODE=--dry-run ;;
   --ve19tall)     verify; STEP=ve19tall; MODE=--go ;;
   --ve19tall-off)         STEP=ve19tall_off; MODE=--go ;;
+  # Step 0: read-only memory coverage; all calls stay behind the wrapper's design/salvage checks.
+  --tail-pre-dry)       verify; STEP=tail_pre;     MODE=--dry-run ;;
+  --tail-pre)           verify; STEP=tail_pre;     MODE=--go ;;
+  --tail-pre-2-dry)     verify; STEP=tail_pre_2;   MODE=--dry-run ;;
+  --tail-pre-2)         verify; STEP=tail_pre_2;   MODE=--go ;;
+  --liro-shm-dry)       verify; STEP=liro_shm;     MODE=--dry-run ;;
+  --liro-shm)           verify; STEP=liro_shm;     MODE=--go ;;
+  --liro-code-dry)      verify; STEP=liro_code;    MODE=--dry-run ;;
+  --liro-code)          verify; STEP=liro_code;    MODE=--go ;;
+  --tail-post-dry)      verify; STEP=tail_post;    MODE=--dry-run ;;
+  --tail-post)          verify; STEP=tail_post;    MODE=--go ;;
+  --tail-post-2-dry)    verify; STEP=tail_post_2;  MODE=--dry-run ;;
+  --tail-post-2)        verify; STEP=tail_post_2;  MODE=--go ;;
+  --context-dry)        verify; STEP=context;      MODE=--dry-run ;;
+  --context)            verify; STEP=context;      MODE=--go ;;
+  --sweep-dry)          verify; STEP=sweep;        MODE=--dry-run ;;
+  --sweep)              verify; STEP=sweep;        MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
 shift

@@ -345,14 +345,20 @@ STEPS = {
                     "RT_T14 e19 w27 probe OFF: restores only w27 at 0x64200954 from 1362 to 1154. Requires the written w27 state and the same stock sibling-table and zero-bias interlocks. The undo for ve19w27."),
     "ve19tall_off": ("libJit_m3og_ve19tall_off.so", "85293b5874f5d6ad00e00b38c5c9e810a03cd58c68e378d144969d298deb3c42", True,
                      "RT_T14 e19 tall-window OFF: restores w3/w20/w27 to 3300/1124/1154 at 0x642008f4/0x64200938/0x64200954. Requires the exact written state and the same stock sibling-table and zero-bias interlocks. The undo for ve19tall."),
-    "tail_pre": ("libJit_m3og_tail_pre.so", "c87983307e5357cfdb22ab838cac71ca681fd1490c09c791e4758372b8d28337", False,
-                 "READ-ONLY LIRO tail dump: 0x6481b300..0x6485ffff (0x44d00 bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_pre": ("libJit_m3og_tail_pre.so", "81cb5e101d3e987c71718965d0598658b2ce3f9ecfc71bfa04d3e97e5c2bb52d", False,
+                 "READ-ONLY first LIRO pre-tail half: 0x6481b300..0x6483d97f (0x22680 bytes); emits a named mem range for salvage and diff_dump."),
     "liro_shm": ("libJit_m3og_liro_shm.so", "bcec4540fb312a686ee92f09b0e296fe02c4b6eb5c9a897a7c1f5c4aab7249ff", False,
                  "READ-ONLY LIRO SHM dump: 0x64860000..0x64863fff (0x4000 bytes); emits a named mem range for salvage and diff_dump."),
     "liro_code": ("libJit_m3og_liro_code.so", "9fd4f9cdde959763599d14515eb99ed0691cba5ff06984156801d90e13858330", False,
                   "READ-ONLY LIRO code-window dump: 0x64864000..0x64867fff (0x4000 bytes); emits a named mem range for salvage and diff_dump."),
-    "tail_post": ("libJit_m3og_tail_post.so", "09977e1c9c76fcea5bc9aaf9843ea638932a8dd13f20d1445afc24cceb81fc62", False,
-                  "READ-ONLY LIRO tail dump: 0x64868000..0x648c5ffc (0x5dffd bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_post": ("libJit_m3og_tail_post.so", "420434165de0957788978465a356134c8a321599d5391196db572aef88230835", False,
+                  "READ-ONLY first LIRO post-tail half: 0x64868000..0x64896fff (0x2f000 bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_pre_2": ("libJit_m3og_tail_pre_2.so", "ded44a1ecb0fbce912fdf11c183aeeeaed6d786af3d071682d47c97ab2556527", False,
+                   "READ-ONLY second LIRO pre-tail half: 0x6483d980..0x6485ffff (0x22680 bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_post_2": ("libJit_m3og_tail_post_2.so", "4a6c9dadba99506a26b9c708ae6a201f9945f820a8d4eb744dbdda73ceb63948", False,
+                    "READ-ONLY second LIRO post-tail half: 0x64897000..0x648c5ffc (0x2effd bytes); emits a named mem range for salvage and diff_dump."),
+    "context": ("libJit_m3og_context.so", "692b97595d450c9a755044fad1c0edf060362abc2b6a18d5396db4fa4c916381", False,
+                "READ-ONLY selector context: 0x641fec38..0x641fece7 (176 bytes), with decoded bound, five table bases, and the rt_t14/rt_t18 base predictions."),
     "sweep": ("libJit_m3og_sweep.so", "279cbfec63cc188dd82641abe62aaf6070836f499737a03e872a2ef6bcc854d9", False,
               "READ-ONLY caller-parameterized 32-bit word sweep. Requires --start, --size and --needle; reads at most 0x400000 bytes and reports every hit address (up to the bounded report limit)."),
 }
@@ -369,7 +375,7 @@ SWEEP_CONFIG_SIZE = 20                           # magic, start, size, needle, w
 SWEEP_MAX_BYTES = 0x00400000
 SWEEP_MAX_HITS = 32768
 SWEEP_SELFTEST_ARGS = (0x64000000, 0x00400000, 0x64200000)
-READ_ONLY_STEPS = frozenset(("tail_pre", "liro_shm", "liro_code", "tail_post", "sweep"))
+READ_ONLY_STEPS = frozenset(("tail_pre", "liro_shm", "liro_code", "tail_post", "tail_pre_2", "tail_post_2", "context", "sweep"))
 
 SET_FILE_PATH, SET_FILE2, GET_FILE2, FILE_DELETE2, MOUNT = 0x400F, 0x4010, 0x4011, 0x4012, 0x4002
 MOUNT_WORK_AREA, UNMOUNT_WORK_AREA = b"\x00\x00", b"\x00\x01"
@@ -739,6 +745,22 @@ def parse_result(data, step):
             "hits": [int(m.group(1), 16) for m in re.finditer(r"^hit (0x[0-9a-f]+)$", t, re.M)],
             "complete": complete_sweep is not None, "status": complete_sweep or not_done,
         }
+    context_bound = re.search(r"^context bound \+0x04: (0x[0-9a-f]{8})$", t, re.M)
+    context_bases = {}
+    for m in re.finditer(r"^context base \+(0x[0-9a-f]{2}) stride (0x[0-9a-f]{8}) (\S+): (0x[0-9a-f]{8})$", t, re.M):
+        context_bases[int(m.group(1), 16)] = {
+            "stride": int(m.group(2), 16), "name": m.group(3), "base": int(m.group(4), 16),
+        }
+    context_predictions = {}
+    for m in re.finditer(r"^selector prediction \+(0x[0-9a-f]{2}) should hold (0x[0-9a-f]{8}), observed (0x[0-9a-f]{8}) (MATCH|MISMATCH)$", t, re.M):
+        context_predictions[int(m.group(1), 16)] = {
+            "expected": int(m.group(2), 16), "observed": int(m.group(3), 16), "match": m.group(4) == "MATCH",
+        }
+    if context_bound or context_bases or context_predictions:
+        facts["selector_context"] = {
+            "bound": int(context_bound.group(1), 16) if context_bound else None,
+            "bases": context_bases, "predictions": context_predictions,
+        }
     cmd = re.search(r"== file /proc/cmdline\n(.*?)\n== end", t, re.S)
     facts["kernel_command_line"] = cmd.group(1).strip() if cmd else None
     ver = re.search(r"== file /proc/version\n(.*?)\n== end", t, re.S)
@@ -901,6 +923,17 @@ def say_result(session, f):
         q = f["sweep"]
         session.say("  Read-only sweep: VA [0x%08x, 0x%08x), needle 0x%08x, %s" %
                     (q["start"], q["end_exclusive"], q["needle"], q["status"] or "no completion line"))
+    context = f.get("selector_context")
+    if context:
+        session.say("  Selector context at 0x641fec38:")
+        if context["bound"] is not None:
+            session.say("    +0x04 bound=0x%08x" % context["bound"])
+        for off, row in sorted(context["bases"].items()):
+            session.say("    +0x%02x stride=0x%x %-18s base=0x%08x" %
+                        (off, row["stride"], row["name"], row["base"]))
+        for off, row in sorted(context["predictions"].items()):
+            session.say("    prediction +0x%02x should hold 0x%08x; observed=0x%08x %s" %
+                        (off, row["expected"], row["observed"], "MATCH" if row["match"] else "MISMATCH"))
     lf = f.get("last_frame")
     if lf:
         session.say("  Last frame before USB: frame %.3f ms (cycle %d x %d), output sync %.3f ms after frame start, refresh count %d, lost sync seen: %s"
@@ -1158,12 +1191,14 @@ def canned_result(step, state, sweep_args=None):
             new = target
             guard |= sets
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
-    elif step in ("tail_pre", "liro_shm", "liro_code", "tail_post"):
+    elif step in ("tail_pre", "liro_shm", "liro_code", "tail_post", "tail_pre_2", "tail_post_2"):
         ranges = {
-            "tail_pre": ("liro_tail_pre", 0x6481B300, 0x44D00),
+            "tail_pre": ("liro_tail_pre_a", 0x6481B300, 0x22680),
             "liro_shm": ("liro_shm", 0x64860000, 0x4000),
             "liro_code": ("liro_code", 0x64864000, 0x4000),
-            "tail_post": ("liro_tail_post", 0x64868000, 0x5DFFD),
+            "tail_post": ("liro_tail_post_a", 0x64868000, 0x2F000),
+            "tail_pre_2": ("liro_tail_pre_b", 0x6483D980, 0x22680),
+            "tail_post_2": ("liro_tail_post_b", 0x64897000, 0x2EFFD),
         }
         nm, va, ln = ranges[step]
         lines.append("== mem %s va 0x%08x phys 0x%08x len 0x%08x" % (nm, va, va - 0x60000000, ln))
@@ -1172,6 +1207,22 @@ def canned_result(step, state, sweep_args=None):
             lines.append("0x%08x %s" % (va + off, "00" * n))
         lines.append("== end")
         lines.append("(simulated zero-filled RAM; not a camera observation)")
+    elif step == "context":
+        va, ln = 0x641FEC38, 0xB0
+        lines.append("== mem selector_context va 0x%08x phys 0x%08x len 0x%08x" % (va, va - 0x60000000, ln))
+        for off in range(0, ln, 32):
+            n = min(32, ln - off)
+            lines.append("0x%08x %s" % (va + off, "00" * n))
+        lines += ["== end", "== decoded selector context at 0x641fec38",
+                  "context bound +0x04: 0x00000000",
+                  "context base +0x10 stride 0x00000030 table_0x10: 0x00000000",
+                  "context base +0x14 stride 0x00000078 rt_t14: 0x00000000",
+                  "context base +0x18 stride 0x00000034 rt_t18_rt_t40: 0x00000000",
+                  "context base +0x1c stride 0x00000012 table_0x1c: 0x00000000",
+                  "context base +0x20 stride 0x00000008 table_0x20: 0x00000000",
+                  "selector prediction +0x14 should hold 0x64200000, observed 0x00000000 MISMATCH",
+                  "selector prediction +0x18 should hold 0x641fece8, observed 0x00000000 MISMATCH",
+                  "(simulated zero-filled RAM; not a camera observation)"]
     elif step == "sweep":
         start, size, needle = validate_sweep_args(sweep_args if sweep_args is not None else SWEEP_SELFTEST_ARGS)
         end = start + size
@@ -1733,7 +1784,7 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, tail_pre, liro_shm, liro_code, tail_post or sweep (plus matching _off steps)")
+        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, tail_pre, tail_pre_2, liro_shm, liro_code, tail_post, tail_post_2, context or sweep (plus matching _off steps)")
     try:
         reject_write_request(args.step, args.write)
     except ValueError as exc:
