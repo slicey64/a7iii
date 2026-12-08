@@ -818,6 +818,7 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
  * need 3129 line-times, and 3620 is already proven to run with lost-sync clear. */
 #define T14_W_OFF 0x30u
 #define T14_H2_OFF 0x50u
+#define T14_READOUT_OFF 0x6cu
 #define T14_E_4K 25u
 #define T14_STOCK_WIDTH 3840u
 #define T14_STOCK_HEIGHT 2160u

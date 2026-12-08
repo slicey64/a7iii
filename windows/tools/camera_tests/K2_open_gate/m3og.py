@@ -337,6 +337,14 @@ STEPS = {
                "RT_T14 e19 height liveness ON: changes w20 1124 -> 1332 and w3 V 3300 -> 3911, two 32-bit words at 0x64200938 and 0x642008f4. Requires e19 exactly H455/V3300/2000x1124, e22 and e25 stock (e25 height 2160), rt_t18/rt_t40 row 25 stock, and all eight VTOTAL-bias bytes zero. Refuses if e19 H=456 from ve19h; run ve19h_off first. This asks whether e19's height is live; it does not promise a taller recording, because output geometry is asserted elsewhere, including baked ROM u16 heights. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19ht_off."),
     "ve19ht_off": ("libJit_m3og_ve19ht_off.so", "6e9f687fffe51f357be47303f85da43a195aff1565ab8b7cbdae37863e62e3fd", True,
                    "RT_T14 e19 height liveness OFF: restores only w20 to 1124 and w3 V to 3300, and requires the written state plus the same stock sibling-table and zero-bias interlocks. Do not promise a taller recording; the experiment tests e19 field liveness only. The undo for ve19ht."),
+    "ve19w27": ("libJit_m3og_ve19w27.so", "ef1652fedfeb2a0ead91d6a9500910fd264977ea60e63d289c8c1ac74a1ba705", True,
+                "RT_T14 e19 w27 probe ON: changes only w27 at 0x64200954 from 1154 to 1362. Requires e19 H455/V3300/W2000/w20=1124/w27=1154, stock e22 and e25, stock rt_t18/rt_t40 row 25, and all eight VTOTAL-bias bytes zero. This isolates w27 but does not identify its consumer or promise a taller recording. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19w27_off."),
+    "ve19tall": ("libJit_m3og_ve19tall.so", "934179c0044fe84c7ca8cc14661aea1ef40918acbb935fd0c0432ba635f58a40", True,
+                 "RT_T14 e19 tall-window attempt: changes w3 3300 -> 3911 at 0x642008f4, w20 1124 -> 1332 at 0x64200938, and w27 1154 -> 1362 at 0x64200954. Requires all three at stock, e19 H455/W2000, stock e22 and e25, stock rt_t18/rt_t40 row 25, and all eight VTOTAL-bias bytes zero. Timing is about 40.4 Hz (2 x 20.2), not 2 x 23.976; a downstream rate check may refuse it, which is expected information. Other output-size assertions remain untouched, so this does not promise a taller recording. Cycle 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump. Undo with ve19tall_off."),
+    "ve19w27_off": ("libJit_m3og_ve19w27_off.so", "c8d4a623d1bfcb15334f970b6e9ad3a58ceab56ccd3cdbee8fe04c6592da5968", True,
+                    "RT_T14 e19 w27 probe OFF: restores only w27 at 0x64200954 from 1362 to 1154. Requires the written w27 state and the same stock sibling-table and zero-bias interlocks. The undo for ve19w27."),
+    "ve19tall_off": ("libJit_m3og_ve19tall_off.so", "85293b5874f5d6ad00e00b38c5c9e810a03cd58c68e378d144969d298deb3c42", True,
+                     "RT_T14 e19 tall-window OFF: restores w3/w20/w27 to 3300/1124/1154 at 0x642008f4/0x64200938/0x64200954. Requires the exact written state and the same stock sibling-table and zero-bias interlocks. The undo for ve19tall."),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -817,6 +825,8 @@ def canned_result(step, state):
     set (0x40 / 0x02 = the refresh loop's bits, 0x100 = the front-end log). Returns (text, new state)."""
     name = {"stock": "READY (stock)", **{"test%d" % n: "READY (test %d applied)" % n for n in range(1, 25)}}
     state, _bar, gtxt = state.partition("|")
+    state, _at, t14_state = state.partition("@")
+    t14_state = t14_state or "stock"
     guard = int(gtxt or "0", 16)
     gline = lambda g: ("GUARD flag byte 0x%02x  refresh loop %s\nDFELOG flag byte 0x%02x  front-end status print %s"   # noqa: E731
                        % (g & 0xFF, "OFF" if g & 2 else "on, NO FORCED RESTART" if g & 0x40 else "STOCK", 0x0F if g & 0x100 else 0, "ON" if g & 0x100 else "off"))
@@ -940,6 +950,60 @@ def canned_result(step, state):
         else:
             lines.append("NOTHING TO DO: e19 already holds this level's values")
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("ve19w27", "ve19w27_off", "ve19tall", "ve19tall_off"):
+        hx = lambda x: "0x%08x" % x                                           # noqa: E731
+        level = {"ve19w27": 74, "ve19tall": 75,
+                 "ve19w27_off": 76, "ve19tall_off": 77}[step]
+        fields = {"stock": (3300, 1124, 1154),
+                  "w27": (3300, 1124, 1362),
+                  "tall": (3911, 1332, 1362)}
+        cur_v, cur_ht, cur_readout = fields[t14_state]
+        lines.append("== write level %02x" % level)
+        lines += ["t14[13] before: H%s V%s W%s Ht%s R%s" %
+                  (hx(455), hx(cur_v), hx(2000), hx(cur_ht), hx(cur_readout)),
+                  "t14[16] before: H%s V%s W%s Ht%s R????????" %
+                  (hx(455), hx(3300), hx(1920), hx(1080)),
+                  "t14[19] before: H%s V%s W%s Ht%s R????????" %
+                  (hx(455), hx(3300), hx(3840), hx(2160)),
+                  "drive before: H000001c7 V%08x" % cur_v,
+                  "WARNING: the static consumer of e19 w27 is unresolved, and output geometry is asserted in",
+                  "at least six other places this level does not write, including baked ROM u16 heights at",
+                  "avc_row4 0x63e341ea and create_ch_23976 0x63e38a92. These levels do not prove a taller",
+                  "recording."]
+        target = {"ve19w27": ("stock", "w27"), "ve19w27_off": ("w27", "stock"),
+                  "ve19tall": ("stock", "tall"), "ve19tall_off": ("tall", "stock")}[step]
+        expected_state, target_state = target
+        if t14_state == target_state:
+            outcome = "NOTHING TO DO: e19 already holds this level's values"
+        elif t14_state == expected_state:
+            t14_state = target_state
+            outcome = None
+        else:
+            outcome = "NOT DONE: e19 w3, w20 or w27 is not in the exact state this level expects; no write was attempted"
+        new_v, new_ht, new_readout = fields[t14_state]
+        lines += ["t14[13] after: H%s V%s W%s Ht%s R%s" %
+                  (hx(455), hx(new_v), hx(2000), hx(new_ht), hx(new_readout)),
+                  "drive after: H000001c7 V%08x" % new_v]
+        if outcome:
+            lines.append(outcome)
+        elif step == "ve19w27":
+            lines += ["NOTE: only e19 w27 changed 1154 -> 1362. This isolates w27; it does not by itself identify",
+                      "the field's consumer. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump.",
+                      "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+        elif step == "ve19tall":
+            lines += ["NOTE: e19 w3/w20/w27 changed to 3911/1332/1362. The resulting timing is about 40.4 Hz",
+                      "(2 x 20.2), not 2 x 23.976; a downstream rate check may refuse it, and that is useful",
+                      "information. Force 4K 24p -> HD 120p -> 4K 24p, recording in each, then dump.",
+                      "DONE: 0x0000000c bytes written in 0x00000003 runs, each read back"]
+        elif step == "ve19w27_off":
+            lines += ["NOTE: only e19 w27 was restored 1362 -> 1154. Force 4K 24p -> HD 120p -> 4K 24p,",
+                      "recording in each, then dump to verify the reversal.",
+                      "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+        else:
+            lines += ["NOTE: e19 w3/w20/w27 were restored to 3300/1124/1154. Force 4K 24p -> HD 120p -> 4K 24p,",
+                      "recording in each, then dump to verify the reversal.",
+                      "DONE: 0x0000000c bytes written in 0x00000003 runs, each read back"]
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
     elif step in ("ve19", "ve19_off", "ve22", "ve22_off"):
         # Levels 66-69, mirroring the single-word rt_t14 experiments. The model camera is stock,
         # so the on levels write exactly one V word and the off levels are no-ops.
@@ -999,7 +1063,8 @@ def canned_result(step, state):
                   "camlog area camlog_last phys 0x031a20e4 size 0x00002024 header 00  as expected, written up to 0x00000a86",
                   "== camlog_last phys 0x031a2108 len 0x00002000", "(simulated camera log)", "== end"]
     lines.append("== done, bytes before this line: 0x00000100")
-    return ("\n".join(lines) + "\n").encode(), new + ("|%x" % guard if guard else "")
+    state_out = new + ("@" + t14_state if t14_state != "stock" else "")
+    return ("\n".join(lines) + "\n").encode(), state_out + ("|%x" % guard if guard else "")
 
 
 def make_sim(files=None, mount_ok=True, load_status=ST_OK, write_raises=False, emulate=None):
@@ -1231,7 +1296,8 @@ def selftest():
                 "vrow14_off": "NOTHING TO DO",
                 "vheight_off": "NOTHING TO DO", "ve19_off": "NOTHING TO DO",
                 "ve22_off": "NOTHING TO DO", "ve19h_off": "NOTHING TO DO",
-                "ve19ht_off": "NOTHING TO DO"}.get(step, "DONE")
+                "ve19ht_off": "NOTHING TO DO", "ve19w27_off": "NOTHING TO DO",
+                "ve19tall_off": "NOTHING TO DO"}.get(step, "DONE")
         check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
         if step == "ve19h":
@@ -1256,6 +1322,35 @@ def selftest():
             check("ve19ht_off simulator carries the no-taller-recording warning",
                   all(x in probe_text for x in ("WARNING: do not promise a taller recording",
                       "avc_row4 0x63e341ea", "create_ch_23976 0x63e38a92", "u16", "u32")), "")
+        if step == "ve19w27":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19w27 simulator changes only e19 w27 to 1362 and preserves the consumer uncertainty",
+                  all(x in probe_text for x in ("V0x00000ce4", "Ht0x00000464", "R0x00000552",
+                      "only e19 w27 changed 1154 -> 1362", "static consumer of e19 w27 is unresolved")), "")
+        if step == "ve19tall":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19tall simulator reports all three targets and the changed timing rate",
+                  all(x in probe_text for x in ("V0x00000f47", "Ht0x00000534", "R0x00000552",
+                      "40.4 Hz", "2 x 20.2", "not 2 x 23.976", "downstream rate check may refuse")), "")
+        if step == "ve19w27_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19w27_off simulator carries the w27 uncertainty warning and is a stock no-op",
+                  "static consumer of e19 w27 is unresolved" in probe_text and
+                  "NOTHING TO DO: e19 already holds this level's values" in probe_text, "")
+        if step == "ve19tall_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("ve19tall_off simulator carries the geometry limitation and is a stock no-op",
+                  all(x in probe_text for x in ("0x63e341ea", "0x63e38a92", "NOTHING TO DO: e19 already holds")), "")
+    sim = make_sim(files=files, emulate=emulator())
+    trial = []
+    for step in ("ve19w27", "ve19tall", "ve19w27_off", "ve19tall", "ve19tall_off", "ve19w27_off", "dump"):
+        s, _m, sim = simulate(step, sim)
+        f = s.results.get("k2", {}).get("result", {})
+        trial.append((step, f.get("outcome")))
+    check("e19 w27/tall ladder: isolated write blocks tall step, undo restores stock, tall step and undo complete",
+          trial == [("ve19w27", "DONE"), ("ve19tall", "NOT DONE"), ("ve19w27_off", "DONE"),
+                    ("ve19tall", "DONE"), ("ve19tall_off", "DONE"),
+                    ("ve19w27_off", "NOTHING TO DO"), ("dump", None)], str(trial))
     sim = make_sim(files=files, emulate=emulator())
     trail = []
     for step in ("dump", "test1", "test2", "dump", "test1", "test3", "putback", "test3", "test4", "putback", "test4", "dump", "putback", "dump"):
@@ -1496,7 +1591,7 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h or ve19ht (plus matching _off steps)")
+        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27 or ve19tall (plus matching _off steps)")
     lib = library(args.step)
     if args.dry_run:
         lines, _s, _sim = dry_run_lines(args.step)

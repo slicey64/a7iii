@@ -164,13 +164,16 @@
 #   Nothing is flashed; the edits are in camera RAM and the undo levels restore them explicitly.
 #   Build and show the pinned hashes with --build before connecting the camera.
 #
-# WAVE 57 TARGET: e19 H liveness first (levels 70/71), then e19 height plus V (72/73).
-#   These are the only new e19 probes. e22/e25 are retired as live timing-row candidates.
-#   Both pairs require e22/e25 and rt_t18/rt_t40 row 25 stock, e25 height 2160, and all eight
-#   VTOTAL-bias bytes zero. ON levels require exact stock e19; OFF levels require their own
-#   written values. Level ve19ht also refuses if e19 H=456, with a message to undo ve19h first.
+# WAVE 58 TARGET: isolate e19 w27 first (74/76), then try the tall window (75/77).
+#   Levels 72/73 are superseded by ve19tall/ve19tall_off. The w27-only pair changes only
+#   0x64200954, 1154 <-> 1362. The tall pair changes e19 w3/w20/w27 together to 3911/1332/1362
+#   and restores 3300/1124/1154. It runs about 40.4 Hz (2 x 20.2), not 2 x 23.976, so a
+#   downstream rate check may refuse it. Neither pair establishes that the file geometry follows.
+#   All four levels require e19 H455/W2000, stock e22/e25 and rt_t18/rt_t40 row 25, and zero
+#   VTOTAL-bias bytes. ON levels require exact e19 source values; OFF levels require the exact
+#   values written by their paired ON level. Run each pair's dry path first.
 #
-#   Recommended operator sequence, all within one power-on and with no restart between a write,
+#   Recommended e19 H/height probe sequence (levels 70–73), all within one power-on and with no restart between a write,
 #   its recording cycle, and its dump. Keep the full session directories for explicit diffs:
 #
 #     ./linux/vtotal_bias_stage2.sh --baseline --firmware-shown 4.04
@@ -200,6 +203,27 @@
 #   whether e19 w20=1332 changes any downstream readout geometry. Neither result promises a taller
 #   recording; two independent output assertions are baked ROM u16 values, and these levels do not
 #   write them. Use explicit session-to-session diff paths, never the default stock comparison.
+#
+# WAVE 58 SEQUENCE (run only after the code is built and pinned): w27 alone, then its undo, then
+#   the full tall-window attempt and its undo. Keep each write, recording cycle and dump in one
+#   power-on. Level 75 uses 3911 x 455 timing units, about 40.4 Hz (2 x 20.2), not 2 x 23.976.
+#   A downstream rate check may refuse that rate; record the result as evidence.
+#
+#     ./linux/vtotal_bias_stage2.sh --ve19w27-dry --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --ve19w27 --firmware-shown 4.04
+#     >>> record 4K 24p -> HD 120p -> 4K 24p, then dump without restarting
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --ve19w27-off --firmware-shown 4.04
+#     >>> repeat the mode/recording cycle, then dump without restarting
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#
+#     ./linux/vtotal_bias_stage2.sh --ve19tall-dry --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --ve19tall --firmware-shown 4.04
+#     >>> record 4K 24p -> HD 120p -> 4K 24p, then dump without restarting
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --ve19tall-off --firmware-shown 4.04
+#     >>> repeat the mode/recording cycle, then dump without restarting
+#     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
@@ -365,13 +389,20 @@ case "${1-}" in
   --ve22-dry) verify; STEP=ve22;     MODE=--dry-run ;;
   --ve22)     verify; STEP=ve22;     MODE=--go ;;
   --ve22-off)         STEP=ve22_off; MODE=--go ;;
-  # Wave 57: first e19 H liveness only, 455 -> 456; then e19 height+V liveness.
+  # Wave 57: e19 H and height probes (the combined 72/73 levels are superseded by 75/77).
   --ve19h-dry) verify; STEP=ve19h;     MODE=--dry-run ;;
   --ve19h)     verify; STEP=ve19h;     MODE=--go ;;
   --ve19h-off)         STEP=ve19h_off; MODE=--go ;;
   --ve19ht-dry) verify; STEP=ve19ht;     MODE=--dry-run ;;
   --ve19ht)     verify; STEP=ve19ht;     MODE=--go ;;
   --ve19ht-off)         STEP=ve19ht_off; MODE=--go ;;
+  # Wave 58: single-variable w27 probe before the all-three-fields tall window attempt.
+  --ve19w27-dry) verify; STEP=ve19w27; MODE=--dry-run ;;
+  --ve19w27)     verify; STEP=ve19w27; MODE=--go ;;
+  --ve19w27-off)         STEP=ve19w27_off; MODE=--go ;;
+  --ve19tall-dry) verify; STEP=ve19tall; MODE=--dry-run ;;
+  --ve19tall)     verify; STEP=ve19tall; MODE=--go ;;
+  --ve19tall-off)         STEP=ve19tall_off; MODE=--go ;;
   *) echo "unknown option: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
 shift
