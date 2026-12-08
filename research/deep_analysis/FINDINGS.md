@@ -7151,3 +7151,56 @@ timing headroom a taller active readout would require.
 A decisive FOV test needs the *active height* moved, not VTOTAL, with a
 controlled pair: tripod, identical framing and focus, ideally a ruled target in
 frame so vertical coverage can be measured rather than eyeballed.
+
+### Wave 63 (2026-12-08): **e19 height IS live to the staging block, but does NOT change the recording**
+
+The decisive height experiment, `ve19ht`, run for the first time. It writes two
+words to `rt_t14` e19: w20 1124 -> 1332 (`0x64200938`) and V 3300 -> 3911
+(`0x642008f4`). Write confirmed: `DONE: 0x00000008 bytes written in 0x00000002
+runs, each read back`. Sequence on one power-on: `--baseline` + stock 4K24 clip
+(`C0224`) -> `--ve19ht` + patched 4K24 clip (`C0225`) -> `--after`.
+
+#### [Proven-from-camera] Both words propagate to the staging block
+
+| | `rt_t14` e19 V | e19 w20 | `sgc1_param +0x3c` | `sgc1_param +0x80` |
+|---|---:|---:|---:|---:|
+| baseline (before) | 3300 | 1124 | 3300 | 1124 |
+| after ve19ht + rec | **3911** | **1332** | **3911** | **1332** |
+
+The w20 word lands at `sgc1_param +0x80` because the whole e19 row is mirrored to
+`sgc1_param +0x30` (Wave 57), and `0x30 + (w20 offset 0x50) = 0x80`. The full
+`+0x30` block still equals `rt_t14[19]` byte-for-byte. So e19's height word is
+**live** in the sense that matters structurally: it flows through the same
+producer/staging path as V, and it held through the mode cycle and recording.
+
+#### [Proven-from-camera] The recorded field of view did NOT change
+
+`C0224` (stock) and `C0225` (patched) were shot on a tripod, same framing, same
+room scene. Quantitative comparison of a t=3 s frame from each (downscaled
+grayscale, row-wise horizontal-edge profile, cross-correlated for vertical
+shift/scale):
+
+- best vertical lag: **0 rows**, correlation **0.996**
+- strongest horizontal-edge rows identical in both: 10, 120, 180, 190, 980, 990 px
+
+No vertical shift, no vertical scaling. Had the active readout grown, a taller
+scene mapped into the same 2160 output would show as vertical compression or a
+feature shift. There is none. Both clips are clean 3840x2160 24000/1001, no
+corruption, frame count matching duration.
+
+#### The conclusion: rt_t14 height is necessary but not sufficient
+
+The `ve19ht` level warned it exactly: *"it does not promise a taller recording,
+because output geometry is asserted elsewhere, including baked ROM u16 heights."*
+This run proves that warning on hardware. **Patching `rt_t14`'s source height is
+live all the way to `sgc1_param`, yet the output geometry is clamped downstream.**
+The level names the likely clamps: baked ROM u16 heights at `avc_row4`
+(`0x63e341ea`) and `create_ch_23976` (`0x63e38a92`). Those are the next targets:
+the open-gate goal now needs the *downstream* height assertion moved, not just
+the `rt_t14` source. A `rt_t14` height patch alone is confirmed insufficient.
+
+#### Note
+
+All three sessions were `sudo`-run and left root-owned (the `run.sh:34-36`
+chown-skip bug, still unfixed). All salvaged cleanly after a `chown`: the
+after-dump dropped only `image_page` and `rt_t1c`, neither load-bearing here.
