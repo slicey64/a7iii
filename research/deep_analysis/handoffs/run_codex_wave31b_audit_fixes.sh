@@ -7,12 +7,12 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 HANDOFF="$REPO/research/deep_analysis/handoffs/codex-kickoff-wave31b-audit-fixes.txt"
 SCRIPTS="$REPO/research/deep_analysis/scripts"
-PY="/home/brennan/.venv-a7iii/bin/python3"
+PY="$HOME/.venv-a7iii/bin/python3"
 
 for cand in \
   "${FW:-}" \
-  "/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin" \
-  "/home/brennan/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"; do
+  "$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin" \
+  "$HOME/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"; do
   if [ -n "$cand" ] && [ -f "$cand" ]; then
     export FW="$cand"
     break

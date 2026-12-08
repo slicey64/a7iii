@@ -23,7 +23,7 @@ import sys
 
 BASE = 0x635C6000
 GOT = 0x647538B4
-DEFAULT_FW = "/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"
+DEFAULT_FW = os.path.expanduser("~/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin")
 SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
 DA_DIR = os.path.dirname(SCRIPTS_DIR)
 

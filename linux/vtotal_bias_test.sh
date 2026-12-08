@@ -128,7 +128,7 @@ case "${1:-}" in
     decode "$TARGET"; exit $? ;;
   --build)
     H="$HERE/../windows/tools/camera_tests/K2_open_gate/helper"
-    PY="${ZIG_PYTHON:-/home/brennan/.venv-a7iii/bin/python}"
+    PY="${ZIG_PYTHON:-$HOME/.venv-a7iii/bin/python}"
     "$PY" -c "import ziglang" 2>/dev/null || { echo "ziglang not installed for $PY (pip install ziglang==0.13.0)" >&2; exit 1; }
     cd "$H" || exit 1
     "$PY" -m ziglang cc -target arm-linux-gnueabi -mcpu=cortex_a5-neon-vfp2-vfp3-vfp4 \
@@ -148,7 +148,7 @@ esac
 
 # verify the design and the built library before touching the camera
 if [ -x /usr/bin/python3 ]; then
-  FW="${FW:-/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
+  FW="${FW:-$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
   if [ -f "$FW" ]; then
     echo "== verifying the test design against the firmware (wave39 selftest) =="
     FW="$FW" python3 -I -B "$HERE/../research/deep_analysis/scripts/wave39.py" selftest | tail -3

@@ -26,7 +26,7 @@
 
 ## Current result
 
-The saved work is present under `/home/brennan/a7iii`; this pass found no saved `.gpr` project or REA Evidence JSON under `/tmp`. The most complete open-gate Ghidra project is already a combined project: it contains the original `av-cam.bin`, the image imported at base `0x635c6000`, and `libmpr.so`. Two smaller copies live under the unpacked firmware tree. Keep all copies until their databases can be compared in Ghidra; do not overwrite or delete them based on directory size alone.
+The saved work is present under `$HOME/a7iii`; this pass found no saved `.gpr` project or REA Evidence JSON under `/tmp`. The most complete open-gate Ghidra project is already a combined project: it contains the original `av-cam.bin`, the image imported at base `0x635c6000`, and `libmpr.so`. Two smaller copies live under the unpacked firmware tree. Keep all copies until their databases can be compared in Ghidra; do not overwrite or delete them based on directory size alone.
 
 REA 7.0.0 with Ghidra 12.2 is now working through the MCP connection. The current Codex timeout is 1,200 seconds and `REA_GHIDRA_STARTUP_TIMEOUT_MS=900000`; the user restarted the client after setup. The correct image opened in an ephemeral, source-immutable Ghidra program. The saved `.gpr` projects were not opened or modified.
 
@@ -38,27 +38,27 @@ The final REA checkpoint contains 80 Evidence records and 0 tracked REA unknowns
 
 | Input | Path | SHA-256 |
 |---|---|---|
-| A7 III firmware 4.04 camera image | `/home/brennan/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin` | `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7` |
-| MPR library | `/home/brennan/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha15_unpacked/lib/libmpr.so` | `16b0260a33748838ba05fdb79e11392e7562052f79ed072123b1bf991bab966d` |
+| A7 III firmware 4.04 camera image | `$HOME/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin` | `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7` |
+| MPR library | `$HOME/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha15_unpacked/lib/libmpr.so` | `16b0260a33748838ba05fdb79e11392e7562052f79ed072123b1bf991bab966d` |
 
-The `libmpr.so` duplicate at `/home/brennan/a7iii/nflasha15_ext/lib/libmpr.so` has the same SHA-256. The camera image hash matches the one recorded in the FW 4.04 findings.
+The `libmpr.so` duplicate at `$HOME/a7iii/nflasha15_ext/lib/libmpr.so` has the same SHA-256. The camera image hash matches the one recorded in the FW 4.04 findings.
 
 ## Saved Ghidra projects
 
 | Role | Project | Programs observed | Approx. database bytes |
 |---|---|---|---:|
-| Primary working copy | `/home/brennan/a7iii/ghidra_work/a7iii_opengate.gpr` | `av-cam.bin`, `av-cam with 0x635c6000 base`, `libmpr.so` | 2,788,574,892 |
-| Firmware-tree copy | `/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/a7iii_opengate/a7iii_opengate.gpr` | Same three program names | 1,193,986,228 |
-| Nested firmware-tree copy | `/home/brennan/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/a7iii_opengate/a7iii_opengate.gpr` | Same three program names | 1,193,800,470 |
+| Primary working copy | `$HOME/a7iii/ghidra_work/a7iii_opengate.gpr` | `av-cam.bin`, `av-cam with 0x635c6000 base`, `libmpr.so` | 2,788,574,892 |
+| Firmware-tree copy | `$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/a7iii_opengate/a7iii_opengate.gpr` | Same three program names | 1,193,986,228 |
+| Nested firmware-tree copy | `$HOME/a7iii/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/a7iii_opengate/a7iii_opengate.gpr` | Same three program names | 1,193,800,470 |
 
 The primary copy has more database storage, including two large database block files for the rebased `av-cam` and two for `libmpr.so`; the smaller copies have fewer database files and a much smaller `libmpr.so` database. This makes the primary project the best starting point for continued work, but file sizes alone do not establish which annotations differ. The project state still records the original Mac location `/Users/brennanprice/a7iii/...`, consistent with this being migrated Mac work.
 
-Other preserved projects include `/home/brennan/a7iii/a7iii/re/ghidra_proj/avcam.gpr` and `/home/brennan/a7iii/a7iii decomp.gpr`. They were left untouched and were not selected as the open-gate project. No `.gpr` file or saved REA Evidence JSON was found under `/tmp` during the inventory. Temporary REA work from the failed request did not produce a retained Evidence file.
+Other preserved projects include `$HOME/a7iii/a7iii/re/ghidra_proj/avcam.gpr` and `$HOME/a7iii/a7iii decomp.gpr`. They were left untouched and were not selected as the open-gate project. No `.gpr` file or saved REA Evidence JSON was found under `/tmp` during the inventory. Temporary REA work from the failed request did not produce a retained Evidence file.
 
 Ghidra's actual install directory is one level inside the path supplied by the user:
 
 ```text
-/home/brennan/ghidra_12.2_PUBLIC_20261016/ghidra_12.2_PUBLIC
+$HOME/ghidra_12.2_PUBLIC_20261016/ghidra_12.2_PUBLIC
 ```
 
 REA's provider check reports Ghidra 12.2, `analyzeHeadless`, the native decompiler, and Java as healthy at that path.
@@ -217,9 +217,9 @@ and a 9-byte copy; no path to movie geometry, ExlHelper, sensor readout, or MPR 
 in this profile.
 
 The next REA step is to set startup variables for the existing primary project and reconnect:
-`REA_GHIDRA_PROJECT_PATH=/home/brennan/a7iii/ghidra_work/a7iii_opengate.gpr` and
+`REA_GHIDRA_PROJECT_PATH=$HOME/a7iii/ghidra_work/a7iii_opengate.gpr` and
 `REA_GHIDRA_PROGRAM_NAME="av-cam with 0x635c6000 base"`. REA's guidance says it opens an owned,
-fingerprint-bound read-only copy. The current sandbox marks `/home/brennan/.codex/config.toml`
+fingerprint-bound read-only copy. The current sandbox marks `$HOME/.codex/config.toml`
 read-only, so those variables were not added here; user-side config edit and MCP restart are needed
 before REA can use that project.
 

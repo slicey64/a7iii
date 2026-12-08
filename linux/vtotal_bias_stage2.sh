@@ -224,6 +224,30 @@
 #     ./linux/vtotal_bias_stage2.sh --ve19tall-off --firmware-shown 4.04
 #     >>> repeat the mode/recording cycle, then dump without restarting
 #     ./linux/vtotal_bias_stage2.sh --after --firmware-shown 4.04
+#
+# STAGE C LOGGING HOOK (levels 86/87; offline build and harness required first)
+# Pipeline: Claude does the thinking; Codex does the doing. Firmware analysis, builds, and hashes are Codex work;
+# experiment design, evidence judgement, and verification stay with Claude.
+#   Pipeline: Claude does the thinking; Codex does the doing. Evidence judgement and verification stay with Claude.
+#   Hook vtable A slot 6 at 0x646bb260, used by FUN_63ced432 to select an rt_t14 row.
+#   Records the context, selected row, selector, returned pointer and w27. It does not prove the
+#   returned row becomes the sgc1_param staging block.
+#   IMPORTANT: the helper writes executable bytes through /dev/mem pread/pwrite but has no explicit
+#   instruction-cache synchronization. Treat --hook as blocked until Claude reviews that platform path.
+#   Do not install while recording. The existing service workflow needs the powered camera in USB
+#   Mass Storage/service mode. It pauses the imaging path during the helper session; return to movie
+#   mode afterward, allow the copy path to run, then reconnect for off and the read-only SHM dump.
+#   Keep the same power-on between install, observation, off and dump. A restart/battery pull also
+#   removes the RAM redirect, but erases its records. These lines are operator notes only.
+#
+#     ./linux/vtotal_bias_stage2.sh --hook-dry --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --hook --firmware-shown 4.04
+#     # Leave service mode, return to movie mode, and let the intended path run; no restart.
+#     ./linux/vtotal_bias_stage2.sh --hook-off-dry --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --hook-off --firmware-shown 4.04
+#     ./linux/vtotal_bias_stage2.sh --liro-shm --firmware-shown 4.04
+#   Decode mem_liro_shm_0x64860000.bin using LOGGING_HOOK_DESIGN.md §3.
+#   The offline harness does not establish camera cache behavior or frame timing.
 #   ./vtotal_bias_stage2.sh --table A B      only the cells that changed between two sessions
 #   ./vtotal_bias_stage2.sh --compare        the ten Wave 39 offsets of the last two full dumps
 #   sudo ./vtotal_bias_stage2.sh --baseline  a full read-only dump
@@ -252,7 +276,8 @@ CALLER_PWD="$PWD"
 SELF=$(cd "$(dirname "$0")" && printf '%s/%s\n' "$PWD" "$(basename "$0")")
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"
-FW=${FW:-/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}
+FW=${FW:-$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}
+A7_PYTHON=${A7_PYTHON:-$HOME/.venv-a7iii/bin/python3}
 SCRIPTS="$HERE/../research/deep_analysis/scripts"
 PRIVATE=${PRIVATE:-"$HERE/../windows/camera_private"}   # overridable so --compare can be tested on synthetic sessions
 
@@ -276,6 +301,23 @@ verify() {
   python3 -B "$HERE/test_partial_answer.py" | tail -2
   python3 -B "$HERE/test_partial_answer.py" \
     | grep -q "SELFTEST PASS" || { echo "salvage gates FAILED; not running" >&2; exit 1; }
+}
+
+verify_hook() {
+  for wave in 57 58 59; do
+    echo "== verifying hook prerequisites (wave$wave selftest) =="
+    FW="$FW" python3 -I -B "$SCRIPTS/wave$wave.py" selftest | tail -2
+    FW="$FW" python3 -I -B "$SCRIPTS/wave$wave.py" selftest \
+      | grep -q "SELFTEST PASS" || { echo "wave$wave gates FAILED; not running" >&2; exit 1; }
+  done
+  echo "== verifying the selector, vtable target, and copy-call audit =="
+  FW="$FW" python3 -I -B "$SCRIPTS/trace_rt_t14_selector.py" selftest | tail -2
+  FW="$FW" python3 -I -B "$SCRIPTS/trace_rt_t14_selector.py" selftest \
+    | grep -q "SELFTEST PASS" || { echo "selector gates FAILED; not running" >&2; exit 1; }
+  echo "== verifying stock and hooked control flow in Unicorn =="
+  "$A7_PYTHON" -I -B "$SCRIPTS/hook_harness.py" selftest | tail -2
+  "$A7_PYTHON" -I -B "$SCRIPTS/hook_harness.py" selftest \
+    | grep -q "SELFTEST PASS" || { echo "hook harness FAILED; not running" >&2; exit 1; }
 }
 
 # The delta between the two most recent dump sessions that carry the bias object.
@@ -377,7 +419,7 @@ case "${1-}" in
     exec python3 -I -B "$HERE/diff_dump.py" "$BASE" "$NEW" ;;
   --build)
     cd "$HERE/../windows/tools/camera_tests/K2_open_gate/helper" || exit 1
-    PATH="/home/brennan/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias|vrow|ve19|ve22"
+    PATH="$HOME/.venv-a7iii/bin:$PATH" bash build_m3og.sh | grep -E "vtbias|vrow|ve19|ve22|hook"
     exit $? ;;
   --dry-run)  verify; STEP=vtbias;     MODE=--dry-run ;;
   --write)    verify; STEP=vtbias;     MODE=--go ;;
@@ -418,6 +460,11 @@ case "${1-}" in
   --ve19tall-dry) verify; STEP=ve19tall; MODE=--dry-run ;;
   --ve19tall)     verify; STEP=ve19tall; MODE=--go ;;
   --ve19tall-off)         STEP=ve19tall_off; MODE=--go ;;
+  # Stage C: log rt_t14 row selections through vtable A slot 6, then restore the stock pointer.
+  --hook-dry)     verify; verify_hook; STEP=hook;     MODE=--dry-run ;;
+  --hook)         verify; verify_hook; STEP=hook;     MODE=--go ;;
+  --hook-off-dry) verify; verify_hook; STEP=hook_off; MODE=--dry-run ;;
+  --hook-off)     verify; verify_hook; STEP=hook_off; MODE=--go ;;
   # Step 0: read-only memory coverage; all calls stay behind the wrapper's design/salvage checks.
   --tail-pre-dry)       verify; STEP=tail_pre;     MODE=--dry-run ;;
   --tail-pre)           verify; STEP=tail_pre;     MODE=--go ;;

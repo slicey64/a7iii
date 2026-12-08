@@ -314,7 +314,7 @@ function or resolved xref in this selected-entry profile, so its role remains un
 
 The best next REA view is the existing combined Ghidra project opened read-only, so its prior
 mixed-mode analysis can be checked for the table owner and dispatcher. REA requires startup settings
-`REA_GHIDRA_PROJECT_PATH=/home/brennan/a7iii/ghidra_work/a7iii_opengate.gpr` and
+`REA_GHIDRA_PROJECT_PATH=$HOME/a7iii/ghidra_work/a7iii_opengate.gpr` and
 `REA_GHIDRA_PROGRAM_NAME="av-cam with 0x635c6000 base"`, followed by an MCP restart. The current
 session remains the raw selected-entry diagnostic profile.
 

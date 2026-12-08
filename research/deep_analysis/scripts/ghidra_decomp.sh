@@ -13,9 +13,9 @@ fi
 OUT="$1"
 shift
 
-DEFAULT_FW="/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"
+DEFAULT_FW="$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"
 FW_PATH="${FW:-$DEFAULT_FW}"
-GHIDRA_DIR="${GHIDRA_HOME:-/home/brennan/ghidra_12.2_PUBLIC_20261016/ghidra_12.2_PUBLIC}"
+GHIDRA_DIR="${GHIDRA_HOME:-$HOME/ghidra_12.2_PUBLIC_20261016/ghidra_12.2_PUBLIC}"
 HEADLESS="$GHIDRA_DIR/support/analyzeHeadless"
 JAVA_HOME_DIR="${JAVA_HOME:-/usr/lib/jvm/java-27-openjdk}"
 

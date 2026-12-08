@@ -58,7 +58,7 @@ documented Python and build script:
 ```sh
 cd windows/tools/camera_tests/K2_open_gate/helper
 ZIG_GLOBAL_CACHE_DIR=/tmp/a7iii-zig-global ZIG_LOCAL_CACHE_DIR=/tmp/a7iii-zig-local \
-  ZIG_PYTHON=/home/brennan/.venv-a7iii/bin/python3 bash build_m3og.sh
+  ZIG_PYTHON=$HOME/.venv-a7iii/bin/python3 bash build_m3og.sh
 ```
 
 | Level | Library | SHA-256 |

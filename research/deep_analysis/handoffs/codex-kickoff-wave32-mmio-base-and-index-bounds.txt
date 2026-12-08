@@ -11,10 +11,10 @@ re-measuring it.
 
 ## Mandatory Startup Check
 ```bash
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/picxref.py selftest
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/litmap.py selftest
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/gotxref.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/picxref.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/litmap.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/gotxref.py selftest
 ```
 (All four require `$FW`; the runner exports it.)
 

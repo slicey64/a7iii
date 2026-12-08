@@ -11,8 +11,8 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../../.." && pwd)"
 HANDOFFS="$REPO/research/deep_analysis/handoffs"
 SCRIPTS="$REPO/research/deep_analysis/scripts"
-PY="/home/brennan/.venv-a7iii/bin/python3"
-export FW="${FW:-/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
+PY="$HOME/.venv-a7iii/bin/python3"
+export FW="${FW:-$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
 
 cd "$REPO"
 

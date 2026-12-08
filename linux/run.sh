@@ -7,12 +7,12 @@
 cd "$(dirname "$0")" || exit 1
 if [ -x "${LINUX_PY:-}" ]; then
   PY="$LINUX_PY"
-elif [ -x "/home/brennan/.venv-a7iii/bin/python" ]; then
-  PY="/home/brennan/.venv-a7iii/bin/python"
+elif [ -x "$HOME/.venv-a7iii/bin/python" ]; then
+  PY="$HOME/.venv-a7iii/bin/python"
 elif [ -x "$PWD/.venv/bin/python" ]; then
   PY="$PWD/.venv/bin/python"
 else
-  echo "Linux Python environment with pyusb not found (checked /home/brennan/.venv-a7iii and linux/.venv)." >&2
+  echo "Linux Python environment with pyusb not found (checked $HOME/.venv-a7iii and linux/.venv)." >&2
   exit 1
 fi
 case "${M3_SCRIPT:-K1_readonly/m3_check.py}" in

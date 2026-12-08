@@ -35,7 +35,7 @@ Key sites already located in `av-cam.bin` (4.04):
 
 ## Startup & Decompilation Commands
 ```bash
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
 bash research/deep_analysis/scripts/ghidra_decomp.sh /tmp/decomp_wave29_ec.c \
   0x63bae984 0x63bae934 0x63bad61c 0x63bcce84 \
   0x63bc7fd4 0x63bc8158 0x63bc840c 0x63bc85d0 0x63bc86e4 0x63bc87d4 0x63bc8824 0x63bc8910 \
@@ -58,5 +58,5 @@ bash research/deep_analysis/scripts/ghidra_decomp.sh /tmp/decomp_wave29_ec.c \
 ## Deliverables & Local Commit Protocol
 1. Write all static findings cleanly into `docs/11-bionzx-targets-map.md` (add `### Follow-up: Y = 226 Ceiling & Upstream Diff (Wave 29)` under `§1`) and append Wave 29 to `research/deep_analysis/FINDINGS.md`.
 2. Update the top summary banner in `research/deep_analysis/HANDOFF_ANTIGRAVITY.md`.
-3. Re-run `/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest`.
+3. Re-run `$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest`.
 4. Commit **locally** on branch `deep-analysis` ONLY (`NO git push`, `NO` `.json`/binary build outputs inside the repo). Keep intermediate `.c`/clone files in `/tmp`.

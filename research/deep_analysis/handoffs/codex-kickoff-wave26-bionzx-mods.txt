@@ -1,5 +1,5 @@
 You are continuing static reverse-engineering of Sony A7III (ILCE-7M3, fw 4.04) `av-cam.bin`
-and its companion ELF libraries in `/home/brennan/a7iii-deep-analysis` on branch `deep-analysis`.
+and its companion ELF libraries in `$HOME/a7iii-deep-analysis` on branch `deep-analysis`.
 This is **WAVE 26** — use **REA + Ghidra 12.2** plus the repo's Capstone tooling (`picxref`,
 `gotxref`, `ptrslice`, `recscan`, and `vdispatch` if present) to deconstruct the highest-leverage
 `ivica00/bionz-x-research` targets on the A7 III (`slog3_ext`, `HD 50->100M`, `movie_nr`, and
@@ -13,16 +13,16 @@ MANDATORY STARTUP, REA PROTOCOL & HARD CONSTRAINTS (non-negotiable)
    - `research/aic_uncompressed_1080p/BIONZX_COMPARISON_2026-12-01.md`
    - `research/deep_analysis/HANDOFF_ANTIGRAVITY.md` (§2, §3, §4 R1–R15, §8)
    - `research/deep_analysis/FINDINGS.md` (Wave 19, Wave 24, and Wave 25 if present)
-   - `/home/brennan/.agents/skills/reverse-engineer-anything/SKILL.md`
+   - `$HOME/.agents/skills/reverse-engineer-anything/SKILL.md`
 2. Confirm branch `deep-analysis`. NEVER `git push`, NEVER switch branches, commit locally only.
-3. Verify `$FW` (`/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin`)
+3. Verify `$FW` (`$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin`)
    SHA-256 == `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`.
 4. **REA + Ghidra 12.2 workflow (MANDATORY):**
    - For `av-cam.bin`, reuse the pre-imported Ghidra project
-     (`REA_GHIDRA_PROJECT_PATH=/home/brennan/a7iii/ghidra_work/a7iii_opengate.gpr`,
+     (`REA_GHIDRA_PROJECT_PATH=$HOME/a7iii/ghidra_work/a7iii_opengate.gpr`,
      `REA_GHIDRA_PROGRAM_NAME="av-cam with 0x635c6000 base"`) via `open_binary(provider_id="ghidra")`,
      summary-first (`detail: "summary"` + `inspect_analysis_view`).
-   - For companion Linux ELF libraries under `/home/brennan/a7iii/nflasha15_ext/` (e.g.
+   - For companion Linux ELF libraries under `$HOME/a7iii/nflasha15_ext/` (e.g.
      `lib/libmpr.so`, `lib/dataflowInfraFramework.so`, `lib/libObj.so`), use REA's target-free
      ELF tools (`inspect_native_exports`, `inspect_elf_dependencies`) first; if you need Ghidra
      decompilation on `libmpr.so` (`a7iii_opengate.gpr` also contains `libmpr.so`!) or another

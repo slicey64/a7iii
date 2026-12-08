@@ -1,5 +1,5 @@
 You are continuing static reverse-engineering of Sony A7III (ILCE-7M3, fw 4.04) `av-cam.bin`
-in `/home/brennan/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 27** — combine
+in `$HOME/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 27** — combine
 **REA + Ghidra 12.2** and independent Capstone checks to close the structural/audit debt from
 `HANDOFF_ANTIGRAVITY.md` §7 and `docs/10-deep-analysis-a7iii.md`:
   1. **Q3**: Independent re-derivation of Antigravity's Wave 16 `picmap`/`picxref` counts.
@@ -15,13 +15,13 @@ MANDATORY STARTUP, REA PROTOCOL & HARD CONSTRAINTS (non-negotiable)
    - `research/deep_analysis/HANDOFF_ANTIGRAVITY.md` (§5, §6, §7 Q3, §8 Error Log)
    - `docs/10-deep-analysis-a7iii.md` (KPI scorecard & 10 domain shards)
    - `research/deep_analysis/FINDINGS.md` (Wave 16, Wave 19 Q1, and most recent Wave)
-   - `/home/brennan/.agents/skills/reverse-engineer-anything/SKILL.md`
+   - `$HOME/.agents/skills/reverse-engineer-anything/SKILL.md`
 2. Confirm branch `deep-analysis`. NEVER `git push`, NEVER switch branches, commit locally only.
-3. Verify `$FW` (`/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin`)
+3. Verify `$FW` (`$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin`)
    SHA-256 == `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`.
 4. **REA + Ghidra 12.2 usage:**
    - Open `av-cam.bin` via `open_binary(provider_id="ghidra")` using the pre-configured
-     `REA_GHIDRA_PROJECT_PATH=/home/brennan/a7iii/ghidra_work/a7iii_opengate.gpr`
+     `REA_GHIDRA_PROJECT_PATH=$HOME/a7iii/ghidra_work/a7iii_opengate.gpr`
      (`REA_GHIDRA_PROGRAM_NAME="av-cam with 0x635c6000 base"`), summary-first.
    - Use REA for **Job 27.3** (decompiling the ARM32 boot/exception routines in
      `0x64696c00..0x6469bc00` and top unnamed MMIO page referrers) and as an independent

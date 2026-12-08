@@ -36,7 +36,7 @@ The separate Creative Style thread now traces menu `ProcId=40` through the
 `CmnViewProcessDataMgr` to `CmnViewProcessDataElementCustomCreativeStyle`, then to model key
 `@M00B`, operation `0x26`, and its ParamList via the stock request dispatcher. Its remaining
 registry-to-sequence and ParamList-field gaps are summarized in
-[`A7M3_RESEARCH.md`](/home/brennan/bionz-x-research/mods/film_sims/live_picker/A7M3_RESEARCH.md).
+[`A7M3_RESEARCH.md`]($HOME/bionz-x-research/mods/film_sims/live_picker/A7M3_RESEARCH.md).
 This native menu route is not evidence that the separate DevelopController/SplitEncode path
 provides a still-photo LUT or live-preview injection point.
 

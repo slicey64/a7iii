@@ -49,5 +49,5 @@ mass-storage driver requires root in the current host setup. Keep installing
 packages into the virtual environment as your regular user. For example:
 
 ```sh
-sudo /home/brennan/a7iii-deep-analysis/.venv/bin/python -I -B /home/brennan/a7iii-deep-analysis/windows/tools/camera_tests/K4_arrivederci_log/arrivederci_test.py --run-pack --pack /home/brennan/Downloads/a7m3-fw404-ram-test-pack-v3.zip --firmware-shown 4.04
+sudo $HOME/a7iii-deep-analysis/.venv/bin/python -I -B $HOME/a7iii-deep-analysis/windows/tools/camera_tests/K4_arrivederci_log/arrivederci_test.py --run-pack --pack $HOME/Downloads/a7m3-fw404-ram-test-pack-v3.zip --firmware-shown 4.04
 ```

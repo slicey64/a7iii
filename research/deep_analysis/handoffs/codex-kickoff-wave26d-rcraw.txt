@@ -5,9 +5,9 @@ To minimize tokens, run the prebuilt scripts first instead of scanning from scra
 
 ## Mandatory 1-command startup
 ```bash
-export FW=/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py --target rcraw
+export FW=$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py --target rcraw
 ```
 
 ## Context already verified (do not re-derive)

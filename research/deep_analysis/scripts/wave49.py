@@ -12,6 +12,7 @@ import, and are pinned in the runner. And they check the interlock is really in 
     wave49.py selftest
     wave49.py diffbuild     rebuild with a moved offset and prove the address is baked in
 """
+import os
 import hashlib
 import re
 import struct
@@ -241,7 +242,7 @@ def diffbuild():
 
 
 def env_py():
-    for c in ("/home/brennan/.venv-a7iii/bin/python3", "python3"):
+    for c in (os.path.expanduser("~/.venv-a7iii/bin/python3"), "python3"):
         if Path(c).exists() or c == "python3":
             return c
     return "python3"

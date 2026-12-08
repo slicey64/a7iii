@@ -1,5 +1,5 @@
 You are continuing static reverse-engineering of Sony A7III (ILCE-7M3, fw 4.04) `av-cam.bin`
-in `/home/brennan/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 25** — use
+in `$HOME/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 25** — use
 **REA + Ghidra 12.2** together with the repo's Capstone tooling (`picxref`, `gotxref`, `ptrslice`,
 `recscan`) to:
   1. Produce R15 positive controls and build `scripts/vdispatch.py` (virtual-dispatch scanner).
@@ -14,17 +14,17 @@ MANDATORY STARTUP, REA PROTOCOL & HARD CONSTRAINTS (non-negotiable)
    - `research/deep_analysis/HANDOFF_ANTIGRAVITY.md` (§2 Hard Constraints, §3 All 5 Channels,
      §4 Rules R1–R15, §5 Tooling, §8 Error Log 1–21).
    - `research/deep_analysis/FINDINGS.md` — **Wave 22, Wave 23, and Wave 24** in full.
-   - `/home/brennan/.agents/skills/reverse-engineer-anything/SKILL.md` (summary-first, Evidence IDs,
+   - `$HOME/.agents/skills/reverse-engineer-anything/SKILL.md` (summary-first, Evidence IDs,
      no repeating unchanged failed calls, fallback to `rea` CLI if MCP blocks).
 2. Confirm branch `deep-analysis`. NEVER `git push`, NEVER switch branches, commit locally only.
-3. Verify `$FW` (`/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin`)
+3. Verify `$FW` (`$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin`)
    SHA-256 == `e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7` (18,449,784 bytes,
    Thumb-2 LE, base `0x635C6000`, `.text` end `0x63DCE15C`, `.bss` zero run `0x64046115..0x64696c80`).
 4. **REA + Ghidra 12.2 usage (MANDATORY):**
    - Check `binary_session({})` first, then call `open_binary` ONCE in the wired `rea` MCP server
      with explicit raw-binary parameters (do NOT set `REA_GHIDRA_PROJECT_PATH` — REA 7.0.0 rejects
      existing-project mode on `raw-binary` targets like `av-cam.bin`):
-     `path: "/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"`,
+     `path: "$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"`,
      `provider_id: "ghidra"`, `format: "raw-binary"`, `architecture: "arm"`,
      `architecture_variant: "armv7e-m"`, `base_address: "0x635c6000"`, `entry_point: "0x635c6000"`.
    - **One persistent MCP session only:** The first Ghidra call after `open_binary` triggers cold

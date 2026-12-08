@@ -6,10 +6,10 @@ An independent audit of commit `7f9978c` (Wave 31) confirmed the main qualitativ
 
 ## Mandatory Startup Check
 ```bash
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/picxref.py selftest
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/litmap.py selftest
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/gotxref.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/picxref.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/litmap.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/gotxref.py selftest
 ```
 
 ## Required Verifications & Corrections

@@ -26,10 +26,10 @@ DA_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$DA_DIR/../.." && pwd)"
 
 KICKOFF=""
-FW="${FW:-/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
-A7III_DIR="${A7III_DIR:-/home/brennan/a7iii}"
-GHIDRA_DIR="${GHIDRA_INSTALL_DIR:-/home/brennan/ghidra_12.2_PUBLIC_20261016/ghidra_12.2_PUBLIC}"
-GHIDRA_PROJECT="${REA_GHIDRA_PROJECT_PATH:-/home/brennan/a7iii/ghidra_work/a7iii_opengate.gpr}"
+FW="${FW:-$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin}"
+A7III_DIR="${A7III_DIR:-$HOME/a7iii}"
+GHIDRA_DIR="${GHIDRA_INSTALL_DIR:-$HOME/ghidra_12.2_PUBLIC_20261016/ghidra_12.2_PUBLIC}"
+GHIDRA_PROJECT="${REA_GHIDRA_PROJECT_PATH:-$HOME/a7iii/ghidra_work/a7iii_opengate.gpr}"
 GHIDRA_PROGRAM="${REA_GHIDRA_PROGRAM_NAME:-av-cam with 0x635c6000 base}"
 PY="${PY:-}"
 REA_BIN="${REA_BIN:-}"
@@ -87,7 +87,7 @@ if [[ -z "$REA_BIN" ]]; then
   if command -v rea >/dev/null 2>&1; then
     REA_BIN="$(command -v rea)"
   else
-    REA_CACHE="$(ls -1 /home/brennan/.npm/_npx/*/node_modules/.bin/rea 2>/dev/null | head -n 1 || true)"
+    REA_CACHE="$(ls -1 $HOME/.npm/_npx/*/node_modules/.bin/rea 2>/dev/null | head -n 1 || true)"
     if [[ -n "$REA_CACHE" && -x "$REA_CACHE" ]]; then
       REA_BIN="$REA_CACHE"
     fi
@@ -170,7 +170,7 @@ LOCAL LINUX ENVIRONMENT & REA/GHIDRA PATHS (pre-verified by run_codex_wave.sh):
   - Note: REA 7.0.0 rejects REA_GHIDRA_PROJECT_PATH on raw-binary targets (av-cam.bin), so
     REA_GHIDRA_PROJECT_PATH is intentionally UNSET for the wired \`rea\` MCP server.
 - REA (Reverse Engineer Anything):
-  - Skill guide: /home/brennan/.agents/skills/reverse-engineer-anything/SKILL.md
+  - Skill guide: $HOME/.agents/skills/reverse-engineer-anything/SKILL.md
   - MCP server \`rea\` is wired for this run without REA_GHIDRA_PROJECT_PATH. Open av-cam.bin ONCE
     in the MCP session using:
     \`open_binary(path="$FW", provider_id="ghidra", format="raw-binary", architecture="arm", architecture_variant="armv7e-m", base_address="0x635c6000", entry_point="0x635c6000")\`
@@ -194,7 +194,7 @@ CODEX_ARGS=(exec -C "$REPO_ROOT" -o "$LAST_MSG")
 if [[ "$FULL_AUTO" -eq 1 ]]; then
   CODEX_ARGS+=(--dangerously-bypass-approvals-and-sandbox)
 else
-  CODEX_ARGS+=(--approve-for-me --add-dir "$A7III_DIR" --add-dir "/home/brennan/ghidra_12.2_PUBLIC_20261016")
+  CODEX_ARGS+=(--approve-for-me --add-dir "$A7III_DIR" --add-dir "$HOME/ghidra_12.2_PUBLIC_20261016")
 fi
 [[ -n "$MODEL" ]] && CODEX_ARGS+=(-m "$MODEL")
 

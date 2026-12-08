@@ -61,7 +61,7 @@
 
 ## Gate results
 
-**[Inferred]** Full HANDOFF.md §6 suite plus the requested Wave 56 and selector gates passed on the final helper and runner state. `FW` was set for the suite; `m3og.py` used `/home/brennan/.venv-a7iii/bin/python3`.
+**[Inferred]** Full HANDOFF.md §6 suite plus the requested Wave 56 and selector gates passed on the final helper and runner state. `FW` was set for the suite; `m3og.py` used `$HOME/.venv-a7iii/bin/python3`.
 
 - **[Inferred]** The first wave40/wave45 invocations returned `set FW to av-cam.bin`; both were rerun with the HANDOFF firmware path and passed. The first `m3og.py --selftest` run exposed one failure: the canned camera did not preserve simulated `rt_t14` changes between sessions, so its ladder could not model the helper's stock-state refusal. I updated only the canned state model, kept the ladder assertion unchanged, and reran the selftest successfully. No gate expectation was weakened or changed.
 

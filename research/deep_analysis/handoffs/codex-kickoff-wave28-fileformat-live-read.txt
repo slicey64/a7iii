@@ -1,5 +1,5 @@
 You are continuing work on the Sony A7III (ILCE-7M3, fw 4.04) project in
-`/home/brennan/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 28**.
+`$HOME/a7iii-deep-analysis` on branch `deep-analysis`. This is **WAVE 28**.
 
 **READ THIS FIRST: this is NOT a static-RE wave.** Waves 1-25 were static analysis of
 `av-cam.bin`, and waves 26/27 (already drafted in this directory) continue that. This wave is a
@@ -75,7 +75,7 @@ Step 3 — Read and decode.
   Read 4 bytes LE at `+0x1f4`; the value is the zero-extended byte. Decode the input value through
   the mapper, then name the resulting `stream_type` with the repo's own tool:
 
-      export FW=/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
+      export FW=$HOME/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin
       python3 -I scripts/enumtab.py selftest
       python3 -I scripts/enumtab.py decode 0x639fd39c --kind tbb --count 0x16
 

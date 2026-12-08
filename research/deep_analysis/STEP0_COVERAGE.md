@@ -36,7 +36,7 @@
 **[Inferred]** Example operator command for the candidate window (not run here):
 
 ```sh
-/home/brennan/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py sweep \
+$HOME/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py sweep \
   --start 0x64000000 --size 0x00400000 --needle 0x64200000 \
   --firmware-shown 4.04 --go
 ```
@@ -68,10 +68,10 @@ Evidence: `helper/build_m3og.sh` build/hash loop; `m3og.py`, `STEPS`; `sha256sum
 **[Inferred]** These four commands are separate operator runs; none was run here:
 
 ```sh
-/home/brennan/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py tail_pre --firmware-shown 4.04 --go
-/home/brennan/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py liro_shm --firmware-shown 4.04 --go
-/home/brennan/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py liro_code --firmware-shown 4.04 --go
-/home/brennan/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py tail_post --firmware-shown 4.04 --go
+$HOME/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py tail_pre --firmware-shown 4.04 --go
+$HOME/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py liro_shm --firmware-shown 4.04 --go
+$HOME/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py liro_code --firmware-shown 4.04 --go
+$HOME/.venv-a7iii/bin/python3 -B windows/tools/camera_tests/K2_open_gate/m3og.py tail_post --firmware-shown 4.04 --go
 ```
 
 ## Stall cost and limits

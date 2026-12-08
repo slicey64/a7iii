@@ -14,7 +14,7 @@ Read-only reverse engineering ONLY on A7 III (`ILCE-7M3`) FW 4.04 `av-cam.bin` (
 
 ## Mandatory Startup Check
 ```bash
-/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
+$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest
 ```
 
 ## Track A (PRIMARY) — Find the Table's **Consumer**, Not More Class Metadata
@@ -51,5 +51,5 @@ Wave 30 named this as its own next target and did not reach it. `0x63BAE984` pro
 ## Deliverables & Local Commit Protocol
 1. Update `docs/11-bionzx-targets-map.md` (add `### Follow-up: DevYcSetter Table Consumer & 226 Falsification (Wave 31)` under `§1`) and append Wave 31 to `research/deep_analysis/FINDINGS.md`.
 2. Update the top summary banner in `research/deep_analysis/HANDOFF_ANTIGRAVITY.md`.
-3. Re-run `/home/brennan/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest`.
+3. Re-run `$HOME/.venv-a7iii/bin/python3 -I research/deep_analysis/scripts/bionzx_presearch.py selftest`.
 4. Commit **locally** on branch `deep-analysis` ONLY (`NO git push`, `NO` `.json`/binary build outputs inside the repo). Keep intermediate `.c`/clone files in `/tmp`.

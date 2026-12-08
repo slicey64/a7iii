@@ -2,7 +2,7 @@
 # Build K3_slog3_ext helper libraries (check, apply, putback), verify no FP/SIMD/imports, and print SHA-256.
 set -euo pipefail
 H="$(cd "$(dirname "$0")" && pwd)"
-PY="${ZIG_PYTHON:-/home/brennan/.venv-a7iii/bin/python3}"
+PY="${ZIG_PYTHON:-$HOME/.venv-a7iii/bin/python3}"
 cd "$H"
 
 for pair in 0:check 1:apply 2:putback; do
