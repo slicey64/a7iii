@@ -194,6 +194,8 @@ sys.path.insert(0, str(HERE.parent / "CT1_usb_first_contact"))
 import ct1_common as c                 # noqa: E402  guards, session log, pinned PMCA-RE
 import ct1_stage2_service as s2        # noqa: E402  connect(), libusb_devices()
 
+# Pipeline: Claude does the thinking; Codex does the doing. Claude owns evidence judgement and verification.
+
 KIT = "m3kit2_v14"
 TEST = "M3K2"
 EXPECTED_MODEL = "ILCE-7M3"
@@ -359,6 +361,11 @@ STEPS = {
                     "READ-ONLY second LIRO post-tail half: 0x64897000..0x648c5ffc (0x2effd bytes); emits a named mem range for salvage and diff_dump."),
     "context": ("libJit_m3og_context.so", "692b97595d450c9a755044fad1c0edf060362abc2b6a18d5396db4fa4c916381", False,
                 "READ-ONLY selector context: 0x641fec38..0x641fece7 (176 bytes), with decoded bound, five table bases, and the rt_t14/rt_t18 base predictions."),
+    # Pipeline: Claude does the thinking; Codex does the doing. Claude retains experiment design, evidence judgement, and verification.
+    "hook": ("libJit_m3og_hook.so", "80a37cb6d14187df63205bb22f6e42dfd80afb55806cfd242fe6e0586116f562", True,
+             "RAM-only rt_t14 selector logger candidate (level 86). Writes the LIRO interposer and 1808-byte SHM ring, verifies each write, then installs the vtable A slot-6 pointer at 0x646bb260 last. Refuses foreign code/SHM state or a non-stock pointer. Records caller LR, context, selected row, selector, returned row pointer, and w27 so the staging and gain-helper call sites can be distinguished; it does not prove the returned row becomes the sgc1_param staging block. No explicit data/instruction-cache synchronization is implemented; do not treat as run-ready."),
+    "hook_off": ("libJit_m3og_hook_off.so", "5a4e05c75878b1bc5978c8fb4e799a71163f020a313ce396fdfd8985bccbf66f", True,
+                 "RAM-only rt_t14 selector hook OFF (level 87). Restores and verifies the exact stock vtable pointer only when the installed pointer, code blob, and scratch header match this build."),
     "sweep": ("libJit_m3og_sweep.so", "279cbfec63cc188dd82641abe62aaf6070836f499737a03e872a2ef6bcc854d9", False,
               "READ-ONLY caller-parameterized 32-bit word sweep. Requires --start, --size and --needle; reads at most 0x400000 bytes and reports every hit address (up to the bounded report limit)."),
 }
@@ -962,6 +969,8 @@ def canned_result(step, state, sweep_args=None):
     set (0x40 / 0x02 = the refresh loop's bits, 0x100 = the front-end log). Returns (text, new state)."""
     name = {"stock": "READY (stock)", **{"test%d" % n: "READY (test %d applied)" % n for n in range(1, 25)}}
     state, _bar, gtxt = state.partition("|")
+    state, _hook_sep, hook_state = state.partition("#")
+    hook_state = hook_state or "off"
     state, _at, t14_state = state.partition("@")
     t14_state = t14_state or "stock"
     guard = int(gtxt or "0", 16)
@@ -978,7 +987,31 @@ def canned_result(step, state, sweep_args=None):
         lines += ["== tv system", "slot 28 hmax 0x0000020d slot 27 hmax 0x00000001  tv system 59.94 (slot 28)"]
         lines += ["VERDICT " + name[state], gline(guard)]
     new = state
-    if step in ("vtbias", "vtbias_off"):
+    if step in ("hook", "hook_off"):
+        level = 86 if step == "hook" else 87
+        lines += ["== write level %02x" % level,
+                  "hook site 0x646bb260 stock pointer 0x637b4921; accessor 0x637b4920",
+                  "LIRO code 0x648672e0; SHM scratch 0x64860000 length 0x00000710"]
+        if step == "hook":
+            if hook_state != "off":
+                lines.append("NOT DONE: unexpected/foreign redirect or LIRO contents (negative errno -16); nothing was repaired")
+            else:
+                hook_state = "installed"
+                lines += ["code written and read back first", "scratch header/ring written and read back second",
+                          "vtable pointer written and read back last",
+                          "NOTE: each record samples caller LR, selected rt_t14 row, and w27; this does not prove it becomes the sgc1_param staging block",
+                          "BLOCKER: explicit CPU data/instruction-cache synchronization is not implemented; offline pass does not establish runtime visibility",
+                          "DONE: hook code, 1808-byte SHM ring, and last-write vtable pointer were all read back"]
+        elif hook_state == "installed":
+            hook_state = "off"
+            lines += ["stock vtable pointer restored and read back",
+                      "DONE: stock vtable pointer restored and read back; LIRO code and scratch remain inert"]
+        elif hook_state == "off":
+            lines.append("NOTHING TO DO: stock vtable pointer is already restored")
+        else:
+            lines.append("NOT DONE: unexpected/foreign redirect or LIRO contents (negative errno -16); nothing was repaired")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("vtbias", "vtbias_off"):
         # Levels 44/45 touch no design block, so the verdict is unchanged either side of the write.
         # These lines mirror write_level() in m3og.c for a camera whose bias fields are still zero.
         lines.append("== write level " + ("2c" if step == "vtbias" else "2d"))
@@ -1248,6 +1281,8 @@ def canned_result(step, state, sweep_args=None):
                   "== camlog_last phys 0x031a2108 len 0x00002000", "(simulated camera log)", "== end"]
     lines.append("== done, bytes before this line: 0x00000100")
     state_out = new + ("@" + t14_state if t14_state != "stock" else "")
+    if hook_state != "off":
+        state_out += "#" + hook_state
     return ("\n".join(lines) + "\n").encode(), state_out + ("|%x" % guard if guard else "")
 
 
@@ -1483,7 +1518,8 @@ def selftest():
                 "vheight_off": "NOTHING TO DO", "ve19_off": "NOTHING TO DO",
                 "ve22_off": "NOTHING TO DO", "ve19h_off": "NOTHING TO DO",
                 "ve19ht_off": "NOTHING TO DO", "ve19w27_off": "NOTHING TO DO",
-                "ve19tall_off": "NOTHING TO DO", **{name: None for name in READ_ONLY_STEPS}}.get(step, "DONE")
+                "ve19tall_off": "NOTHING TO DO", "hook_off": "NOTHING TO DO",
+                **{name: None for name in READ_ONLY_STEPS}}.get(step, "DONE")
         expected_verdict = "READY (read-only)" if step in READ_ONLY_STEPS else "READY (stock)"
         check("%s: result header ok, complete, verdict %s%s" % (step, expected_verdict, "" if want is None else ", outcome " + want),
               f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == expected_verdict and f.get("outcome") == want, str(f.get("verdicts")))
@@ -1528,6 +1564,33 @@ def selftest():
             probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
             check("ve19tall_off simulator carries the geometry limitation and is a stock no-op",
                   all(x in probe_text for x in ("0x63e341ea", "0x63e38a92", "NOTHING TO DO: e19 already holds")), "")
+        if step == "hook":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("hook simulator preserves code, scratch, then vtable install order and scope limitation",
+                  all(x in probe_text for x in ("code written and read back first",
+                      "scratch header/ring written and read back second", "vtable pointer written and read back last",
+                      "caller LR, selected rt_t14 row, and w27", "does not prove it becomes the sgc1_param staging block",
+                      "explicit CPU data/instruction-cache synchronization is not implemented")), "")
+        if step == "hook_off":
+            probe_text = canned_result(step, "stock#installed")[0].decode("utf8", "replace")
+            check("hook_off simulator restores the vtable pointer and leaves LIRO code and records inert",
+                  "stock vtable pointer restored and read back" in probe_text and
+                  "LIRO code and scratch remain inert" in probe_text, "")
+    sim = make_sim(files=files, emulate=emulator())
+    hook_trial = []
+    for step in ("hook", "hook", "hook_off", "hook_off"):
+        s, _m, sim = simulate(step, sim)
+        facts = s.results.get("k2", {}).get("result", {})
+        hook_trial.append((step, facts.get("outcome")))
+    check("hook install/off ladder: repeat install refuses, off restores once, repeated off is a no-op",
+          hook_trial == [("hook", "DONE"), ("hook", "NOT DONE"),
+                         ("hook_off", "DONE"), ("hook_off", "NOTHING TO DO")], str(hook_trial))
+    sim = make_sim(files=files, emulate=emulator())
+    sim.state = "stock#foreign"
+    s, _m, sim = simulate("hook", sim)
+    facts = s.results.get("k2", {}).get("result", {})
+    check("hook simulator refuses foreign redirect/window state without repair",
+          facts.get("outcome") == "NOT DONE" and sim.state == "stock#foreign", str(facts.get("outcome")))
     sim = make_sim(files=files, emulate=emulator())
     trial = []
     for step in ("ve19w27", "ve19tall", "ve19w27_off", "ve19tall", "ve19tall_off", "ve19w27_off", "dump"):
@@ -1784,7 +1847,7 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, tail_pre, tail_pre_2, liro_shm, liro_code, tail_post, tail_post_2, context or sweep (plus matching _off steps)")
+        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, hook, tail_pre, tail_pre_2, liro_shm, liro_code, tail_post, tail_post_2, context or sweep (plus matching _off steps)")
     try:
         reject_write_request(args.step, args.write)
     except ValueError as exc:

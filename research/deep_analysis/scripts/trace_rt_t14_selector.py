@@ -40,7 +40,7 @@ Subcommands
 
 Env: FW=<path to av-cam.bin>, or --fw. BASE is 0x635C6000 (matches wave5.py).
 """
-import argparse, os, struct, sys
+import argparse, os, re, struct, sys
 
 BASE       = 0x635C6000      # av-cam.bin maps here; verified in selftest
 RT_T14     = 0x64200000      # the table itself (BSS)
@@ -81,6 +81,10 @@ ACCESSORS = (0x637b48f8, 0x637b4920, 0x637b4948, 0x637b4970, 0x637b4998)
 ACC_STRIDE = 0x28
 VTABLE_A, VTABLE_B = 0x646bb248, 0x646bb398   # 13 entries each; accessor is slot 6
 ACC_SLOT = 6
+# The containing C_ImagerCtrl_IMX410 object's vptr is a different vtable. Its
+# constructor loads 0x646bb130 from GOT slot 0x64758a90 and stores +8.
+CTRL_VTABLE = 0x646bb138
+CTRL_VTABLE_GOT = 0x64758a90
 # bionz-x's "Context 0x641fec38" is this object: it records that +0x18 holds the
 # rt_t18 base, and our slot-7 sibling reads [r0,#0x18] and strides by 0x34,
 # which is rt_t18's row size. So +0x14 should hold rt_t14's base.
@@ -91,13 +95,108 @@ KNOWN_HV   = {19: (455, 3300), 22: (455, 3300), 24: (455, 2640),
               25: (455, 3300), 28: (525, 2860)}
 KNOWN_GEO  = {19: (2000, 1124), 22: (1920, 1080), 24: (3840, 2160),
               25: (3840, 2160), 28: (6000, 3376)}
-DEFAULT_FW = ("/home/brennan/a7iii/fw_unpacked/firmware.tar_unpacked/"
-              "0700_part_image/dev/nflasha3_unpacked/av-cam.bin")
+DEFAULT_FW = os.path.expanduser(
+    "~/a7iii/fw_unpacked/firmware.tar_unpacked/"
+    "0700_part_image/dev/nflasha3_unpacked/av-cam.bin")
+
+# Independent second trampoline candidate: the sgc1_param copy call in
+# FUN_638e4814. These are kept here with the selector trace because they are
+# firmware facts used by the Stage C hook design.
+COPY_CALL       = 0x638E482E
+COPY_RESUME     = 0x638E4832
+COPY_CALL_BYTES = bytes.fromhex("ee f1 14 e9")  # Thumb BLX to ARM memcpy
+COPY_TARGET     = 0x63AD2A58
+HOOK_CODE       = 0x64864000
+COPY_DEST       = 0x64326DC4
 
 
 def load(path):
     with open(path, "rb") as fh:
         return fh.read()
+
+
+def _thumb_direct_branch_targets(img):
+    """Decode direct Thumb branch encodings at every halfword-aligned offset.
+
+    The scan deliberately does not depend on function boundaries: it is a
+    conservative byte-image audit, so a branch-looking encoding in data is
+    counted too. Indirect BX/BLX, TBB/TBH, and runtime-built targets are not
+    direct-immediate branches and are outside this check.
+    """
+    try:
+        from capstone import CS_ARCH_ARM, CS_MODE_LITTLE_ENDIAN, CS_MODE_THUMB, Cs
+    except ImportError as exc:
+        raise RuntimeError("Capstone is required for the direct-branch gate") from exc
+
+    md = Cs(CS_ARCH_ARM, CS_MODE_THUMB | CS_MODE_LITTLE_ENDIAN)
+    md.detail = False
+    hits = []
+    raw = img.fw
+
+    def is_short_branch(h):
+        # T16 B, B<cond> (excluding UDF/SVC encodings), CBZ, and CBNZ.
+        return ((h & 0xF800) == 0xE000
+                or ((h & 0xF000) == 0xD000 and ((h >> 8) & 0xF) < 0xE)
+                or (h & 0xF500) == 0xB100)
+
+    def branch_mnemonic(mnemonic):
+        return (mnemonic in ("b", "bl", "blx", "cbz", "cbnz")
+                or (mnemonic.startswith("b")
+                    and mnemonic not in ("bic", "bkpt", "bx")))
+
+    for off in range(0, len(raw) - 1, 2):
+        h = struct.unpack_from("<H", raw, off)[0]
+        # Thumb-2 B/BL/BLX/B<cond> instructions start with 11110.
+        if not is_short_branch(h) and (h & 0xF800) != 0xF000:
+            continue
+        decoded = next(md.disasm_lite(raw[off:off + 4], img.base + off, count=1), None)
+        if not decoded:
+            continue
+        _, _, mnemonic, op_str = decoded
+        if not branch_mnemonic(mnemonic):
+            continue
+        match = re.fullmatch(r"#?(0x[0-9a-fA-F]+)", op_str.strip())
+        if match:
+            target = int(match.group(1), 16) & ~1
+            if target in (COPY_CALL, COPY_CALL + 2):
+                hits.append((img.base + off, mnemonic, target))
+    return hits
+
+
+def _arm_direct_branch_targets(img):
+    """Find ARM-state B/BL/BLX-immediate encodings at word-aligned offsets."""
+    hits = []
+    for off in range(0, len(img.fw) - 3, 4):
+        word = struct.unpack_from("<I", img.fw, off)[0]
+        if (word & 0x0E000000) != 0x0A000000:
+            continue
+        imm24 = word & 0x00FFFFFF
+        cond = word >> 28
+        if cond == 0xF:  # BLX immediate: H is bit 24 and the low bit is zero.
+            delta = (imm24 << 2) | (((word >> 24) & 1) << 1)
+        else:            # B or BL immediate.
+            delta = imm24 << 2
+        if delta & (1 << 25):
+            delta -= 1 << 26
+        target = (img.base + off + 8 + delta) & 0xFFFFFFFF
+        if target in (COPY_CALL, COPY_CALL + 2):
+            hits.append((img.base + off, "arm-branch", target))
+    return hits
+
+
+def _copy_window_pointer_hits(img):
+    """Exact little-endian pointers to either halfword, Thumb bit optional."""
+    hits = []
+    for target in (COPY_CALL, COPY_CALL + 2):
+        for value in (target, target | 1):
+            needle, pos = struct.pack("<I", value), 0
+            while True:
+                pos = img.fw.find(needle, pos)
+                if pos < 0:
+                    break
+                hits.append((img.base + pos, value))
+                pos += 1
+    return hits
 
 
 class Image:
@@ -712,6 +811,134 @@ def g50(img):
     rows = {img.u32(ID_LIST + 4 * i): i for i in range(N_ENTRIES)}
     return (rows.get(7) == 19 and rows.get(11) == 30 and rows.get(15) == 29
             and rows.get(172) == 41 and rows.get(175) == 44)
+
+
+@gate("mode-apply slots +0x14/+0x1c read the +0x10/+0x18 sibling tables, not rt_t14")
+def g51(img):
+    # The dispatch words in vtable A name accessors at +0x10 (0x30 stride)
+    # and +0x18 (0x34 stride). rt_t14 is the separate +0x14 field with 0x78
+    # stride, selected by slot +0x18.
+    def object_offset(accessor):
+        h = img.u16(accessor + 8)  # ldr rN,[r0,#imm]
+        return ((h >> 6) & 0x1F) * 4
+    return (img.u32(VTABLE_A + 0x14) == 0x637B48F9
+            and img.u32(VTABLE_A + 0x1C) == 0x637B4949
+            and object_offset(0x637B48F8) == 0x10
+            and img.u16(0x637B48F8 + 10) == (0x2000 | 0x30)
+            and object_offset(0x637B4948) == 0x18
+            and img.u16(0x637B4948 + 10) == (0x2000 | 0x34))
+
+
+@gate("set-mode outer-controller slot +0xf4 resolves to 0x637b280c, not an rt_t14 reader")
+def g52(img):
+    # FUN_637b2340 installs the outer C_ImagerCtrl_IMX410 vptr from this GOT
+    # word plus 8. It is not the nested table object's vtable A.
+    return (img.u32(CTRL_VTABLE_GOT) + 8 == CTRL_VTABLE
+            and img.u32(CTRL_VTABLE + 0xF4) == 0x637B280D)
+
+
+@gate("anchored direct-call index has its gain-helper positive and no direct rt_t14-accessor call")
+def g53(img):
+    # functions.json records resolved immediate call edges. This positive makes
+    # the negative falsifiable; indirect/computed calls are outside this gate.
+    import json
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "functions.json"), encoding="utf-8") as fh:
+        funcs = json.load(fh)
+    callers = {f["va"] for f in funcs if "0x637B5268".lower() in
+               (c.lower() for c in (f.get("callees") or []))}
+    accessor_callers = [f["va"] for f in funcs if "0x637B4920".lower() in
+                        (c.lower() for c in (f.get("callees") or []))]
+    return (callers == {"0x637b549c", "0x637b5578"}
+            and accessor_callers == [])
+
+
+@gate("copy-param method maps mode ID, then conditionally dispatches rt_t14 slot +0x18")
+def g54(img):
+    # FUN_63ced432 obtains the list and bound from context +8/+4, maps the
+    # supplied mode ID with FUN_63cecfe6, then calls slot +0x18 with that row.
+    # r2 is param_2; the accessor returns the row only when param_2 is zero.
+    # The outer controller vtable names this method at slot +0x24.
+    return (img.u16(0x63CED106) == 0x6840  # ldr r0,[r0,#4]
+            and img.u16(0x63CED10A) == 0x6880  # ldr r0,[r0,#8]
+            and img.u32(CTRL_VTABLE + 0x24) == 0x63CED433
+            and img.u32(VTABLE_A + 0x18) == 0x637B4921
+            and img.u32(ID_LIST + 4 * 19) == 7
+            and img.u16(0x63CED45A) == 0xF7FF
+            and img.u16(0x63CED45C) == 0xFE56  # get context +8 ID-list pointer
+            and img.u16(0x63CED462) == 0xF7FF
+            and img.u16(0x63CED464) == 0xFE50  # get context +4 bound
+            and img.u16(0x63CED466) == 0x4632  # r2 = ID-list pointer
+            and img.u16(0x63CED468) == 0x4649  # r1 = requested mode ID
+            and img.u16(0x63CED46A) == 0x4603  # r3 = bound
+            and img.u16(0x63CED470) == 0xF7FF
+            and img.u16(0x63CED472) == 0xFDB9  # map ID to row via FUN_63cecfe6
+            and img.u16(0x63CED476) == 0x4606  # r6 = selected row index
+            and img.u16(0x63CED4C6) == 0xF8D4
+            and img.u16(0x63CED4C8) == 0x0270  # receiver = [this +0x270]
+            and img.u16(0x63CED4C4) == 0x463A  # r2 = param_2
+            and img.u16(0x63CED4CA) == 0x4631  # r1 = selected row index
+            and img.u16(0x63CED4CC) == 0x6803
+            and img.u16(0x63CED4CE) == 0x699B  # [vptr +0x18]
+            and img.u16(0x63CED4D0) == 0x4798)  # blx r3
+
+
+@gate("copy-call window is the four-byte BLX and the wrapper resumes at +4")
+def g55(img):
+    return (img.fw[COPY_CALL - img.base:COPY_CALL - img.base + 4]
+            == COPY_CALL_BYTES
+            and COPY_RESUME == COPY_CALL + 4
+            and img.u32(0x638E485C) == 0x00A425A2
+            and img.u32(0x638E485C) + 0x638E4822 == COPY_DEST
+            and img.u32(COPY_TARGET) == 0xE92D4001)  # ARM push {r0,lr}
+
+
+@gate("copy-call prologue saves r3/r4/r5/lr, then supplies r0/r1/r2 to memcpy")
+def g56(img):
+    return (img.u16(0x638E4814) == 0xB538  # push {r3,r4,r5,lr}; 16 bytes
+            and img.u16(0x638E4816) == 0x460D  # r5 = incoming r1
+            and img.u16(0x638E481A) == 0x4603  # r3 = incoming r0
+            and img.u16(0x638E4822) == 0x4620  # r0 = destination in r4
+            and img.u16(0x638E4828) == 0x4619  # r1 = source in r3
+            and img.fw[0x638E482A - img.base:0x638E482E - img.base]
+            == bytes.fromhex("4f f4 a2 72"))  # r2 = 0x144
+
+
+@gate("no direct immediate branch or exact pointer targets either halfword of the copy-call window")
+def g57(img):
+    return (not _thumb_direct_branch_targets(img)
+            and not _arm_direct_branch_targets(img)
+            and not _copy_window_pointer_hits(img))
+
+
+@gate("LIRO hook address is in range for Thumb B.W from the copy-call PC")
+def g58(img):
+    pc = COPY_CALL + 4
+    delta = HOOK_CODE - pc
+    # T4 B.W has a signed, halfword-aligned 25-bit byte displacement:
+    # -0x1000000 through +0xfffffe from the instruction's PC.
+    return (delta % 2 == 0 and -0x1000000 <= delta <= 0xFFFFFE
+            and delta == 0x00F7F7CE)
+
+
+@gate("event dispatcher loops back across four conditional FUN_6394f350 call sites")
+def g59(img):
+    # The event-loop back edge at 0x639500f0 returns to 0x6394fcb8. The four
+    # call sites below lie between those addresses; each loop iteration can
+    # select one site, while FUN_6394f350's own state checks decide whether
+    # that iteration reaches the sgc1_param copy.
+    calls = {
+        0x6394FF06: bytes.fromhex("ff f7 23 fa"),
+        0x6394FF28: bytes.fromhex("ff f7 12 fa"),
+        0x6394FF3A: bytes.fromhex("ff f7 09 fa"),
+        0x6394FF4E: bytes.fromhex("ff f7 ff f9"),
+    }
+    return (img.fw[0x639500F0 - img.base:0x639500F4 - img.base]
+            == bytes.fromhex("7f f4 e2 ad")
+            and all(img.fw[va - img.base:va - img.base + 4] == code
+                    for va, code in calls.items())
+            and img.fw[0x6394F44C - img.base:0x6394F450 - img.base]
+            == bytes.fromhex("95 f7 e2 f9"))  # f350 calls writer once per invocation
 
 
 def cmd_selftest(img, args):

@@ -113,13 +113,14 @@
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
+typedef signed int s32;
 typedef unsigned long long u64;
 
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 85)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63, 64 to 69 or 70 to 85"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 87)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63, 64 to 69, 70 to 85 or 86 to 87"
 #endif
 #define READ_ONLY_RANGE_LEVEL (LEVEL >= 78 && LEVEL <= 85)
 #define READ_ONLY_LEVEL (LEVEL == 1 || READ_ONLY_RANGE_LEVEL)
@@ -144,6 +145,8 @@ typedef unsigned long long u64;
 #define E19_PROBE_ONLY (LEVEL >= 70 && LEVEL <= 73)
 /* e19 readout isolation (74/76) and the combined tall window (75/77). */
 #define E19_TALL_PROBE_ONLY (LEVEL >= 74 && LEVEL <= 77)
+/* Stage C: 86 installs the RAM-only selector logger and 87 restores its vtable pointer. */
+#define HOOK_ONLY (LEVEL == 86 || LEVEL == 87)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
 #endif
@@ -175,6 +178,8 @@ struct range { const char *name; u32 va; u32 len; };
 #define VERSION "m3og_v16"
 #elif E19_TALL_PROBE_ONLY
 #define VERSION "m3og_v17"
+#elif HOOK_ONLY
+#define VERSION "m3og_v19"
 #else
 #define VERSION "m3og_v14"
 #endif
@@ -2146,6 +2151,214 @@ static void write_level(int idok, const int st[N_BLOCKS])
     show_vtotal("after");
     ps("DONE: 0x00000002 bytes written in 0x00000001 runs, each read back\n");
 }
+#elif HOOK_ONLY
+/* Stage C: a bounded logger around the rt_t14 row accessor in vtable A slot 6.
+ * Pipeline: Claude does the thinking; Codex does the doing. Claude owns evidence judgement and verification.
+ * All camera edits are RAM-only. Every write is read back; the redirect is written last. */
+#define HOOK_SITE_VA       0x646bb260u
+#define HOOK_ORIGINAL      0x637b4921u
+#define HOOK_ENTRY         (HOOK_CODE_VA | 1u)
+#define HOOK_CODE_BASE_VA  0x64864000u
+#define HOOK_CODE_VA       0x648672e0u
+#define HOOK_CODE_LEN      0x4000u
+#define HOOK_SHM_VA        0x64860000u
+#define HOOK_SHM_LEN       0x4000u
+#define HOOK_RECORD_SIZE   28u
+#define HOOK_RING_SLOTS    64u
+#define HOOK_SCRATCH_LEN   (16u + HOOK_RECORD_SIZE * HOOK_RING_SLOTS)
+#define HOOK_MAGIC         0x31434753u
+#define HOOK_VERSION       2u
+#define HOOK_MAX_BLOB      512u
+#define HOOK_BLOCK_SIZE    256u
+static const u8 hook_stock_entry[4] = {0x21, 0x49, 0x7b, 0x63};
+extern const u8 hook_trampoline_start[];
+extern const u8 hook_trampoline_end[];
+static u8 hook_old_code[HOOK_MAX_BLOB];
+static u8 hook_old_scratch[HOOK_SCRATCH_LEN];
+static u8 hook_new_scratch[HOOK_SCRATCH_LEN];
+
+static u32 hook_load32(const u8 *p)
+{
+    return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
+
+static void hook_store32(u8 *p, u32 v)
+{
+    p[0] = (u8)v;
+    p[1] = (u8)(v >> 8);
+    p[2] = (u8)(v >> 16);
+    p[3] = (u8)(v >> 24);
+}
+
+static int hook_near_aa(u8 b)
+{
+    u8 x = (u8)(b ^ 0xaau);
+    x = (u8)(x - ((x >> 1) & 0x55u));
+    x = (u8)((x & 0x33u) + ((x >> 2) & 0x33u));
+    x = (u8)((x + (x >> 4)) & 0x0fu);
+    return x <= 2;
+}
+
+static int hook_span_near_aa(const u8 *b, u32 n, u32 minimum_percent)
+{
+    u32 near = 0;
+    for (u32 i = 0; i < n; i++) near += (u32)hook_near_aa(b[i]);
+    return near * 100u >= n * minimum_percent;
+}
+
+static int hook_poison_window(u32 base, u32 len, u32 own_va, const u8 *own_bytes,
+                              u32 own_len, int own_exact)
+{
+    for (u32 off = 0; off < len; off += HOOK_BLOCK_SIZE) {
+        u32 n = len - off;
+        if (n > HOOK_BLOCK_SIZE) n = HOOK_BLOCK_SIZE;
+        if (!mem_rd(base + off - PHYS_DELTA, page, n)) return 0;
+        if (own_exact && own_bytes && own_len && base + off < own_va + own_len &&
+            own_va < base + off + n) {
+            u32 lo = own_va > base + off ? own_va - (base + off) : 0;
+            u32 hi = own_va + own_len < base + off + n ? own_va + own_len - (base + off) : n;
+            for (u32 i = lo; i < hi; i++) page[i] = 0xaau;
+        }
+        u32 near = 0;
+        for (u32 i = 0; i < n; i++) near += (u32)hook_near_aa(page[i]);
+        if (near * 100u < n * 89u) return 0;
+    }
+    return 1;
+}
+
+static int hook_scratch_owned(const u8 *s)
+{
+    u32 count = hook_load32(s + 8), overrun = hook_load32(s + 12);
+    if (hook_load32(s) != HOOK_MAGIC || hook_load32(s + 4) != HOOK_VERSION ||
+        count > 0x7fffffffu || (overrun != 0xffffffffu && overrun > count)) return 0;
+    for (u32 i = 0; i < 64u; i++) {
+        u32 seq = hook_load32(s + 16u + i * HOOK_RECORD_SIZE);
+        if ((seq & 0x80000000u) || seq > count) return 0;
+    }
+    return 1;
+}
+
+static int hook_write_verify(u32 va, const u8 *bytes, u32 len)
+{
+    if (!mem_wr(va - PHYS_DELTA, bytes, len) ||
+        !mem_rd(va - PHYS_DELTA, page, len) || !same(page, bytes, len)) return 0;
+    return 1;
+}
+
+static int hook_restore_owned(u32 va, const u8 *bytes, u32 len)
+{
+    if (hook_write_verify(va, bytes, len)) return 1;
+    return hook_write_verify(va, bytes, len);
+}
+
+static int hook_rollback(int scratch_maybe_written, int code_maybe_written)
+{
+    int ok = 1;
+    if (scratch_maybe_written && !hook_restore_owned(HOOK_SHM_VA, hook_old_scratch, HOOK_SCRATCH_LEN)) ok = 0;
+    if (code_maybe_written && !hook_restore_owned(HOOK_CODE_VA, hook_old_code,
+            (u32)(hook_trampoline_end - hook_trampoline_start))) ok = 0;
+    return ok;
+}
+
+static int hook_install(int idok)
+{
+    u32 blob_len = (u32)(hook_trampoline_end - hook_trampoline_start);
+    u8 site[4], redirect[4];
+    int code_owned, scratch_owned, code_written = 0, scratch_written = 0;
+    if (!idok) return -22;
+    if (!blob_len || blob_len > HOOK_MAX_BLOB) return -22;
+    if (!mem_rd(HOOK_SITE_VA - PHYS_DELTA, site, sizeof site)) return -5;
+    if (!same(site, hook_stock_entry, sizeof site)) return -16;
+    if (!mem_rd(HOOK_CODE_VA - PHYS_DELTA, hook_old_code, blob_len) ||
+        !mem_rd(HOOK_SHM_VA - PHYS_DELTA, hook_old_scratch, HOOK_SCRATCH_LEN)) return -5;
+    code_owned = same(hook_old_code, hook_trampoline_start, blob_len);
+    scratch_owned = hook_scratch_owned(hook_old_scratch);
+    if (!code_owned && !hook_span_near_aa(hook_old_code, blob_len, 99u)) return -16;
+    if (!hook_poison_window(HOOK_CODE_BASE_VA, HOOK_CODE_LEN, HOOK_CODE_VA,
+                            hook_trampoline_start, blob_len, code_owned)) return -16;
+    if (!hook_poison_window(HOOK_SHM_VA, HOOK_SHM_LEN, HOOK_SHM_VA,
+                            hook_old_scratch, HOOK_SCRATCH_LEN, scratch_owned)) return -16;
+    if (!scratch_owned && !hook_span_near_aa(hook_old_scratch, HOOK_SCRATCH_LEN, 97u)) return -16;
+
+    if (!code_owned) {
+        if (!hook_write_verify(HOOK_CODE_VA, hook_trampoline_start, blob_len)) {
+            code_written = 1;
+            return hook_rollback(0, code_written) ? -12 : -5;
+        }
+        code_written = 1;
+    }
+    memset(hook_new_scratch, 0, sizeof hook_new_scratch);
+    hook_store32(hook_new_scratch, HOOK_MAGIC);
+    hook_store32(hook_new_scratch + 4, HOOK_VERSION);
+    if (!hook_write_verify(HOOK_SHM_VA, hook_new_scratch, HOOK_SCRATCH_LEN)) {
+        scratch_written = 1;
+        if (!hook_rollback(scratch_written, code_written)) return -5;
+        return -12;
+    }
+    scratch_written = 1;
+
+    /* The vtable pointer is the final write. No earlier failure reaches it. */
+    hook_store32(redirect, HOOK_ENTRY);
+    if (!hook_write_verify(HOOK_SITE_VA, redirect, sizeof redirect)) {
+        if (!hook_restore_owned(HOOK_SITE_VA, hook_stock_entry, sizeof hook_stock_entry)) {
+            ps("!! vtable restore failed read-back; code and scratch were retained for a possible function-pointer target\n");
+            return -5;
+        }
+        if (!hook_rollback(scratch_written, code_written)) return -5;
+        return -5;
+    }
+    return 0;
+}
+
+static int hook_undo(int idok)
+{
+    u32 blob_len = (u32)(hook_trampoline_end - hook_trampoline_start);
+    u8 site[4], redirect[4], code[HOOK_MAX_BLOB], scratch[HOOK_SCRATCH_LEN];
+    if (!idok) return -22;
+    if (!blob_len || blob_len > HOOK_MAX_BLOB) return -22;
+    if (!mem_rd(HOOK_SITE_VA - PHYS_DELTA, site, sizeof site)) return -5;
+    if (same(site, hook_stock_entry, sizeof site)) return 1;
+    hook_store32(redirect, HOOK_ENTRY);
+    if (!same(site, redirect, sizeof site)) return -16;
+    if (
+        !mem_rd(HOOK_CODE_VA - PHYS_DELTA, code, blob_len) ||
+        !same(code, hook_trampoline_start, blob_len) ||
+        !mem_rd(HOOK_SHM_VA - PHYS_DELTA, scratch, sizeof scratch) || !hook_scratch_owned(scratch)) return -16;
+    if (!hook_poison_window(HOOK_CODE_BASE_VA, HOOK_CODE_LEN, HOOK_CODE_VA,
+                            hook_trampoline_start, blob_len, 1) ||
+        !hook_poison_window(HOOK_SHM_VA, HOOK_SHM_LEN, HOOK_SHM_VA,
+                            scratch, sizeof scratch, 1)) return -16;
+    if (!hook_write_verify(HOOK_SITE_VA, hook_stock_entry, sizeof hook_stock_entry)) {
+        (void)hook_restore_owned(HOOK_SITE_VA, hook_stock_entry, sizeof hook_stock_entry);
+        return -5;
+    }
+    return 0;
+}
+
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    (void)st;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    int rc = LEVEL == 86 ? hook_install(idok) : hook_undo(idok);
+    if (rc == 0) {
+        if (LEVEL == 86) {
+            ps("NOTE: each record samples caller LR, context, selected row, selector, returned row pointer, and row w27\n");
+            ps("DONE: hook code, 1808-byte SHM ring, and last-write vtable pointer were all read back\n");
+        } else {
+            ps("DONE: stock vtable pointer restored and read back; LIRO code and scratch remain inert\n");
+        }
+    } else if (rc == 1) {
+        ps("NOTHING TO DO: stock vtable pointer is already restored\n");
+    } else if (rc == -5) {
+        ps("NOT DONE: memory I/O/read-back failed (negative errno -5); verified rollback was attempted\n");
+    } else if (rc == -12) {
+        ps("NOT DONE: code or scratch write/read-back failed (negative errno -12); redirect was not installed\n");
+    } else if (rc == -16) {
+        ps("NOT DONE: unexpected/foreign redirect or LIRO contents (negative errno -16); nothing was repaired\n");
+    } else {
+        ps("NOT DONE: firmware identity or blob-size check failed (negative errno -22)\n");
+    }
+}
 #elif WRITES
 /* the target of this level for block i */
 static const u8 *target(int i)
@@ -2365,6 +2578,10 @@ static const char *const LEVEL_NAME =
     "tail_post_2";
 #elif LEVEL == 85
     "context";
+#elif LEVEL == 86
+    "hook";
+#elif LEVEL == 87
+    "hook_off";
 #else
     "putback";
 #endif
