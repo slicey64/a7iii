@@ -6809,3 +6809,48 @@ sits behind an unresolved indirect callback. **Static analysis could not choose 
 camera did.**
 
 `research/deep_analysis/scripts/wave56.py`, **35 gates, all passing.**
+
+### Wave 57 (2026-12-08): **`sgc1_param +0x30` is a byte-exact image of `rt_t14` row 19**
+
+No new disassembly, no new camera time. It fell out of the 20 sessions already
+under `windows/camera_private/`, after the operator's film-sim pack prompted a
+search of every dumped range for e19's timing values.
+
+`sgc1_param + 0x30 + k == rt_t14[19] + k`, for the full `0x78` of the row, in
+**every one of 21 dumps**, and row 19 is the **only one of the 47** that matches.
+The mapping is a constant shift:
+
+| `rt_t14` | field | `sgc1_param` |
+|---|---|---|
+| w2 `+0x08` | hmax 455 | `+0x38` |
+| w3 `+0x0c` | vmax 3300 | `+0x3c` |
+| w12 `+0x30` | width 2000 | `+0x60` |
+| w20 `+0x50` | height 1124 | `+0x80` |
+| w26 `+0x68` | hmax2 910 | `+0x98` |
+| w27 `+0x6c` | **readout lines 1154** | **`+0x9c`** |
+
+Three consequences.
+
+**Row 19 is confirmed live by an independent route.** Wave 56 proved it by
+writing the row and watching the drive follow. This proves it structurally,
+across sessions including untouched stock ones, and 11 of the 30 words carry
+values that tell e19 apart from e22 and e25 — so the match identifies the row
+rather than reflecting values its siblings share. The image is live, not a
+boot-time snapshot: all three sessions where we raised e19's V to 3620 carry
+3620 in the image, and every other session carries 3300.
+
+**w27 reaches the live drive block.** Whatever consumes `sgc1_param` sees it.
+This substantially answers the question two static passes declined to answer —
+`w27` is not an orphan field, and the whole row propagates, not a chosen few.
+It does not establish what the hardware *does* with it; it establishes that it
+arrives.
+
+**It explains Wave 52.** The image spans `+0x30`..`+0xa8`, so the `+0xa8` that
+Wave 52 found stale while `+0x3c` tracked live V is the first byte *past* the
+image — a neighbouring field, not a stale copy of one. The puzzle was an
+off-by-one in our model of the block, not a dissociation in the firmware.
+
+**Falsifiable prediction for level 74.** It writes e19 w27 `1154 -> 1362` and
+nothing else. After the 4K 24p -> HD 120p -> 4K 24p cycle, `sgc1_param +0x9c`
+must read **1362**. If it reads 1154, the image is not refreshed by a mode
+change and this model is wrong. Gated in `scripts/wave57.py` (17 gates).
