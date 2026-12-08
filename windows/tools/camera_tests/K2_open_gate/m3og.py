@@ -345,6 +345,16 @@ STEPS = {
                     "RT_T14 e19 w27 probe OFF: restores only w27 at 0x64200954 from 1362 to 1154. Requires the written w27 state and the same stock sibling-table and zero-bias interlocks. The undo for ve19w27."),
     "ve19tall_off": ("libJit_m3og_ve19tall_off.so", "85293b5874f5d6ad00e00b38c5c9e810a03cd58c68e378d144969d298deb3c42", True,
                      "RT_T14 e19 tall-window OFF: restores w3/w20/w27 to 3300/1124/1154 at 0x642008f4/0x64200938/0x64200954. Requires the exact written state and the same stock sibling-table and zero-bias interlocks. The undo for ve19tall."),
+    "tail_pre": ("libJit_m3og_tail_pre.so", "c87983307e5357cfdb22ab838cac71ca681fd1490c09c791e4758372b8d28337", False,
+                 "READ-ONLY LIRO tail dump: 0x6481b300..0x6485ffff (0x44d00 bytes); emits a named mem range for salvage and diff_dump."),
+    "liro_shm": ("libJit_m3og_liro_shm.so", "bcec4540fb312a686ee92f09b0e296fe02c4b6eb5c9a897a7c1f5c4aab7249ff", False,
+                 "READ-ONLY LIRO SHM dump: 0x64860000..0x64863fff (0x4000 bytes); emits a named mem range for salvage and diff_dump."),
+    "liro_code": ("libJit_m3og_liro_code.so", "9fd4f9cdde959763599d14515eb99ed0691cba5ff06984156801d90e13858330", False,
+                  "READ-ONLY LIRO code-window dump: 0x64864000..0x64867fff (0x4000 bytes); emits a named mem range for salvage and diff_dump."),
+    "tail_post": ("libJit_m3og_tail_post.so", "09977e1c9c76fcea5bc9aaf9843ea638932a8dd13f20d1445afc24cceb81fc62", False,
+                  "READ-ONLY LIRO tail dump: 0x64868000..0x648c5ffc (0x5dffd bytes); emits a named mem range for salvage and diff_dump."),
+    "sweep": ("libJit_m3og_sweep.so", "279cbfec63cc188dd82641abe62aaf6070836f499737a03e872a2ef6bcc854d9", False,
+              "READ-ONLY caller-parameterized 32-bit word sweep. Requires --start, --size and --needle; reads at most 0x400000 bytes and reports every hit address (up to the bounded report limit)."),
 }
 PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "df05621755282f5705d85f553fa05bc9de5cba9b692a4d589f777438c5895028",
@@ -354,6 +364,12 @@ PINNED = {sha for _n, sha, _w, _t in STEPS.values()} | {
     "8bcb061bdd345844476a126fc381eb031c7838f82b9d62b8f828578eedea532b",   # v14 dump, before mode_sel
 }
 LIB_MAX = 65520                                  # one upload packet (the A7 IV client's bound)
+SWEEP_MAGIC = 0x53575030
+SWEEP_CONFIG_SIZE = 20                           # magic, start, size, needle, write-request flags
+SWEEP_MAX_BYTES = 0x00400000
+SWEEP_MAX_HITS = 32768
+SWEEP_SELFTEST_ARGS = (0x64000000, 0x00400000, 0x64200000)
+READ_ONLY_STEPS = frozenset(("tail_pre", "liro_shm", "liro_code", "tail_post", "sweep"))
 
 SET_FILE_PATH, SET_FILE2, GET_FILE2, FILE_DELETE2, MOUNT = 0x400F, 0x4010, 0x4011, 0x4012, 0x4002
 MOUNT_WORK_AREA, UNMOUNT_WORK_AREA = b"\x00\x00", b"\x00\x01"
@@ -373,7 +389,71 @@ def text(status):
     return "no status" if status is None else "0x%08x (%s)" % (status, STATUS_TEXT.get(status, "not a status this kit knows"))
 
 
-def library(step):
+def validate_sweep_args(args):
+    if len(args) != 3:
+        raise ValueError("sweep needs start, size and needle")
+    start, size, needle = args
+    if any(not isinstance(v, int) for v in args):
+        raise ValueError("sweep parameters must be integers")
+    if not (0 <= start <= 0xFFFFFFFF and 0 <= size <= 0xFFFFFFFF and 0 <= needle <= 0xFFFFFFFF):
+        raise ValueError("sweep parameters must fit in 32 bits")
+    if start < 0x60000000 or size == 0 or size > SWEEP_MAX_BYTES or (start & 3) or (size & 3):
+        raise ValueError("sweep needs VA >= 0x60000000, nonzero size <= 0x400000, and 4-byte aligned start/size")
+    if start + size > 0xFFFFFFFF:
+        raise ValueError("sweep range overflows the 32-bit VA space")
+    return start, size, needle
+
+
+def reject_write_request(step, requested):
+    if requested and step in READ_ONLY_STEPS:
+        raise ValueError("%s is read-only and refuses --write/--writes before any device access" % step)
+
+
+def sweep_config_offset(data):
+    marker = struct.pack("<I", SWEEP_MAGIC)
+    found = [m.start() for m in re.finditer(re.escape(marker), data)]
+    if len(found) != 1 or found[0] + SWEEP_CONFIG_SIZE > len(data):
+        raise ValueError("sweep ELF has no unique parameter block")
+    return found[0]
+
+
+def sweep_args_from_library(data):
+    off = sweep_config_offset(data)
+    magic, start, size, needle, flags = struct.unpack_from("<IIIII", data, off)
+    if magic != SWEEP_MAGIC or flags:
+        raise ValueError("sweep ELF has an invalid marker or requests a write")
+    return validate_sweep_args((start, size, needle))
+
+
+def normalized_sweep_library(data):
+    off = sweep_config_offset(data)
+    canonical = bytearray(data)
+    canonical[off + 4:off + SWEEP_CONFIG_SIZE] = bytes(SWEEP_CONFIG_SIZE - 4)
+    return bytes(canonical)
+
+
+def library_is_pinned(data):
+    sha = c.sha256(data)
+    if sha in PINNED:
+        return True
+    try:
+        sweep_args_from_library(data)
+        return c.sha256(normalized_sweep_library(data)) == STEPS["sweep"][1]
+    except (ValueError, struct.error):
+        return False
+
+
+def step_for_library(data):
+    sha = c.sha256(data)
+    for step, (_name, pinned_sha, _writes, _description) in STEPS.items():
+        if sha == pinned_sha:
+            return step
+    if library_is_pinned(data) and c.sha256(normalized_sweep_library(data)) == STEPS["sweep"][1]:
+        return "sweep"
+    raise ValueError("uploaded helper is not a pinned step")
+
+
+def library(step, sweep_args=None):
     name, sha, _w, _t = STEPS[step]
     path = HELPER / name
     if not path.is_file():
@@ -381,6 +461,15 @@ def library(step):
     data = path.read_bytes()
     if c.sha256(data) != sha or not 0 < len(data) <= LIB_MAX:
         raise SystemExit("%s is not the pinned build (SHA-256 %s, %d bytes). Nothing was sent." % (name, c.sha256(data), len(data)))
+    if step == "sweep":
+        try:
+            args = validate_sweep_args(sweep_args if sweep_args is not None else SWEEP_SELFTEST_ARGS)
+            off = sweep_config_offset(data)
+        except ValueError as exc:
+            raise SystemExit("%s. Nothing was sent." % exc)
+        patched = bytearray(data)
+        struct.pack_into("<III", patched, off + 4, *args)
+        data = bytes(patched)
     return data
 
 
@@ -390,7 +479,7 @@ def rules(lib):
         (c.PFUNC_ADJUST, 0x1001, MOUNT): ("JIRITSU_MOUNT", lambda p: p in (MOUNT_WORK_AREA, UNMOUNT_WORK_AREA)),
         (c.PFUNC_ADJUST, 0x1001, SET_FILE_PATH): ("SET_FILE_PATH", lambda p: p[:1] == b"\x00" and p[1:] in PATHS),
         (c.PFUNC_ADJUST, 0x1001, GET_FILE2): ("GET_FILE2", lambda p: p == b"\x00\xff\x00"),
-        (c.PFUNC_ADJUST, 0x1001, SET_FILE2): ("SET_FILE2", lambda p: p == b"\x00\xff\x00" + lib and c.sha256(p[3:]) in PINNED),
+        (c.PFUNC_ADJUST, 0x1001, SET_FILE2): ("SET_FILE2", lambda p: p == b"\x00\xff\x00" + lib and library_is_pinned(p[3:])),
         (c.PFUNC_ADJUST, 0x1001, FILE_DELETE2): ("FILE_DELETE2", lambda p: p == b"\x00\xff"),
     }
 
@@ -639,6 +728,17 @@ def parse_result(data, step):
              "verdicts": verdicts, "outcome": outcome,
              "outcome_line": pick("DONE: ") or pick("NOTHING TO DO") or pick("NOT DONE: ") or pick("!! UNDO INCOMPLETE"),
              "blocks": blocks, "problems": [ln for ln in lines if ln.startswith("!!")]}
+    sweep_header = re.search(r"^== sweep va (0x[0-9a-f]+) phys (0x[0-9a-f]+) end_exclusive (0x[0-9a-f]+) len (0x[0-9a-f]+) needle (0x[0-9a-f]+)$", t, re.M)
+    if sweep_header:
+        complete_sweep = next((ln for ln in lines if ln.startswith("SWEEP COMPLETE: ")), None)
+        not_done = next((ln for ln in lines if ln.startswith("SWEEP NOT DONE:") or ln.startswith("SWEEP INCOMPLETE:")), None)
+        facts["sweep"] = {
+            "start": int(sweep_header.group(1), 16), "phys": int(sweep_header.group(2), 16),
+            "end_exclusive": int(sweep_header.group(3), 16), "size": int(sweep_header.group(4), 16),
+            "needle": int(sweep_header.group(5), 16),
+            "hits": [int(m.group(1), 16) for m in re.finditer(r"^hit (0x[0-9a-f]+)$", t, re.M)],
+            "complete": complete_sweep is not None, "status": complete_sweep or not_done,
+        }
     cmd = re.search(r"== file /proc/cmdline\n(.*?)\n== end", t, re.S)
     facts["kernel_command_line"] = cmd.group(1).strip() if cmd else None
     ver = re.search(r"== file /proc/version\n(.*?)\n== end", t, re.S)
@@ -797,6 +897,10 @@ def say_result(session, f):
                     "" if all("NOT" not in ln for ln in f["camlog"]) else " (an area was not where expected: see m3og_result.txt)"))
         for ln in f.get("log_lines") or []:
             session.say("    log: " + ln)
+    if f.get("sweep"):
+        q = f["sweep"]
+        session.say("  Read-only sweep: VA [0x%08x, 0x%08x), needle 0x%08x, %s" %
+                    (q["start"], q["end_exclusive"], q["needle"], q["status"] or "no completion line"))
     lf = f.get("last_frame")
     if lf:
         session.say("  Last frame before USB: frame %.3f ms (cycle %d x %d), output sync %.3f ms after frame start, refresh count %d, lost sync seen: %s"
@@ -819,7 +923,7 @@ def say_result(session, f):
 
 # ------------------------------------------------------------ simulated camera
 
-def canned_result(step, state):
+def canned_result(step, state, sweep_args=None):
     """What the helper would report on a model camera when it cannot be emulated here (the kit ships no firmware).
     state: the design's state before the step ('stock', 'test1' .. 'test24'), with '|<hex>' appended while a switch bit is
     set (0x40 / 0x02 = the refresh loop's bits, 0x100 = the front-end log). Returns (text, new state)."""
@@ -835,8 +939,11 @@ def canned_result(step, state):
     lines += ["lirohdr  SAME as the 4.04 file"] + ["range r%d  SAME as the 4.04 file" % k for k in range(2)]
     lines += ["page va 0x635c6000 sha256 00  differs from 4.04 (live data, not required)"]
     lines += ["page va 0x%08x sha256 00  matches 4.04" % (0x635c6000 + 0x1000 * k) for k in range(1, 16)]
-    lines += ["== tv system", "slot 28 hmax 0x0000020d slot 27 hmax 0x00000001  tv system 59.94 (slot 28)"]
-    lines += ["VERDICT " + name[state], gline(guard)]
+    if step in READ_ONLY_STEPS:
+        lines.append("VERDICT READY (read-only)")
+    else:
+        lines += ["== tv system", "slot 28 hmax 0x0000020d slot 27 hmax 0x00000001  tv system 59.94 (slot 28)"]
+        lines += ["VERDICT " + name[state], gline(guard)]
     new = state
     if step in ("vtbias", "vtbias_off"):
         # Levels 44/45 touch no design block, so the verdict is unchanged either side of the write.
@@ -1051,6 +1158,32 @@ def canned_result(step, state):
             new = target
             guard |= sets
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("tail_pre", "liro_shm", "liro_code", "tail_post"):
+        ranges = {
+            "tail_pre": ("liro_tail_pre", 0x6481B300, 0x44D00),
+            "liro_shm": ("liro_shm", 0x64860000, 0x4000),
+            "liro_code": ("liro_code", 0x64864000, 0x4000),
+            "tail_post": ("liro_tail_post", 0x64868000, 0x5DFFD),
+        }
+        nm, va, ln = ranges[step]
+        lines.append("== mem %s va 0x%08x phys 0x%08x len 0x%08x" % (nm, va, va - 0x60000000, ln))
+        for off in range(0, ln, 32):
+            n = min(32, ln - off)
+            lines.append("0x%08x %s" % (va + off, "00" * n))
+        lines.append("== end")
+        lines.append("(simulated zero-filled RAM; not a camera observation)")
+    elif step == "sweep":
+        start, size, needle = validate_sweep_args(sweep_args if sweep_args is not None else SWEEP_SELFTEST_ARGS)
+        end = start + size
+        lines.append("== sweep va 0x%08x phys 0x%08x end_exclusive 0x%08x len 0x%08x needle 0x%08x" %
+                     (start, start - 0x60000000, end, size, needle))
+        hits = size // 4 if needle == 0 else 0
+        if hits > SWEEP_MAX_HITS:
+            lines.append("SWEEP NOT DONE: %d hits exceed the %d-address report cap; no partial list emitted; split the range and retry" %
+                         (hits, SWEEP_MAX_HITS))
+        else:
+            lines.extend("hit 0x%08x" % (start + 4 * i) for i in range(hits))
+            lines.append("SWEEP COMPLETE: %d hit(s) (simulated zero-filled RAM; not a camera observation)" % hits)
     else:
         lines += ["== mem staging va 0x64745700 phys 0x04745700 len 0x00000020", "0x64745700 " + "00" * 32, "== end",
                   "== sfmc_enc_timing",
@@ -1138,12 +1271,13 @@ def make_sim(files=None, mount_ok=True, load_status=ST_OK, write_raises=False, e
                     self.loads += 1
                     if load_status != ST_OK:
                         return 0, struct.pack("<I", load_status)
-                    step = next(s for s, v in STEPS.items() if v[1] == c.sha256(data))
+                    step = step_for_library(data)
+                    sweep_args = sweep_args_from_library(data) if step == "sweep" else None
                     if emulate:
                         res, self.state = emulate(step, data, self.state)
                         self.how = "emulated"
                     else:
-                        res, self.state = canned_result(step, self.state)
+                        res, self.state = canned_result(step, self.state, sweep_args)
                     if res is not None:
                         self.fs["/tmp_network/m3og_result.txt"] = res
                 return 0, struct.pack("<I", 0)
@@ -1152,11 +1286,11 @@ def make_sim(files=None, mount_ok=True, load_status=ST_OK, write_raises=False, e
     return Sim()
 
 
-def simulate(step, sim=None, lib=None):
+def simulate(step, sim=None, lib=None, sweep_args=None):
     """One full session against the simulated camera. Returns (session, msc driver, service driver)."""
     import ct1_sim
     c.use_pmca()
-    lib = lib if lib is not None else library(step)
+    lib = lib if lib is not None else library(step, sweep_args)
     session = c.Session("sim", write=False, test=TEST)
     msc = ct1_sim.SimDriver("msc")
     sim = sim or make_sim()
@@ -1175,8 +1309,9 @@ def sent(session):
     return [(e["name"], bytes.fromhex(e["hex"])[4:]) for e in session.events if e["kind"] == "service_out"]
 
 
-def dry_run_lines(step):
-    session, msc, sim = simulate(step, make_sim(files={"/usr/share/pmbp/DeviceInfo.xml": known_stand_in()}))
+def dry_run_lines(step, sweep_args=None):
+    session, msc, sim = simulate(step, make_sim(files={"/usr/share/pmbp/DeviceInfo.xml": known_stand_in()}),
+                                 sweep_args=sweep_args)
     if msc.unexpected or sim.unexpected:
         raise AssertionError("simulated camera saw something off the list: %r" % (msc.unexpected + sim.unexpected))
     lines, device, auth = [], None, 0
@@ -1297,9 +1432,10 @@ def selftest():
                 "vheight_off": "NOTHING TO DO", "ve19_off": "NOTHING TO DO",
                 "ve22_off": "NOTHING TO DO", "ve19h_off": "NOTHING TO DO",
                 "ve19ht_off": "NOTHING TO DO", "ve19w27_off": "NOTHING TO DO",
-                "ve19tall_off": "NOTHING TO DO"}.get(step, "DONE")
-        check("%s: result header ok, complete, verdict READY (stock)%s" % (step, "" if want is None else ", outcome " + want),
-              f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == "READY (stock)" and f.get("outcome") == want, str(f.get("verdicts")))
+                "ve19tall_off": "NOTHING TO DO", **{name: None for name in READ_ONLY_STEPS}}.get(step, "DONE")
+        expected_verdict = "READY (read-only)" if step in READ_ONLY_STEPS else "READY (stock)"
+        check("%s: result header ok, complete, verdict %s%s" % (step, expected_verdict, "" if want is None else ", outcome " + want),
+              f.get("header_ok") and f.get("complete") and f.get("verdicts", [""])[0] == expected_verdict and f.get("outcome") == want, str(f.get("verdicts")))
         if step == "ve19h":
             probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
             check("ve19h simulator reports only H=455->456 and the 4K24/HD120/4K24 dump sequence",
@@ -1573,6 +1709,12 @@ def main():
     mode.add_argument("--go", action="store_true")
     parser.add_argument("--firmware-shown", help="the version the camera's menu shows (must be 4.04)")
     parser.add_argument("--yes", action="store_true", help="do not ask before a step that writes")
+    parse_hex_int = lambda value: int(value, 0)
+    parser.add_argument("--start", type=parse_hex_int, help="sweep start VA (integer, e.g. 0x6481b300)")
+    parser.add_argument("--size", type=parse_hex_int, help="sweep size in bytes (1..0x400000)")
+    parser.add_argument("--needle", type=parse_hex_int, help="32-bit little-endian word value to find")
+    parser.add_argument("--write", "--writes", dest="write", action="store_true",
+                        help="request a write; all new coverage steps reject this before device access")
     args = parser.parse_args()
 
     if args.selftest:
@@ -1591,10 +1733,26 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27 or ve19tall (plus matching _off steps)")
-    lib = library(args.step)
+        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, tail_pre, liro_shm, liro_code, tail_post or sweep (plus matching _off steps)")
+    try:
+        reject_write_request(args.step, args.write)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
+    supplied_sweep_args = (args.start, args.size, args.needle)
+    if args.step == "sweep":
+        if any(value is None for value in supplied_sweep_args):
+            parser.error("sweep requires all three caller parameters: --start, --size and --needle")
+        try:
+            sweep_args = validate_sweep_args(supplied_sweep_args)
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        if any(value is not None for value in supplied_sweep_args):
+            parser.error("--start, --size and --needle are only valid with the sweep step")
+        sweep_args = None
+    lib = library(args.step, sweep_args)
     if args.dry_run:
-        lines, _s, _sim = dry_run_lines(args.step)
+        lines, _s, _sim = dry_run_lines(args.step, sweep_args)
         print("Kit 2, step %s (%s), would send in this order (simulated camera):" % (args.step, STEPS[args.step][3]))
         print("\n".join(lines))
         return

@@ -88,9 +88,17 @@ else
     # into another command still gets EOF and returns at once. Without the
     # </dev/null and the fd redirections the child holds the pipe open and the
     # launch appears to hang for as long as codex runs.
-    ( cd "$REPO" && setsid codex exec --approve-for-me - \
-        < "$KEEP" > "$LOG" 2>&1 & ) </dev/null >/dev/null 2>&1
+    # The .done sentinel is the ONLY reliable completion signal. Do not poll for
+    # a process: `codex exec` runs inside the long-lived `codex app-server`
+    # daemon, so there is no per-run process to find. `pgrep -x codex` matches
+    # that permanent daemon and `pgrep -f "codex exec"` matches the very shell
+    # doing the grepping. Both were read as "still running" against a run that
+    # had already finished. Use codex_status.sh.
+    ( cd "$REPO" && setsid sh -c \
+        'codex exec --approve-for-me - < "$1" > "$2" 2>&1; \
+         printf "exit %s at %s\n" "$?" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$2.done"' \
+        _ "$KEEP" "$LOG" & ) </dev/null >/dev/null 2>&1
     sleep 2
     echo "codex : $(grep -m1 'session id' "$LOG" 2>/dev/null || echo 'starting')"
-    echo "started detached; tail the log above"
+    echo "started detached; check with scripts/codex_status.sh"
 fi

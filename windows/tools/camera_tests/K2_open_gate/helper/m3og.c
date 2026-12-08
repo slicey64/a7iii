@@ -118,9 +118,11 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 77)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63 or 64 to 77"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 82)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63, 64 to 69 or 70 to 82"
 #endif
+#define READ_ONLY_RANGE_LEVEL (LEVEL >= 78 && LEVEL <= 82)
+#define READ_ONLY_LEVEL (LEVEL == 1 || READ_ONLY_RANGE_LEVEL)
 #define GUARD_ONLY (LEVEL == 41 || LEVEL == 42 || LEVEL == 43)
 /* Wave 39 stage 2: 44 sets the VTOTAL bias halfword, 45 puts it back to zero. Neither touches a
  * design block, so `putback` does not undo them. Level 45 is the ONLY reliable undo: a restart does
@@ -155,7 +157,10 @@ typedef unsigned long long u64;
 #elif LEVEL >= 51 && LEVEL <= 63
 #define TEST_IDX (LEVEL - 40)
 #endif
-#define WRITES (LEVEL != 1)
+#define WRITES (!READ_ONLY_LEVEL)
+#if READ_ONLY_RANGE_LEVEL && WRITES
+#error "the added coverage levels must fail closed with WRITES disabled"
+#endif
 
 struct ident { const char *name; u32 va; u32 len; u8 sha[32]; };
 /* poff[n]: where in PATCHES the bytes of test n+1 that differ from stock start; npatch[n] triplets {offset low,
@@ -277,7 +282,7 @@ static void phex(u32 v, int digits)
     put(b, 2 + digits);
 }
 static void px(u32 v) { phex(v, 8); }
-static void pdec(u32 v)
+static void __attribute__((unused)) pdec(u32 v)
 {
     char b[10];
     int n = 0;
@@ -501,6 +506,7 @@ static int identity(int *loc)
  * camera-core timing pair of the 4K full-frame drive and sit in the slot of the camera's TV system (59.94: slot 28,
  * 50: slot 27). Until the system is known only the first three are read and nothing can be written. */
 #define N_BLOCKS (N_COMMON + N_SYSBLK)
+#if !READ_ONLY_RANGE_LEVEL
 static const struct block *B[N_BLOCKS];
 static int n_blk;
 static int tv_sys = -1;
@@ -642,6 +648,7 @@ static void guard_show(void)
     ps((g & DFELOG_BITS) == DFELOG_BITS ? "  front-end status print ON" : (g & DFELOG_BITS) ? "  front-end status print PARTLY ON" : "  front-end status print off");
     nl();
 }
+#endif
 
 #if LEVEL == 31 || GUARD_ONLY || TEST_SETS_FLAGS
 /* sets and clears bits of one flag byte, leaving its other bits alone. Returns 1 if a byte was written and read
@@ -660,8 +667,8 @@ static u32 flag_write(u32 va, u8 set, u8 clear)
 }
 #endif
 
-#if LEVEL == 1
-static void dump_range(const char *name, u32 va, u32 len)
+#if READ_ONLY_LEVEL
+static void __attribute__((unused)) dump_range(const char *name, u32 va, u32 len)
 {
     ps("== mem "); ps(name); ps(" va "); px(va); ps(" phys "); px(va - PHYS_DELTA); ps(" len "); px(len); nl();
     for (u32 o = 0; o < len; o += 32) {
@@ -673,6 +680,23 @@ static void dump_range(const char *name, u32 va, u32 len)
     ps("== end\n");
 }
 
+#if LEVEL == 78 || LEVEL == 79 || LEVEL == 80 || LEVEL == 81
+static void dump_coverage_range(void)
+{
+#if LEVEL == 78
+    dump_range("liro_tail_pre", 0x6481b300u, 0x44d00u);
+#elif LEVEL == 79
+    dump_range("liro_shm", 0x64860000u, 0x4000u);
+#elif LEVEL == 80
+    dump_range("liro_code", 0x64864000u, 0x4000u);
+#else
+    dump_range("liro_tail_post", 0x64868000u, 0x5dffdu);
+#endif
+}
+#endif
+#endif /* READ_ONLY_LEVEL */
+
+#if LEVEL == 1
 static int hexd(u8 c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 
 /* A log ring as text: printable bytes as they are, zero bytes dropped, anything else as '.' (a run of them as one
@@ -841,6 +865,84 @@ static void dump_sfmc_enc_timing(void)
     ps("sfmc_enc_timing summary hits "); pdec((u32)hits);
     ps(" sig_pass "); pdec((u32)sig_pass);
     ps(" sig_fail "); pdec((u32)sig_fail); nl();
+}
+#endif
+
+#if LEVEL == 82
+#define SWEEP_CONFIG_MAGIC 0x53575030u
+#define SWEEP_MAX_BYTES 0x00400000u
+#define SWEEP_MAX_HITS 32768u
+/* m3og.py pins this zeroed template, then patches only the three caller parameters.
+ * A nonzero flags word is a write request and is refused before the first /dev/mem read. */
+__attribute__((used, section(".rodata.sweep_config")))
+static const volatile u32 SWEEP_CONFIG[5] = {SWEEP_CONFIG_MAGIC, 0, 0, 0, 0};
+static u32 sweep_hits[SWEEP_MAX_HITS];
+
+static void sweep_word(void)
+{
+    u32 magic = SWEEP_CONFIG[0], start = SWEEP_CONFIG[1], len = SWEEP_CONFIG[2];
+    u32 needle = SWEEP_CONFIG[3], flags = SWEEP_CONFIG[4];
+    u64 end64 = (u64)start + len;
+    u32 hit_count = 0;
+    int read_ok = 1;
+    u32 failed_va = 0;
+
+    ps("== sweep va "); px(start);
+    ps(" phys "); px(start >= PHYS_DELTA ? start - PHYS_DELTA : 0);
+    ps(" end_exclusive "); px(end64 <= 0xffffffffu ? (u32)end64 : 0xffffffffu);
+    ps(" len "); px(len); ps(" needle "); px(needle); nl();
+
+    if (WRITES) {
+        ps("SWEEP NOT DONE: this level is compiled with WRITES enabled; refusing to scan\n");
+        return;
+    }
+    if (magic != SWEEP_CONFIG_MAGIC) {
+        ps("SWEEP NOT DONE: parameter marker is invalid; refusing to scan\n");
+        return;
+    }
+    if (flags) {
+        ps("SWEEP NOT DONE: a write was requested; this level is read-only\n");
+        return;
+    }
+    if (start < PHYS_DELTA || !len || len > SWEEP_MAX_BYTES || (start & 3u) || (len & 3u) ||
+        end64 > 0xffffffffu) {
+        ps("SWEEP NOT DONE: require a 4-byte-aligned VA range, size 1..0x00400000, no address overflow, and VA >= PHYS_DELTA\n");
+        return;
+    }
+
+    for (u32 off = 0; off < len;) {
+        u32 n = len - off;
+        if (n > FILE_CAP) n = FILE_CAP;
+        if (!mem_rd(start - PHYS_DELTA + off, fbuf, n)) {
+            failed_va = start + off;
+            read_ok = 0;
+            break;
+        }
+        for (u32 i = 0; i < n; i += 4) {
+            u32 word = (u32)fbuf[i] | (u32)fbuf[i + 1] << 8 |
+                       (u32)fbuf[i + 2] << 16 | (u32)fbuf[i + 3] << 24;
+            if (word == needle) {
+                if (hit_count < SWEEP_MAX_HITS) sweep_hits[hit_count] = start + off + i;
+                hit_count++;
+            }
+        }
+        off += n;
+    }
+
+    if (!read_ok) {
+        ps("SWEEP INCOMPLETE: read failed at va "); px(failed_va);
+        ps("; no address list emitted because the requested range was not fully read\n");
+        return;
+    }
+    if (hit_count > SWEEP_MAX_HITS) {
+        ps("SWEEP NOT DONE: "); pdec(hit_count);
+        ps(" hits exceed the 32768-address report cap; no partial list emitted; split the range and retry\n");
+        return;
+    }
+    for (u32 i = 0; i < hit_count; i++) {
+        ps("hit "); px(sweep_hits[i]); nl();
+    }
+    ps("SWEEP COMPLETE: "); pdec(hit_count); ps(" hit(s)\n");
 }
 #endif
 
@@ -2203,6 +2305,16 @@ static const char *const LEVEL_NAME =
     "ve19w27_off";
 #elif LEVEL == 77
     "ve19tall_off";
+#elif LEVEL == 78
+    "tail_pre";
+#elif LEVEL == 79
+    "liro_shm";
+#elif LEVEL == 80
+    "liro_code";
+#elif LEVEL == 81
+    "tail_post";
+#elif LEVEL == 82
+    "sweep";
 #else
     "putback";
 #endif
@@ -2244,6 +2356,19 @@ __attribute__((constructor, used)) static void m3og_main(void)
         ps("!! /dev/mem open failed "); px((u32)mem_fd); nl();
         ps("VERDICT NOT READY (no /dev/mem)\n");
     } else {
+#if READ_ONLY_RANGE_LEVEL
+        int loc = 0;
+        (void)identity(&loc);
+        if (!loc) {
+            ps("VERDICT NOT READY (LIRO header not confirmed; coverage step refused)\n");
+        } else {
+#if LEVEL >= 78 && LEVEL <= 81
+            dump_coverage_range();
+#else
+            sweep_word();
+#endif
+        }
+#else
         int st[N_BLOCKS];
         int loc = 0;
         int idok = identity(&loc);
@@ -2271,6 +2396,7 @@ __attribute__((constructor, used)) static void m3og_main(void)
         dump_log("klog", KLOG_PHYS, KLOG_LEN, 0);
         /* v10: the camera core's own log lines, kept in RAM by the kernel's log module */
         dump_camlogs();
+#endif
 #endif
         sys_close(mem_fd);
     }
