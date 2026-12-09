@@ -119,8 +119,8 @@ typedef unsigned long long u64;
 #ifndef LEVEL
 #define LEVEL 1
 #endif
-#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 87)
-#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63, 64 to 69, 70 to 85 or 86 to 87"
+#if LEVEL != 1 && LEVEL != 11 && !(LEVEL >= 21 && LEVEL <= 30) && LEVEL != 31 && !(LEVEL >= 41 && LEVEL <= 49) && !(LEVEL >= 51 && LEVEL <= 63) && !(LEVEL >= 64 && LEVEL <= 69) && !(LEVEL >= 70 && LEVEL <= 90)
+#error "LEVEL must be 1, 11, 21 to 30, 31, 41 to 49, 51 to 63, 64 to 69, 70 to 90"
 #endif
 #define READ_ONLY_RANGE_LEVEL (LEVEL >= 78 && LEVEL <= 85)
 #define READ_ONLY_LEVEL (LEVEL == 1 || READ_ONLY_RANGE_LEVEL)
@@ -147,6 +147,8 @@ typedef unsigned long long u64;
 #define E19_TALL_PROBE_ONLY (LEVEL >= 74 && LEVEL <= 77)
 /* Stage C: 86 installs the RAM-only selector logger and 87 restores its vtable pointer. */
 #define HOOK_ONLY (LEVEL == 86 || LEVEL == 87)
+/* Wave 66-68: guarded driver-mode override ON/control, ON/probe and OFF. */
+#define MODEOV_ONLY (LEVEL >= 88 && LEVEL <= 90)
 #ifndef VTBIAS_VALUE
 #define VTBIAS_VALUE 320u      /* test18's +320, so the two experiments are comparable */
 #endif
@@ -161,6 +163,9 @@ typedef unsigned long long u64;
 #define TEST_IDX (LEVEL - 40)
 #endif
 #define WRITES (!READ_ONLY_LEVEL)
+#if MODEOV_ONLY && !WRITES
+#error "modeov levels must be built as writing levels"
+#endif
 #if READ_ONLY_RANGE_LEVEL && WRITES
 #error "the added coverage levels must fail closed with WRITES disabled"
 #endif
@@ -180,6 +185,8 @@ struct range { const char *name; u32 va; u32 len; };
 #define VERSION "m3og_v17"
 #elif HOOK_ONLY
 #define VERSION "m3og_v19"
+#elif MODEOV_ONLY
+#define VERSION "m3og_v20"
 #else
 #define VERSION "m3og_v14"
 #endif
@@ -1009,6 +1016,103 @@ static void write_level(int idok, const int st[N_BLOCKS])
     if (w == 0xffffffffu) ps("NOT DONE: the switch byte could not be written; it was put back\n");
     else if (!w) ps("NOTHING TO DO: the switch bit is already set\n");
     else ps("DONE: 0x00000001 bytes written in 0x00000001 runs, each read back\n");
+}
+#elif MODEOV_ONLY
+static u32 modeov_rd32(int *ok)
+{
+    u8 w[4];
+    if (!mem_rd(MODEOV_VA - PHYS_DELTA, w, sizeof w)) {
+        *ok = 0;
+        return 0;
+    }
+    return (u32)w[0] | (u32)w[1] << 8 | (u32)w[2] << 16 | (u32)w[3] << 24;
+}
+
+static int modeov_wr32(u32 value)
+{
+    u8 w[4], back[4];
+    w[0] = (u8)value;
+    w[1] = (u8)(value >> 8);
+    w[2] = (u8)(value >> 16);
+    w[3] = (u8)(value >> 24);
+    return mem_wr(MODEOV_VA - PHYS_DELTA, w, sizeof w) &&
+           mem_rd(MODEOV_VA - PHYS_DELTA, back, sizeof back) && same(w, back, sizeof w);
+}
+
+static void modeov_show(const char *when)
+{
+    int ok = 1;
+    u32 v = modeov_rd32(&ok);
+    ps("modeov "); ps(when); ps(" VA "); phex(MODEOV_VA, 8);
+    ps(" phys "); phex(MODEOV_VA - PHYS_DELTA, 8); ps(" u32 ");
+    if (ok) phex(v, 8); else ps("READ FAILED");
+    nl();
+}
+
+static void modeov_write_level(int idok)
+{
+    int ok = 1;
+    u32 before, want;
+    ps("== write level "); phex(LEVEL, 2); nl();
+    if (!idok) { ps("NOT DONE: av-cam identity not confirmed; nothing is written\n"); return; }
+    before = modeov_rd32(&ok);
+    modeov_show("before");
+    if (!ok) { ps("NOT DONE: MODEOV_VA could not be read; nothing was written\n"); return; }
+
+#if LEVEL == 88
+    want = MODEOV_CTRL;
+    if (before != MODEOV_STOCK) {
+        ps("NOT DONE: MODEOV_VA is not stock ("); phex(before, 8);
+        ps("); run --modeov_off first if this is a prior modeov value; unknown values are not cleared\n");
+        return;
+    }
+#elif LEVEL == 89
+    want = MODEOV_PROBE;
+    if (before != MODEOV_STOCK) {
+        ps("NOT DONE: MODEOV_VA is not stock ("); phex(before, 8);
+        ps("); run --modeov_off first if this is a prior modeov value; unknown values are not cleared\n");
+        return;
+    }
+#else
+    want = MODEOV_STOCK;
+    if (before != MODEOV_CTRL && before != MODEOV_PROBE) {
+        ps("NOT DONE: MODEOV_VA is not a known modeov value ("); phex(before, 8);
+        ps("); modeov_off only undoes 0x4c or 0x13\n");
+        return;
+    }
+#endif
+
+    if (!modeov_wr32(want)) {
+        int restored = modeov_wr32(before);
+        ps("NOT DONE: MODEOV_VA write/read-back mismatch; original word put-back ");
+        ps(restored ? "succeeded\n" : "FAILED\n");
+        modeov_show("after put-back attempt");
+        return;
+    }
+    modeov_show("after");
+#if LEVEL == 88
+    ps("NOTE: 0x4c is the remap-identity control. In 4K movie, cycle 4K 24p -> 4K 30p -> 4K 24p\n"
+       "(stay in the 4K family; do NOT record in HD 120p while armed -- the override is not 4K-gated\n"
+       "and would force the 4K drive code onto HD 120p), record a short clip in each, then dump. This\n"
+       "proves the override hook takes effect (the dump will show which drive the forced 0x4c\n"
+       "selected) without risking geometry. Undo with modeov_off.\n");
+#elif LEVEL == 89
+    ps("HARD PRECONDITION: MUST be shot in FULL-FRAME (APS-C/S35 OFF). In Super35 the remap collapses\n"
+       "0x13 to 0x4c and the test is void. 0x13 is the 5012x2820 drive (2820<=3376, freeze-safe).\n"
+       "Cycle 4K 24p -> 4K 30p -> 4K 24p full-frame (stay in the 4K family; do NOT record in HD 120p\n"
+       "while armed), record each, dump. Output assertions downstream are untouched; this tests\n"
+       "whether the override redirects the 4K movie drive and does not promise a taller file. Undo\n"
+       "with modeov_off.\n");
+#else
+    ps("NOTE: MODEOV_VA restored to stock; this is the undo for modeov4c and modeov13.\n");
+#endif
+    ps("DONE: 0x00000004 bytes written in 0x00000001 run, read back\n");
+}
+
+static void write_level(int idok, const int st[N_BLOCKS])
+{
+    (void)st;
+    modeov_write_level(idok);
 }
 #elif T14_SINGLE_ONLY
 /* Wave 56: isolate the timing word in one rt_t14 entry at a time.
@@ -2582,6 +2686,12 @@ static const char *const LEVEL_NAME =
     "hook";
 #elif LEVEL == 87
     "hook_off";
+#elif LEVEL == 88
+    "modeov4c";
+#elif LEVEL == 89
+    "modeov13";
+#elif LEVEL == 90
+    "modeov_off";
 #else
     "putback";
 #endif

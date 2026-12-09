@@ -26,3 +26,9 @@ research/deep_analysis/labels/
 research/deep_analysis/rea_evidence/
 research/handoffs/*.json
 research/deep_analysis/codex-runs/
+# Handoff documents (relayed to external models / agents) — never commit.
+**/*HANDOFF*
+**/*handoff*
+**/*Handoff*
+research/handoffs/
+research/deep_analysis/handoffs/
