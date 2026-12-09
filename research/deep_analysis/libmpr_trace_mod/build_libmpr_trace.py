@@ -148,7 +148,8 @@ def main():
     zig_env["ZIG_GLOBAL_CACHE_DIR"] = str(cache_dir)
     cc = [python, "-m", "ziglang", "cc", "-target", "thumb-linux-gnueabi",
           "-mthumb", "-mcpu=cortex_a5", "-mfloat-abi=softfp", "-mfpu=vfpv4-d16",
-          "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
+          "-Os", "-fno-vectorize", "-fno-slp-vectorize",
+          "-ffreestanding", "-fno-builtin", "-nostdlib",
           "-fno-stack-protector", "-fomit-frame-pointer", "-fstack-usage",
           "-Wall", "-Wextra", "-Werror", "-fpie", "-fvisibility=hidden",
           f"-I{HERE}"]

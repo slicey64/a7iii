@@ -1,44 +1,47 @@
 # LibmprTrace.mod
 
-`LibmprTrace.mod` is a freestanding SMOD v2 toggle module for the four verified
-`libmpr.so` Thumb entry points in the Step 3B trace plan. It finds the current
-process's RX mapping through `/proc/self/maps`, validates every original
-8-byte prologue before installing any detour, and routes captured calls into a
-32 KiB anonymous arena. It does not access `/dev/mem` and has no static SMOD
-hook entries or ELF `.data`/`.bss` state.
+**PIPELINE (binding): Claude does the thinking; Codex does the doing.** Experiment design,
+evidence judgement, and verification stay with Claude. Codex handles firmware disassembly and
+decompilation, helper C, builds, and hash pinning.
 
-The arena keeps a 128-entry chronological ring and a separate non-evicting
-64-entry sticky list for the selected codec, IPC, and encoder-open events. OFF
-restores all four original prologues, leaves the arena mapped for any in-flight
-trampoline, then writes `lt_counts`, `lt_sticky`, and `lt_ring` records to
-`/tmp_bt/mods/libmpr_trace.log`.
+**[Proven-from-firmware]** The Run 1 build keeps four 8-byte Thumb entry hooks at offsets
+`0x85d574`, `0x35a48c`, `0x35ea08`, and `0x35e5ec`. The checked original words are in
+`libmpr_trace.c` and are asserted against the stock `libmpr.so` by the Unicorn selftest.
+**[Proven-from-firmware]** The h3/h4 prologues at `0x35ea08` and `0x35e5ec` are byte-identical;
+their displaced 8-byte windows end before the PC-relative load at each resume address. Evidence:
+the stock RX segment checks in `test_libmpr_trace_unicorn.py` and the prologue/resume bytes in
+`libmpr.so`.
 
-Hook 1 runs the displaced `cmp.w` after `trace_dispatch`, so the original
-conditional branch sees its flags. Hook 4 relocates its PC-relative literal
-load through a trampoline literal and dereference. Hook 3 is the McIf sender at
-`0x3567bc`.
+**[Inferred]** The module records `lr`, `r0..r3`, and `tid` at all four sites. At h3 it also reads
+the two `u16` fields at `r0+0x38` and `r0+0x3a` after the specified address guard; a rejected
+pointer is recorded with `valid=0` and zero fields. The four-slot arena, 64-entry sticky list,
+128-entry ring, and ON/OFF lifecycle remain unchanged. **[Inferred]** The Unicorn selftest checks
+the detours, their unhooked stock-window controls, the h3 guard cases, log contents, and restoration.
+Evidence: `libmpr_trace.c` and the passing selftest output.
+
+**[Inferred]** Entry logs show arguments before the builder-body patches. They cannot establish that
+`FileFormat=6` reached the RTOS; the operator reads that from `step3a_dump.log`'s
+`s3a_timing ... ff=00000006` line. Evidence: the site and patch offsets in
+`RUN1_OPERATOR_RUNBOOK.md` §§0 and 6.
 
 ## Build
 
-Run `build_libmpr_trace.py` with the `open_gate_mod/.venv` Python, which needs
-`ziglang` and `pyelftools`:
+**[Inferred]** Run `build_libmpr_trace.py` with Python containing `ziglang` and `pyelftools`:
 
-    research/deep_analysis/open_gate_mod/.venv/bin/python research/deep_analysis/libmpr_trace_mod/build_libmpr_trace.py
+    python3 research/deep_analysis/libmpr_trace_mod/build_libmpr_trace.py \
+      --python /home/brennan/.venv-a7iii/bin/python3
 
-The build produces `build/libmpr_trace.o`, `build/libmpr_trace.elf`, and
-`build/LibmprTrace.mod`. It checks the forbidden relocation set, empty ELF
-`.data`/`.bss`, `--bss 0` (persistent state in RWX `.text.zdata` and the
-32 KiB `mmap2` arena, via `int libmpr_trace_life(int on)`), zero static hooks,
-and stack frames below the lifecycle and runtime limits.
+**[Inferred]** The build writes `build/libmpr_trace.o`, `build/libmpr_trace.elf`, and
+`build/LibmprTrace.mod`. The compiler disables loop and SLP vectorization so the freestanding
+logger's byte-array code runs in the stock-window Unicorn harness. The current module is 18,144
+bytes with SHA-256 `a1ca0aff65383f561fcc4558230480e5beb5dc0ae5270f0948f42c76d2f575d5`. Evidence:
+`build_libmpr_trace.py`, its build output, the passing selftest, and `sha256sum`/`stat`.
 
 ## Offline selftest
 
-Run the Unicorn harness with the same Python:
+    /home/brennan/.venv-a7iii/bin/python3 -B \
+      research/deep_analysis/libmpr_trace_mod/test_libmpr_trace_unicorn.py
 
-    research/deep_analysis/open_gate_mod/.venv/bin/python research/deep_analysis/libmpr_trace_mod/test_libmpr_trace_unicorn.py
-
-The harness verifies the stock RX segment from
-`/home/brennan/a7iii/nflasha15_ext/lib/libmpr.so`, ON/OFF system-call behavior,
-real Thumb execution through all four detours, APSR preservation at Hook 1,
-Hook 4 literal relocation, external LR handling, mismatch refusal, and sticky
-retention after the ring wraps. It runs entirely offline in Unicorn.
+**[Inferred]** This harness runs offline against the stock RX segment from
+`/home/brennan/a7iii/nflasha15_ext/lib/libmpr.so`; it does not produce a camera result. Evidence:
+the selftest's RX-segment load and Unicorn pass output.

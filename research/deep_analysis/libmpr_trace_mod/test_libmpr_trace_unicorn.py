@@ -11,8 +11,9 @@ from unicorn import (
 )
 from unicorn.arm_const import (
     UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
-    UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R7,
-    UC_ARM_REG_SP,
+    UC_ARM_REG_R3, UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6,
+    UC_ARM_REG_R7, UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10,
+    UC_ARM_REG_R11, UC_ARM_REG_R12, UC_ARM_REG_SP,
 )
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -31,17 +32,45 @@ STACK_BASE = 0x50000000
 STACK_SIZE = 0x20000
 STACK_TOP = STACK_BASE + STACK_SIZE
 RET_SENTINEL = 0x60000000
-RW_PAGE = 0x11223000
-RW_SENTINEL = 0x11223300
 LOG_PATH = "/tmp_bt/mods/libmpr_trace.log"
 
-HOOK_OFFSETS = (0x85D574, 0x35A48C, 0x3567BC, 0x5373D8)
+HOOK_OFFSETS = (0x85D574, 0x35A48C, 0x35EA08, 0x35E5EC)
 STOCK_PROLOGUES = (
     bytes.fromhex("b0 f5 00 6f f8 b5 04 46"),
     bytes.fromhex("2d e9 f0 43 85 b0 00 af"),
-    bytes.fromhex("b0 b5 82 b0 00 af 04 46"),
-    bytes.fromhex("f0 b5 99 b0 b6 4b 04 46"),
+    bytes.fromhex("2d e9 f0 4f 1d 46 93 b0"),
+    bytes.fromhex("2d e9 f0 4f 1d 46 93 b0"),
 )
+ORIG_WORDS = (
+    (0x6F00F5B0, 0x4604B5F8),
+    (0x43F0E92D, 0xAF00B085),
+    (0x4FF0E92D, 0xB093461D),
+    (0x4FF0E92D, 0xB093461D),
+)
+SAVED_REGISTER_BYTES = (24, 24, 36, 36)
+RUN1_BUILDER_PATCHES = (
+    (0x35EA60, 4),
+    (0x35E64C, 2),
+    (0x35E64E, 2),
+    (0x35E328, 4),
+)
+REG_IDS = (
+    UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+    UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R6, UC_ARM_REG_R7,
+    UC_ARM_REG_R8, UC_ARM_REG_R9, UC_ARM_REG_R10, UC_ARM_REG_R11,
+    UC_ARM_REG_R12,
+)
+
+
+def assert_patch_sites_do_not_overlap_hooks():
+    hook_ranges = [(offset, offset + 8) for offset in HOOK_OFFSETS]
+    for patch_start, patch_size in RUN1_BUILDER_PATCHES:
+        patch_end = patch_start + patch_size
+        for hook_start, hook_end in hook_ranges:
+            assert patch_end <= hook_start or hook_end <= patch_start, (
+                f"Run-1 patch {patch_start:#x}..{patch_end:#x} overlaps "
+                f"hook {hook_start:#x}..{hook_end:#x}"
+            )
 
 
 def existing_libmpr():
@@ -67,9 +96,11 @@ def read_stock_rx_segment(path):
     assert file_size > max(HOOK_OFFSETS) + 8, "RX segment does not cover all trace hooks"
     image = raw[int(segment["p_offset"]):int(segment["p_offset"]) + file_size]
     assert len(image) == file_size
-    for offset, expected in zip(HOOK_OFFSETS, STOCK_PROLOGUES):
+    for offset, expected, words in zip(HOOK_OFFSETS, STOCK_PROLOGUES, ORIG_WORDS):
         assert image[offset:offset + 8] == expected, \
             f"stock prologue mismatch at {offset:08x}: {image[offset:offset + 8].hex()}"
+        assert struct.unpack_from("<II", image, offset) == words, \
+            f"stock prologue words mismatch at {offset:08x}"
     return image, file_size
 
 
@@ -122,15 +153,9 @@ class Harness:
         self.uc.mem_map(STACK_BASE, STACK_SIZE, UC_PROT_ALL)
         self.uc.mem_map(RET_SENTINEL, 0x1000, UC_PROT_ALL)
         self.uc.mem_map(DATA_BASE, 0x10000, UC_PROT_ALL)
-        self.uc.mem_map(RW_PAGE, 0x1000, UC_PROT_ALL)
-        self.uc.mem_write(RW_SENTINEL, b"\0")
-
         self.lib_size = align_page(rx_file_size)
         self.uc.mem_map(LIBMPR_BASE, self.lib_size, UC_PROT_ALL)
         self.uc.mem_write(LIBMPR_BASE, libmpr_image)
-        # Hook 4's original literal points to this fixture word. It resolves to
-        # an RW page containing the byte that controls the real conditional.
-        self.uc.mem_write(LIBMPR_BASE + 0x5376B8, struct.pack("<I", RW_SENTINEL))
         if corrupt_hook3:
             self.uc.mem_write(LIBMPR_BASE + HOOK_OFFSETS[2] + 3,
                               bytes([libmpr_image[HOOK_OFFSETS[2] + 3] ^ 0x01]))
@@ -228,12 +253,16 @@ class Harness:
                   stop_at=None, observe_at=()):
         uc = self.uc
         sp = STACK_TOP - 0x800
+        stack_seed = bytes((index * 37 + 0x5A) & 0xFF for index in range(0x108))
+        uc.mem_write(sp - 0x100, stack_seed)
         uc.mem_write(sp, struct.pack("<II", stack_words[0], stack_words[1]))
         uc.reg_write(UC_ARM_REG_SP, sp)
         uc.reg_write(UC_ARM_REG_LR, (LIBMPR_BASE + 0x1001) if lr is None else lr)
         for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1,
                                UC_ARM_REG_R2, UC_ARM_REG_R3), regs):
             uc.reg_write(reg, value)
+        for index, reg in enumerate(REG_IDS[4:]):
+            uc.reg_write(reg, 0x44000000 + index * 0x01010101)
 
         observed = {}
         stopped = {"hit": False}
@@ -248,6 +277,8 @@ class Harness:
         hook = uc.hook_add(UC_HOOK_CODE, on_code)
         uc.emu_start((LIBMPR_BASE + offset) | 1, RET_SENTINEL, count=2_000_000)
         uc.hook_del(hook)
+        slot = HOOK_OFFSETS.index(offset)
+        saved_bytes = SAVED_REGISTER_BYTES[slot]
         return {
             "stopped": stopped["hit"],
             "observed": observed,
@@ -255,6 +286,10 @@ class Harness:
             "r3": uc.reg_read(UC_ARM_REG_R3),
             "r4": uc.reg_read(UC_ARM_REG_R4),
             "sp": uc.reg_read(UC_ARM_REG_SP),
+            "lr": uc.reg_read(UC_ARM_REG_LR),
+            "regs": tuple(uc.reg_read(reg) for reg in REG_IDS),
+            "saved_stack": bytes(uc.mem_read(sp - saved_bytes, saved_bytes)),
+            "stack_args": bytes(uc.mem_read(sp, 8)),
         }
 
     def lines(self):
@@ -266,12 +301,46 @@ def parse_fields(line):
 
 
 def main():
+    assert_patch_sites_do_not_overlap_hooks()
+    print("[PASS] Run-1 builder patch ranges do not overlap any 8-byte hook detour")
+
     lib_path = existing_libmpr()
     libmpr_image, rx_file_size = read_stock_rx_segment(lib_path)
     code, entry = load_module(MOD_PATH)
     assert (LIBMPR_BASE + max(HOOK_OFFSETS) + 8) <= \
         (LIBMPR_BASE + align_page(rx_file_size)), "mapped RX segment misses a hook site"
     print(f"[PASS] Loaded real RX PT_LOAD pgoff=0 p_filesz={rx_file_size:#x} from {lib_path}")
+
+    # Compare each hooked 8-byte detour path to the same unhooked stock window.
+    # The snapshot covers every GPR, SP/LR, saved-register words, and incoming
+    # stack arguments; unallocated stack-local bytes are intentionally excluded.
+    control_stock = Harness(code, entry, libmpr_image, rx_file_size)
+    control_hooked = Harness(code, entry, libmpr_image, rx_file_size)
+    assert control_hooked.call_life(1) == 0
+    control_payload = DATA_BASE + 0x5000
+    control_hooked.uc.mem_write(control_payload, b"\0" * 0x5C)
+    control_stock.uc.mem_write(control_payload, b"\0" * 0x5C)
+    control_specs = (
+        (0, (0x100, DATA_BASE + 0x100, DATA_BASE + 0x104, 0x13579BDF),
+         (0, 0), RET_SENTINEL | 1),
+        (1, (0x210, 0, 0x20, 5), (0x5C, DATA_BASE + 0x1000),
+         LIBMPR_BASE + 0x35A4AB),
+        (2, (control_payload, 0x11112222, 5, 0), (0, 0), 0x5505B1),
+        (3, (DATA_BASE + 0x6000, 0x33334444, 5, 0), (0, 0), 0x550559),
+    )
+    for slot, regs, stack_words, caller_lr in control_specs:
+        offset = HOOK_OFFSETS[slot]
+        resume = LIBMPR_BASE + offset + 8
+        stock = control_stock.call_hook(
+            offset, regs, stack_words=stack_words, lr=caller_lr, stop_at=resume)
+        hooked = control_hooked.call_hook(
+            offset, regs, stack_words=stack_words, lr=caller_lr, stop_at=resume)
+        assert stock["stopped"] and hooked["stopped"], (slot, stock, hooked)
+        for key in ("regs", "sp", "lr", "saved_stack", "stack_args"):
+            assert hooked[key] == stock[key], (slot, key, stock[key], hooked[key])
+    assert control_hooked.call_life(0) == 0
+    assert "lt_unarmed restored=4" in control_hooked.lines()
+    print("[PASS] Hooked/unhooked 8-byte windows match GPR, SP/LR, and stack state at all four slots")
 
     h = Harness(code, entry, libmpr_image, rx_file_size)
     assert bytes(h.uc.mem_read(LIBMPR_BASE, 16)) == libmpr_image[:16]
@@ -345,38 +414,29 @@ def main():
     assert hook2["stopped"] and hook2["r4"] == cmd_buf, hook2
     print("[PASS] Hook 2 executed its real prologue and loaded PRM_AVSC_CMD from [sp+4]")
 
-    # Hook 3: the McIf sender copies the exact 0x24-byte command before its PLT call.
-    msg_buf = DATA_BASE + 0x2000
-    synthetic = bytearray(range(0x24))
-    synthetic[0x14] = 5
-    struct.pack_into("<I", synthetic, 0x1C, 0x210)
-    h.uc.mem_write(msg_buf, bytes(synthetic))
-    hook3 = h.call_hook(0x3567BC, (msg_buf, 0, 0, 0),
-                        stop_at=LIBMPR_BASE + 0x3567CC)
-    assert hook3["stopped"], hook3
-    print("[PASS] Hook 3 captured the 32-byte McIf command before the real PLT call")
+    # Hook 3 entry: capture the two FileFormat-bearing payload halfwords.
+    payload = DATA_BASE + 0x2000
+    synthetic = bytearray(0x5C)
+    struct.pack_into("<HH", synthetic, 0x38, 0x1234, 0xABCD)
+    h.uc.mem_write(payload, bytes(synthetic))
+    hook3_valid = h.call_hook(
+        0x35EA08, (payload, 0x11112222, 5, 0), lr=0x5505B1,
+        stop_at=LIBMPR_BASE + 0x35EA10)
+    assert hook3_valid["stopped"] and hook3_valid["r0"] == payload
+    # The guard rejects this unmapped address before any payload load.
+    invalid_payload = 0xBF000000
+    hook3_invalid = h.call_hook(
+        0x35EA08, (invalid_payload, 0x55556666, 5, 0), lr=0x5505B1,
+        stop_at=LIBMPR_BASE + 0x35EA10)
+    assert hook3_invalid["stopped"] and hook3_invalid["r0"] == invalid_payload
+    print("[PASS] Hook 3 entry reached resume; valid and guard-fail payload cases completed")
 
-    # Hook 4: the relocated literal must dereference base+0x5376b8 to the
-    # expected sentinel pointer, then the real code must take both branches.
-    h.uc.mem_write(RW_SENTINEL, b"\0")
-    hook4_zero = h.call_hook(
-        0x5373D8, (DATA_BASE + 0x3000, DATA_BASE + 0x4000, 0, 0),
-        stop_at=LIBMPR_BASE + 0x537646,
-        observe_at=(LIBMPR_BASE + 0x5373E4,),
-    )
-    assert hook4_zero["stopped"] and \
-        hook4_zero["observed"].get(LIBMPR_BASE + 0x5373E4) == RW_SENTINEL, hook4_zero
-    assert hook4_zero["r3"] == 0
-    h.uc.mem_write(RW_SENTINEL, b"\x01")
-    hook4_nonzero = h.call_hook(
-        0x5373D8, (DATA_BASE + 0x3000, DATA_BASE + 0x4000, 0, 0),
-        stop_at=LIBMPR_BASE + 0x5373EC,
-        observe_at=(LIBMPR_BASE + 0x5373E4,),
-    )
-    assert hook4_nonzero["stopped"] and \
-        hook4_nonzero["observed"].get(LIBMPR_BASE + 0x5373E4) == RW_SENTINEL, hook4_nonzero
-    assert hook4_nonzero["r3"] == 1
-    print("[PASS] Hook 4 relocated the literal through [base+0x5376b8] and took both branches")
+    # Hook 4 entry has the same displaced prologue and records the caller state.
+    hook4 = h.call_hook(
+        0x35E5EC, (DATA_BASE + 0x3000, 0x77778888, 5, 0), lr=0x550559,
+        stop_at=LIBMPR_BASE + 0x35E5F4)
+    assert hook4["stopped"] and hook4["r0"] == DATA_BASE + 0x3000
+    print("[PASS] Hook 4 entry reached resume with its builder caller state")
 
     # An LR outside the RX mapping must be tagged out-of-library.
     external_lr = 0x05001235
@@ -405,7 +465,7 @@ def main():
     assert lines[-1] == "lt_done"
     counts = parse_fields(next(line for line in lines if line.startswith("lt_counts ")))
     assert counts == {
-        "seq": "207", "h1": "2", "h2": "202", "h3": "1", "h4": "2",
+        "seq": "207", "h1": "2", "h2": "202", "h3": "2", "h4": "1",
         "sticky": "7", "drops": "0",
     }, counts
 
@@ -414,16 +474,40 @@ def main():
     assert len(sticky_lines) == 7, len(sticky_lines)
     assert sum(field["h"] == "1" for field in sticky_fields) == 2
     assert sum(field["h"] == "2" for field in sticky_fields) == 2
-    assert sum(field["h"] == "3" for field in sticky_fields) == 1
-    assert sum(field["h"] == "4" for field in sticky_fields) == 2
+    assert sum(field["h"] == "3" for field in sticky_fields) == 2
+    assert sum(field["h"] == "4" for field in sticky_fields) == 1
     h2_ff5 = next(field for field in sticky_fields
                   if field["h"] == "2" and field["r0"] == "00000210"
                   and field["r3"] == "00000005" and field["lr"] != f"{external_lr:08x}")
     assert h2_ff5["sp0"] == "0000005c" and h2_ff5["sp1"] == f"{cmd_buf:08x}", h2_ff5
     assert h2_ff5["tid"] == "4242" and h2_ff5["in"] == "1"
     assert int(h2_ff5["off"], 16) == int(h2_ff5["lr"], 16) - LIBMPR_BASE
-    h3_entry = next(field for field in sticky_fields if field["h"] == "3")
-    assert h3_entry["buf"] == synthetic[:32].hex(), h3_entry
+    h3_valid_entry = next(field for field in sticky_fields
+                          if field["h"] == "3" and field["valid"] == "1")
+    assert h3_valid_entry["lr"] == f"{0x5505B1:08x}"
+    assert h3_valid_entry["r0"] == f"{payload:08x}"
+    assert h3_valid_entry["r1"] == "11112222"
+    assert h3_valid_entry["r2"] == "00000005"
+    assert h3_valid_entry["r3"] == "00000000"
+    assert h3_valid_entry["tid"] == "4242"
+    assert h3_valid_entry["u38"] == "00001234"
+    assert h3_valid_entry["u3a"] == "0000abcd"
+    h3_invalid_entry = next(field for field in sticky_fields
+                            if field["h"] == "3" and field["valid"] == "0")
+    assert h3_invalid_entry["lr"] == f"{0x5505B1:08x}"
+    assert h3_invalid_entry["r0"] == f"{invalid_payload:08x}"
+    assert h3_invalid_entry["r1"] == "55556666"
+    assert h3_invalid_entry["r2"] == "00000005"
+    assert h3_invalid_entry["r3"] == "00000000"
+    assert h3_invalid_entry["u38"] == "00000000"
+    assert h3_invalid_entry["u3a"] == "00000000"
+    h4_entry = next(field for field in sticky_fields if field["h"] == "4")
+    assert h4_entry["lr"] == f"{0x550559:08x}"
+    assert h4_entry["r0"] == f"{DATA_BASE + 0x3000:08x}"
+    assert h4_entry["r1"] == "77778888"
+    assert h4_entry["r2"] == "00000005"
+    assert h4_entry["r3"] == "00000000"
+    assert h4_entry["tid"] == "4242"
     external_entry = next(field for field in sticky_fields if field["lr"] == f"{external_lr:08x}")
     assert external_entry["in"] == "0" and external_entry["off"] == "ffffffff"
 
@@ -449,7 +533,7 @@ def main():
     after = [bytes(mismatch.uc.mem_read(LIBMPR_BASE + off, 8)) for off in HOOK_OFFSETS]
     assert after == before
     assert mismatch.mprotects == [] and mismatch.mmap_calls == []
-    assert any(line.startswith("lt_bad_bytes idx=2 off=003567bc ") for line in mismatch.lines())
+    assert any(line.startswith("lt_bad_bytes idx=2 off=0035ea08 ") for line in mismatch.lines())
     print("[PASS] Prologue mismatch returned -2 before mmap2, mprotect, or target writes")
 
     print("PASS: LibmprTrace Unicorn selftest")

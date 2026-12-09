@@ -69,18 +69,18 @@ typedef struct {
 } trace_arena_t;
 
 static const u32 HOOK_OFF[4] = {
-    0x85d574u, 0x35a48cu, 0x3567bcu, 0x5373d8u
+    0x85d574u, 0x35a48cu, 0x35ea08u, 0x35e5ecu
 };
 
 __attribute__((section(".text.zdata"), used))
 static volatile u32 trace_bss[4] = {0u, 0u, 0u, 0u};
 
 static const u32 ORIG_W0[4] = {
-    0x6f00f5b0u, 0x43f0e92du, 0xb082b5b0u, 0xb099b5f0u
+    0x6f00f5b0u, 0x43f0e92du, 0x4ff0e92du, 0x4ff0e92du
 };
 
 static const u32 ORIG_W1[4] = {
-    0x4604b5f8u, 0xaf00b085u, 0x4604af00u, 0x46044bb6u
+    0x4604b5f8u, 0xaf00b085u, 0xb093461du, 0xb093461du
 };
 
 INLINE long sc3(long n, long a, long b, long c)
@@ -155,15 +155,6 @@ INLINE void put_hex32(char *out, int *pos, u32 value)
     const char *digits = "0123456789abcdef";
     for (int shift = 28; shift >= 0; shift -= 4)
         out[(*pos)++] = digits[(value >> shift) & 0xfu];
-}
-
-INLINE void put_hex_buf(char *out, int *pos, const u8 *bytes, u32 len)
-{
-    const char *digits = "0123456789abcdef";
-    for (u32 i = 0; i < len; ++i) {
-        out[(*pos)++] = digits[bytes[i] >> 4];
-        out[(*pos)++] = digits[bytes[i] & 0xfu];
-    }
 }
 
 INLINE void finish_line(int fd, char *out, int *pos)
@@ -266,11 +257,6 @@ INLINE u32 load_u16(const u8 *p)
     return (u32)p[0] | ((u32)p[1] << 8);
 }
 
-INLINE u32 load_u32(const u8 *p)
-{
-    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
-}
-
 INLINE void clear_arena(trace_arena_t *arena)
 {
     volatile u8 *p = (volatile u8 *)arena;
@@ -323,7 +309,6 @@ INLINE void build_trampoline(trace_arena_t *arena, u32 hook_id)
     u32 pos = 0;
     u32 ldr_hook_arena = 8u;
     u32 ldr_dispatch = 10u;
-    u32 special_literal_pos = 0;
     u32 target_off = HOOK_OFF[hook_id];
 
     emit16(code, &pos, 0xe92du); /* push.w {r0-r3,r12,lr} */
@@ -336,18 +321,8 @@ INLINE void build_trampoline(trace_arena_t *arena, u32 hook_id)
     emit16(code, &pos, 0xe8bdu); /* pop.w {r0-r3,r12,lr} */
     emit16(code, &pos, 0x500fu);
 
-    if (hook_id == 3u) {
-        emit16(code, &pos, 0xb5f0u); /* original push {r4-r7,lr} */
-        emit16(code, &pos, 0xb099u); /* original sub sp,#0x64 */
-        special_literal_pos = pos;
-        emit16(code, &pos, 0xf8dfu); /* ldr.w r3,[pc,#literal] */
-        emit16(code, &pos, 0x3000u);
-        emit16(code, &pos, 0x681bu); /* ldr r3,[r3] */
-        emit16(code, &pos, 0x4604u); /* original mov r4,r0 */
-    } else {
-        emit32(code, &pos, arena->orig[hook_id][0]);
-        emit32(code, &pos, arena->orig[hook_id][1]);
-    }
+    emit32(code, &pos, arena->orig[hook_id][0]);
+    emit32(code, &pos, arena->orig[hook_id][1]);
 
     while (pos & 3u) emit16(code, &pos, 0xbf00u); /* nop, align indirect branch */
     u32 jump_pos = pos;
@@ -358,12 +333,6 @@ INLINE void build_trampoline(trace_arena_t *arena, u32 hook_id)
     emit32(code, &pos, (u32)arena);
     u32 dispatch_literal_pos = pos;
     emit32(code, &pos, trace_dispatch_address());
-    u32 special_data_pos = 0;
-    if (hook_id == 3u) {
-        special_data_pos = pos;
-        emit32(code, &pos, arena->libmpr_base + 0x5376b8u);
-    }
-
     /* Thumb 16-bit LDR literals use Align(PC,4) plus imm8*4. */
     u32 pc_arena = (ldr_hook_arena + 4u) & ~3u;
     u32 pc_dispatch = (ldr_dispatch + 4u) & ~3u;
@@ -373,14 +342,6 @@ INLINE void build_trampoline(trace_arena_t *arena, u32 hook_id)
         (u16)(0x4a00u | ((arena_delta >> 2) & 0xffu));
     ((u16 *)(void *)code)[ldr_dispatch >> 1] =
         (u16)(0x4b00u | ((dispatch_delta >> 2) & 0xffu));
-
-    if (hook_id == 3u) {
-        u32 pc_special = (special_literal_pos + 4u) & ~3u;
-        u32 special_delta = special_data_pos - pc_special;
-        ((u16 *)(void *)code)[special_literal_pos >> 1] = 0xf8dfu;
-        ((u16 *)(void *)code)[(special_literal_pos >> 1) + 1u] =
-            (u16)(0x3000u | (special_delta & 0xfffu));
-    }
 
     (void)jump_pos;
     (void)resume_literal_pos;
@@ -455,8 +416,13 @@ static NOINLINE void trace_dispatch(u32 hook_id, u32 *regs, trace_arena_t *arena
     for (u32 i = 0; i < 32u; ++i) sample.buf[i] = 0;
 
     if (hook_id == 2u && r0 >= 0x00010000u && r0 < 0xbf000000u) {
-        const volatile u8 *src = (const volatile u8 *)r0;
-        for (u32 i = 0; i < 32u; ++i) sample.buf[i] = src[i];
+        const volatile u16 *src = (const volatile u16 *)r0;
+        u32 field38 = src[0x38u / 2u];
+        u32 field3a = src[0x3au / 2u];
+        sample.buf[0] = (u8)field38;
+        sample.buf[1] = (u8)(field38 >> 8);
+        sample.buf[2] = (u8)field3a;
+        sample.buf[3] = (u8)(field3a >> 8);
         sample.buf_valid = 1u;
     }
 
@@ -465,20 +431,11 @@ static NOINLINE void trace_dispatch(u32 hook_id, u32 *regs, trace_arena_t *arena
     sample.seq = seq;
     if (hook_id == 3u) arena->last_h4_lr = lr;
 
-    int sticky = hook_id == 0u || hook_id == 3u;
+    int sticky = hook_id == 0u || hook_id == 2u || hook_id == 3u;
     if (hook_id == 1u) {
         u32 sub = r1 & 0xffffu;
         sticky = r3 == 5u || r3 == 6u || r0 == 0x210u || r0 == 0x1520u ||
                  r0 == 0x1610u || sub == 0x3002u || sub == 0x3005u || sub == 0x3028u;
-    } else if (hook_id == 2u && sample.buf_valid) {
-        const u8 *b = sample.buf;
-        u32 tag = load_u32(b + 0x1cu);
-        u32 c0 = load_u16(b + 0);
-        u32 c2 = load_u16(b + 2);
-        sticky = b[0x14] == 5u || b[0x14] == 6u || tag == 0x210u ||
-                 tag == 0x1520u || tag == 0x1610u || c0 == 0x3002u ||
-                 c0 == 0x3005u || c0 == 0x3028u || c2 == 0x3002u ||
-                 c2 == 0x3005u || c2 == 0x3028u;
     }
 
     if (sticky) {
@@ -545,9 +502,10 @@ INLINE void emit_entry(char *out, int *pos, const char *tag, u32 index,
     put_lit(out, pos, " r3="); put_hex32(out, pos, entry->r3);
     put_lit(out, pos, " sp0="); put_hex32(out, pos, entry->sp0);
     put_lit(out, pos, " sp1="); put_hex32(out, pos, entry->sp1);
-    if (entry->buf_valid) {
-        put_lit(out, pos, " buf=");
-        put_hex_buf(out, pos, entry->buf, 32u);
+    if (entry->hook == 3u) {
+        put_lit(out, pos, " valid="); put_u32(out, pos, entry->buf_valid);
+        put_lit(out, pos, " u38="); put_hex32(out, pos, load_u16(entry->buf));
+        put_lit(out, pos, " u3a="); put_hex32(out, pos, load_u16(entry->buf + 2));
     }
 }
 
