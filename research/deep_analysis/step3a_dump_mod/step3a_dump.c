@@ -51,6 +51,12 @@ typedef struct {
     u32 patched;
 } stagea_block_t;
 
+typedef struct {
+    u32 pa;
+    u32 len;
+    const char *tag;
+} rawblk_t;
+
 /* Same 18 rows as open_gate_probe.c; this module only reads them. */
 static const stagea_block_t BLK[18] = {
     {0x63e38fb8u, 0x08700f00u, 0x08700cc0u},
@@ -276,6 +282,42 @@ NOINLINE void emit_vt_line(int logfd, const char *tag, u32 va, const u8 *words)
     emit(logfd, line, n);
 }
 
+NOINLINE void emit_rawblk_line(int logfd, const char *tag, u32 va, const u8 *words)
+{
+    char line[128];
+    int n = 0;
+    put_lit(line, &n, "rawblk ");
+    int tag_len = 0;
+    while (tag[tag_len]) {
+        put_char(line, &n, tag[tag_len]);
+        tag_len++;
+    }
+    while (tag_len < 6) {
+        put_char(line, &n, ' ');
+        tag_len++;
+    }
+    put_char(line, &n, ' ');
+    put_hex(line, &n, va, 8);
+    for (int i = 0; i < 4; i++) {
+        put_char(line, &n, ' ');
+        put_hex(line, &n, load_u32(words + (u32)i * 4u), 8);
+    }
+    put_char(line, &n, '\n');
+    emit(logfd, line, n);
+}
+
+NOINLINE void emit_rawblk_error(int logfd, const char *tag, u32 va)
+{
+    char line[64];
+    int n = 0;
+    put_lit(line, &n, "rawblk ");
+    put_lit(line, &n, tag);
+    put_char(line, &n, ' ');
+    put_hex(line, &n, va, 8);
+    put_lit(line, &n, " ERR\n");
+    emit(logfd, line, n);
+}
+
 NOINLINE void emit_bss_run(int logfd, u32 start, u32 length)
 {
     char line[96];
@@ -409,6 +451,41 @@ NOINLINE void dump_vtable(int fd, int logfd, const char *tag, u32 pa, u32 size)
     }
 }
 
+NOINLINE void dump_rawblk(int fd, int logfd)
+{
+    /* Build the table on the stack so tag addresses stay PC-relative; absolute-pointer
+       table relocations are forbidden by this module's PIE gate. */
+    volatile rawblk_t rawblk[3];
+    /* VA 0x6433a2ec -- ImageParam descriptor. Base+0x68 = 0x6433a354 is the struct;
+       W/H pair 1 at 0x6433a35e, pair 2 at 0x6433a36a (both 2-mod-4 aligned). */
+    rawblk[0].pa = 0x0433a2ecu; rawblk[0].len = 0x100u; rawblk[0].tag = "desc";
+    /* VA 0x64688b20 -- 4-byte-aligned slice holding the latch predicate byte 0x64688b25. */
+    rawblk[1].pa = 0x04688b20u; rawblk[1].len = 0x010u; rawblk[1].tag = "latch";
+    /* VA 0x64356e58 len 0x120 -- MERGED block (supersedes the separate 0x40 + 0x20 entries).
+       Length is 0x120, not 0x118: 0x120/16 = 18 EXACT, so every rawblk line is a full 16-byte
+       read and emit_rawblk_line needs no short-tail case. The line total is unchanged (35).
+       Covers all four 0x3c-byte SyncYCOut pin rows AND the adjacent SyncUtilitySpc control
+       words in one contiguous read:
+         0x64356e58..0x64356e93  row 0  EE     (+0x04 @0x64356e5c = the 802/811 latch source)
+         0x64356e94..0x64356ecf  row 1  REC    (geometry +0x18..+0x2a @0x64356eac..0x64356ebe)
+         0x64356ed0..0x64356f0b  row 2  PROXY
+         0x64356f0c..0x64356f47  row 3  4K EE
+         0x64356f54..0x64356f63  0x6395830c counter + trio 0x64356f58/5c/60
+       End = 0x64356e58 + 0x120 = 0x64356f78 (trio ends 0x64356f63, comfortably covered). */
+    rawblk[2].pa = 0x04356e58u; rawblk[2].len = 0x120u; rawblk[2].tag = "pintab";
+    u8 words[16];
+    for (u32 block = 0; block < 3u; block++) {
+        for (u32 offset = 0; offset < rawblk[block].len; offset += sizeof(words)) {
+            u32 pa = rawblk[block].pa + offset;
+            if (pread_exact(fd, pa, words, sizeof(words)) < 0) {
+                emit_rawblk_error(logfd, rawblk[block].tag, pa + PHYS_DELTA);
+                continue;
+            }
+            emit_rawblk_line(logfd, rawblk[block].tag, pa + PHYS_DELTA, words);
+        }
+    }
+}
+
 NOINLINE void scan_bss(int fd, int logfd)
 {
     u8 chunk[SCAN_CHUNK];
@@ -489,6 +566,7 @@ int step3a_dump_life(void *bss, int on)
     dump_vtable(fd, logfd, "s3a_vt1", VT1_PA, VT1_SIZE);
     dump_vtable(fd, logfd, "s3a_vt2", VT2_PA, VT2_SIZE);
     scan_bss(fd, logfd);
+    dump_rawblk(fd, logfd);
     emit_simple(logfd, "s3a_done");
 
     sys_close(fd);
