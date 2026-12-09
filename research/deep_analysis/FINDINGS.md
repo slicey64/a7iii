@@ -7204,3 +7204,64 @@ the `rt_t14` source. A `rt_t14` height patch alone is confirmed insufficient.
 All three sessions were `sudo`-run and left root-owned (the `run.sh:34-36`
 chown-skip bug, still unfixed). All salvaged cleanly after a `chown`: the
 after-dump dropped only `image_page` and `rt_t1c`, neither load-bearing here.
+
+### Wave 64 (2026-12-09): **the 4K output height is a ROM-code immediate — stage G verdict and a RAM lead**
+
+Stage G (`HEIGHT_CLAMP_TRACE.md`) chased the downstream clamp Wave 63 exposed.
+Verdict `UNRESOLVED`, verified here rather than relayed.
+
+#### [Proven-from-firmware] The 4K channel height is a hardcoded instruction immediate
+
+At `0x639f4564`, verified byte-for-byte:
+
+```
+0x639f4564  4ff47063  mov.w r3, #0xf00   ; 3840 width
+0x639f4568  2380      strh  r3, [r4]
+0x639f456a  4ff40763  mov.w r3, #0x870   ; 2160 height  <-- the clamp
+0x639f456e  6380      strh  r3, [r4, #2]
+```
+
+The 4K geometry (3840x2160) is **baked into the instruction stream as immediates**,
+not read from a RAM table. Changing it at this source is a **code patch**
+(`4ff40763` re-encoded), not the `/dev/mem` data write every lever so far has
+used. This is why the `avc_row4` / `create_ch_23976` ROM rows have no direct
+references (Wave 63): the operative 4K height does not come from those rows at
+all — it is this immediate. G confirmed `create_ch`'s `row+0x1a` height is read
+three times but only **compared** against `open_param` (a matcher/validator), not
+used as the emitted height.
+
+#### [Proven-from-camera] But it is written into a RAM struct, and RAM holds 2160
+
+`strh r3, [r4, #2]` writes the 2160 into a RAM structure. G named untraced RAM
+BSS height fields; two of them are already in a dumped range
+(`yc_mode_table` `0x6433a2ec`):
+
+| field | stock baseline | ve19ht + recording |
+|---|---:|---:|
+| `0x6433a37a` | 2160 | 2160 |
+| `0x6433a384` | 2160 | 2160 |
+
+Both hold **2160 in RAM** and did **not** track the `rt_t14` e19 height change —
+consistent with an independent downstream assertion, exactly the behaviour
+Wave 63 saw in the recording. **These are candidate RAM-patchable clamps:** if
+the output path reads height from one of them (rather than re-reading the ROM
+immediate), a helper could overwrite it live. G did not resolve whether they are
+the operative read — that is the open question.
+
+#### What this means and the next moves
+
+- **[Inferred]** Open-gate height is asserted at least partly by ROM code, so a
+  pure `/dev/mem` lever may not be sufficient — unless one of the RAM BSS 2160
+  fields is the operative encoder height.
+- Three more untraced fields (`0x64134f3a`/`+0x42`/`+0x4a`) are **not dumped**;
+  they need read-only ranges to check, same shape as the Wave 62 context gap.
+- The decisive static question G left open: does the output/encoder path read its
+  height from `0x6433a37a`/`0x6433a384` (RAM, patchable) or from the `0x639f456a`
+  immediate / a register copy (ROM, code-patch only)? That picks the entire
+  strategy and is the next brief.
+
+Searched channels (G, bounded negative): anchored CFG spans, `picxref`
+object-offset model with `0x10000` cap, `gotxref` aligned-word/GOT-load scans.
+Computed dispatch and runtime callbacks remain outside the negative.
+Gate suite after G: selector/`hook_harness`/`wave40`/`wave45`/`m3og` all green,
+66 gates in the G additions.
