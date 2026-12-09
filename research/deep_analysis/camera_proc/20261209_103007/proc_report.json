@@ -1,0 +1,40 @@
+{
+  "probe": {
+    "/proc/version": {
+      "result": "ok",
+      "bytes": 0,
+      "head": ""
+    },
+    "/proc/uptime": {
+      "result": "ok",
+      "bytes": 0,
+      "head": ""
+    },
+    "/proc/loadavg": {
+      "result": "ok",
+      "bytes": 0,
+      "head": ""
+    },
+    "/proc/sys/kernel/yama/ptrace_scope": {
+      "result": "unreadable",
+      "errors": [
+        "../..: status 0x10000006"
+      ]
+    },
+    "/proc/1/comm": {
+      "result": "ok",
+      "bytes": 0,
+      "head": ""
+    },
+    "/proc/1/maps": {
+      "result": "ok",
+      "bytes": 0,
+      "head": ""
+    }
+  },
+  "yama": null,
+  "hits": [],
+  "inventory": {},
+  "reads": 6,
+  "seconds": 0.15
+}

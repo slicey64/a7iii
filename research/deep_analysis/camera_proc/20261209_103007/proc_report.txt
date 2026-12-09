@@ -1,0 +1,19 @@
+Phase 0 — camera /proc snapshot (SERVICE MODE)
+taken: 2026-12-09T15:30:08.809421+00:00
+pids probed: 0   live: 0   libmpr hosts: 0
+yama/ptrace_scope: unreadable/absent
+USB reads: 6 in 0.2s
+
+libmpr.so hosts
+------------------------------------------------------------------------------
+  (none)
+
+verdict
+------------------------------------------------------------------------------
+  INCONCLUSIVE: no process maps libmpr.so in this service-mode snapshot.
+  Does NOT disprove COW isolation. Run Phase 1 (LibmprEnum.mod), which samples
+  during normal operation and after recording.
+  yama=None: no restriction expected on cross-process ptrace as root.
+
+process inventory (pid comm)
+------------------------------------------------------------------------------
