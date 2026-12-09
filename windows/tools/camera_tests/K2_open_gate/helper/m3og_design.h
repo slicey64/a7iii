@@ -754,6 +754,11 @@ static const struct block BLK_SYS[2][N_SYSBLK] = {
 #define GUARD_OFF 0x02u
 #define GUARD_NOFORCE 0x40u
 #define DFELOG_VA 0x6404d242u
+/* Verified 4K-movie driver-mode override in cam_status (+0x10). */
+#define MODEOV_VA 0x6433aa50u
+#define MODEOV_STOCK 0x0u
+#define MODEOV_CTRL 0x4cu
+#define MODEOV_PROBE 0x13u
 /* deep_analysis FINDINGS Wave 38/39: the two halfwords 0x63b74e18 sums into VTOTAL's first addend
  * (0x643450f8 + 0xb0 and + 0xb4). Both were read as zero on a running camera (Wave 39 stage 1), so
  * setting one activates a dormant path rather than disturbing a live value. */

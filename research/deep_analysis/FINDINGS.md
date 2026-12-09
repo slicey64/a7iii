@@ -7204,3 +7204,298 @@ the `rt_t14` source. A `rt_t14` height patch alone is confirmed insufficient.
 All three sessions were `sudo`-run and left root-owned (the `run.sh:34-36`
 chown-skip bug, still unfixed). All salvaged cleanly after a `chown`: the
 after-dump dropped only `image_page` and `rt_t1c`, neither load-bearing here.
+
+### Wave 64 (2026-12-09): **the 4K output height is a ROM-code immediate — stage G verdict and a RAM lead**
+
+Stage G (`HEIGHT_CLAMP_TRACE.md`) chased the downstream clamp Wave 63 exposed.
+Verdict `UNRESOLVED`, verified here rather than relayed.
+
+#### [Proven-from-firmware] The 4K channel height is a hardcoded instruction immediate
+
+At `0x639f4564`, verified byte-for-byte:
+
+```
+0x639f4564  4ff47063  mov.w r3, #0xf00   ; 3840 width
+0x639f4568  2380      strh  r3, [r4]
+0x639f456a  4ff40763  mov.w r3, #0x870   ; 2160 height  <-- the clamp
+0x639f456e  6380      strh  r3, [r4, #2]
+```
+
+The 4K geometry (3840x2160) is **baked into the instruction stream as immediates**,
+not read from a RAM table. Changing it at this source is a **code patch**
+(`4ff40763` re-encoded), not the `/dev/mem` data write every lever so far has
+used. This is why the `avc_row4` / `create_ch_23976` ROM rows have no direct
+references (Wave 63): the operative 4K height does not come from those rows at
+all — it is this immediate. G confirmed `create_ch`'s `row+0x1a` height is read
+three times but only **compared** against `open_param` (a matcher/validator), not
+used as the emitted height.
+
+#### [Proven-from-camera] But it is written into a RAM struct, and RAM holds 2160
+
+`strh r3, [r4, #2]` writes the 2160 into a RAM structure. G named untraced RAM
+BSS height fields; two of them are already in a dumped range
+(`yc_mode_table` `0x6433a2ec`):
+
+| field | stock baseline | ve19ht + recording |
+|---|---:|---:|
+| `0x6433a37a` | 2160 | 2160 |
+| `0x6433a384` | 2160 | 2160 |
+
+Both hold **2160 in RAM** and did **not** track the `rt_t14` e19 height change —
+consistent with an independent downstream assertion, exactly the behaviour
+Wave 63 saw in the recording. **These are candidate RAM-patchable clamps:** if
+the output path reads height from one of them (rather than re-reading the ROM
+immediate), a helper could overwrite it live. G did not resolve whether they are
+the operative read — that is the open question.
+
+#### What this means and the next moves
+
+- **[Inferred]** Open-gate height is asserted at least partly by ROM code, so a
+  pure `/dev/mem` lever may not be sufficient — unless one of the RAM BSS 2160
+  fields is the operative encoder height.
+- Three more untraced fields (`0x64134f3a`/`+0x42`/`+0x4a`) are **not dumped**;
+  they need read-only ranges to check, same shape as the Wave 62 context gap.
+- The decisive static question G left open: does the output/encoder path read its
+  height from `0x6433a37a`/`0x6433a384` (RAM, patchable) or from the `0x639f456a`
+  immediate / a register copy (ROM, code-patch only)? That picks the entire
+  strategy and is the next brief.
+
+Searched channels (G, bounded negative): anchored CFG spans, `picxref`
+object-offset model with `0x10000` cap, `gotxref` aligned-word/GOT-load scans.
+Computed dispatch and runtime callbacks remain outside the negative.
+Gate suite after G: selector/`hook_harness`/`wave40`/`wave45`/`m3og` all green,
+66 gates in the G additions.
+
+### Wave 65 (2026-12-09): **CORRECTION — e19 is the standby/Live-View row; the 4K24 record drive is slot 28**
+
+An external workspace review (treated as leads, every claim re-verified here
+against `av-cam.bin` and the dumps) surfaced a model error running back to
+Wave 56. Our waves centered `rt_t14` **row 19** as "the live 4K24 timing row."
+It is not. Row 19 is the **binned standby / Live-View** drive that is active
+whenever the helper dumps over USB; the actual **4K full-frame recording drive
+is slot/row 28**. Three independent confirmations, all checked here:
+
+1. **The helper has said so all along.** `m3og`'s own result prints
+   `4K full-frame drive: 59.94 (slot 28)` in **34 sessions**. We read past it.
+2. **`rt_t14` row 28 is the full readout.** From `M3K2_20261208T225544Z_dump`:
+   row 28 `id=0x1f` (31), `w20 (+0x50) = 3376`; row 27 `id=137`, `w20=3376`.
+   Row 19 `id=7` is `w20=1124` (patched 1332 in ve19ht), rows 24/25 `id=76/77`
+   are `w20=2160`. So 28 carries the tall (3376) readout, distinct from the
+   2160 output rows and the 1124 standby row.
+3. **`rt_t18` row 28 holds the documented freeze ceiling.** Row 28 =
+   `[4758, _, 3734, …]`; `3734` is exactly the receiver VTOTAL freeze named in
+   `docs/01-open-gate.md:19` ("the receiver's VTOTAL is **3734**"). Row 28 is
+   the drive the open-gate freeze docs are about.
+
+**What was right and what was wrong.** The camera *data* from Waves 56–63 stands
+— e19 patches did exactly what the dumps show. The *interpretation* was wrong:
+`sgc1_param` reflects standby geometry (row 19) because the dump is taken in
+standby, so Wave 56's "e19 moved the drive" measured the **standby** drive, and
+Wave 63's unchanged 4K24 FOV is explained simply — **we patched the standby row,
+never the record drive (28)**. No downstream-clamp story is needed for that part.
+
+**Reconciliation with the kit.** `m3og.py`'s own test sequence (tests 1–16,
+`docs/01-open-gate.md`) already works the *recording* drive: it moves the sensor
+window, both front-end records and the timing pair together on the taller drive,
+and hits the 3734 freeze (`SetZpdPreOutParams`). The kit was on the right drive;
+our deep-analysis waves diverged onto the e19 standby lever. This corrects course
+back to the kit's target.
+
+**Consequence for the open-gate path.** The target is **row 28**, and the walls,
+now all tied to one drive:
+- `rt_t18[28]` VTOTAL **3734** freeze (RAM/.data, dumped — a patchable lever).
+- Stage H's output-height clamp `0x639f456a` `mov.w r3,#0x870` (2160).
+- **[Inferred, from the review — to confirm] a persistence trap on Stage H's
+  verdict:** `0x639f456a` is in `.text` (`0x639fxxxx`), the same memory class as
+  test18's vtotal_bias code patch (`0x63b65f48`) that **reverted on camera**,
+  while `.rodata`/`.data` patches (`0x63e3xxxx`, reglist, rt_t14) persisted
+  (`docs/01-open-gate.md:81-94`). So a `/dev/mem` write to `0x639f456a` would
+  likely revert, and a persistent code change needs the LIRO hook — which is
+  Stage E's still-BLOCKED I-cache question. A code-immediate clamp may be the
+  hardest of the three walls, not the easiest.
+
+Next: re-point the experiment at row 28 (sensor window + FE records + timing pair
++ the 3734 freeze), per the kit's own test line, not row 19.
+
+### Wave 66 (2026-12-09): **a verified pure-RAM movie-mode override at 0x6433aa50 — the most promising lever yet**
+
+From the second external review (prism-woven), verified here. Two claims checked;
+one confirmed strongly, one failed — recording both.
+
+#### [Proven-from-firmware] 0x6433aa50 is a dormant, RAM-writable movie-mode override
+
+Disassembly at `0x63937abc` (inside `FUN_63937a30`, a movie-mode/geometry
+selector that writes to output pointers `[r1]`/`[r2]`), exact:
+```
+0x63937abc  ldr r2,[pc,#0x10]   ; 0x4298
+0x63937abe  ldr r3,[r3,r2]      ; [0x647538b4+0x4298]=[0x64757b4c]=0x6433aa40 (cam_status)
+0x63937ac0  ldr r3,[r3,#0x10]   ; *(0x6433aa50)
+0x63937ac2  cbz r3,0x63937ac6   ; if zero, skip
+0x63937ac4  str r3,[r1]         ; else OVERRIDE the selector's [r1] with *(0x6433aa50)
+```
+The GOT slot resolves exactly (`0x64757b4c -> 0x6433aa40`), and **`*(0x6433aa50)`
+reads `0x0` in the stock dump** (`mem_cam_status_0x6433aa40.bin +0x10`). So this
+is a stock firmware override hook: dormant at zero, and when written nonzero it
+forces whatever `[r1]` carries in this selector.
+
+**Why it matters more than everything in Waves 63–65:** it is `.data`/BSS in
+`cam_status` (already a dumped range), so a `/dev/mem` write **persists** like
+test19–24 — it does **not** hit test18's `.text` revert, the Stage E I-cache
+block, or (if it selects a <=3376-line mode) the rt_t18[28] 3734 freeze or Stage
+H's `0x870` clamp. It is a lever that sidesteps all three walls at once.
+
+**[NOT yet established]** what `[r1]` controls and which value to write. The
+review calls it "the 4K movie sensor mode code"; that is plausible given the
+function and the cam_status source, but the caller of `FUN_63937a30` and the
+meaning/validity of `[r1]` values (e.g. is `0x44` = the 2000×1332 full-FOV drive
+a legal write) are untraced. That trace is the next task, and the result is
+directly camera-testable: write a candidate mode code to `0x6433aa50`, dump/record.
+
+#### [Proven-from-firmware, CORRECTED] the 3240x2160 DMM/VDF canvas IS present
+
+First recorded here as falsified — that was my error: I read only the first 8
+u16 at the table base `0x63de8e78` (a `[640,480]` header) instead of its entries.
+Scanning the table region confirms the review: `0x63de8f08 = 3240`,
+`0x63de8f0c = 2160`, `0x63de8f10 = 3264` (buffer stride) — the `[6] 3240x2160`
+entry; also `0x63de8ec0 = 1620` / `+0x08 = 1664` (`[3] 1620x1080`) and
+`0x63de8ed8 = 3840x2160` (`[4]`). So a **native 3240x2160 3:2 canvas exists in
+ROM** next to the stock 3840x2160, keeping height = 2160 (`0x870`, so Stage H
+does not block) and sensor lines <= 3376 (so no 3734 freeze). The remaining
+question is whether buf_sel (`0x63caf9a2`) can be steered to that entry by a
+data/RAM change rather than a `.text` patch.
+
+#### Strategic note (from the review, consistent with our data)
+
+The review's thesis: prism pivoted *away* from ">3376-line taller readout"
+because the vertical ceiling is a hardware/FE boundary (our own test1–14 hit the
+3734 freeze on silicon; their IMX284 CAMOUT_V crash past ~3445). Their shipping
+strategy keeps height = 2160 and sensor lines <= 3376 and gets 3:2 by horizontal
+or binned geometry instead. Combined with Wave 65, the near-term, lowest-risk
+open-gate probe is **the 0x6433aa50 RAM override**, not a taller readout.
+
+### Wave 67 (2026-12-09): **the two RAM levers resolved — A is live and testable, B is closed**
+
+Antigravity's handoff (`RAM_LEVERS_TRACE.md`, 267 lines) completed; claims
+re-verified here against `av-cam.bin` and the dumps.
+
+#### Track A — 0x6433aa50 driver-mode override: LIVE, with a corrected safe-mode set
+
+[Proven-from-firmware] verified here:
+- `FUN_63937a30` is the reader of `*(0x6433aa50)`; its sole BL caller is at
+  `0x63953cfa` (`bl 0x63937a30`, confirmed). Chain:
+  `FUN_639526ac -> FUN_63937910 -> 0x639336dc -> 0x63933290`.
+- The override lands **before** the APS-C/S35 remap: `0x63d42290` is the remap
+  dispatch (`cmp r0,#0x44`, `cmp r0,#0x13`, identity cases verified), and
+  `0x63933290` calls it before `str r0,[r4]`.
+- `*(0x6433aa50)` is `0x0` in both dumps — dormant, writable.
+
+[Inferred, antigravity, structurally consistent] the FE sub-channel gate
+`0x637872c4` returns records only for 7 modes (`0x1f,0x89,0x13,0x4c,0x4d,0x46,
+0x59`); **`0x44` (the earlier full-FOV candidate) returns NULL** — so antigravity
+retracted its own `0x44` suggestion. Writing `0x44` would starve the FE path.
+
+**Safe first camera test (when the operator is back):** write **`0x4c`** (76,
+3840x2160) to `0x6433aa50` — APS-C-invariant, sub-records present, freeze-safe
+(2160<=3376) and Stage-H-safe (height stays 2160). It is a **control**: proves
+the hook switches the drive without changing geometry. Then **`0x13`**
+(5012x2820, APS-C off, 2820<=3376). Avoid `0xac` (6000x4000, 4000>3376, V=1) and
+`0x89` (H=1/V=1). This is the first open-gate lever in the whole project that
+needs **zero `.text` edits** and dodges every known wall.
+
+#### Track B — the 3240x2160 3:2 canvas: CLOSED to RAM-only
+
+[Proven-from-firmware] verified here: the canvas exists (`DMM[6]=3240x2160`,
+Wave 66) but is unreachable by `/dev/mem` data alone:
+- `SA_PARAM_ASPECT` at `0x635dbdd6`: `cbz` accepts aspect 0 (4:3), `cmp #2; bne`
+  accepts 2 (16:9), **everything else — including 1 (3:2) — branches to the
+  reject path.** 3:2 is explicitly refused.
+- The IMOLA `create_ch` `.rodata` table (`0x63e389d8`, 168 rows): **zero** rows
+  carry width 3240 (14 carry 3840). The encoder has no 3:2 entry.
+- The aspect selector `r2` originates transiently on the stack from IPC
+  `msg_id==0xd1` (`SystemCmdSysv::Execute 0x6374ef76 -> 0x63750220`), not a
+  writable RAM table.
+
+So 3240x2160 needs `.text`/libmpr edits (aspect-reject bypass + an IMOLA table
+entry) — the same class as Stage H's `.text` wall and prism's failed A6400 3:2
+output path. **Not pursued as a RAM lever.**
+
+#### Net
+
+The project now has **one clean RAM-only open-gate lever to test on camera**
+(`0x6433aa50`, control `0x4c` then `0x13`), and the competing 3:2-canvas path is
+closed with evidence. Both outcomes verified against firmware, not relayed.
+
+### Wave 68 (2026-12-09): APS-C/S35 remap table resolved (design input for the 0x6433aa50 test)
+
+[Proven-from-firmware] `FUN_63d42290` runs **only when the APS-C/S35 flag
+(`[sp,#0x48]` at `0x63933290`) is set**. When it runs, it remaps the mode code;
+in full-frame it does not run and the code passes through. Resolved leaves:
+`0x13->0x4c`, `0x89->0x4c`, `0x1f->0x4d`, `0x44->0x45`, `0x46->0x59`;
+`0x4c->0x4c` (identity). Since the `0x6433aa50` override writes the **pre-remap**
+code, the test implications are:
+- `0x4c` (control): identity in both FF and S35 -> geometry-safe anywhere.
+- `0x13` (probe, 5012x2820): survives **only in full-frame**; in Super35 it
+  collapses to `0x4c` (3840x2160, no gain). **The 0x13 run must be shot
+  full-frame (APS-C/S35 OFF).**
+
+
+**Wave 68 addendum (design fix, [Proven-from-firmware]):** the override is NOT
+4K-gated. `bl 0x63937a30` at `0x63953cfa` sits on the general movie-mode update
+path (sets `[r1,#0x688]`, the mode field) and is called unconditionally; the
+override tail applies `*(0x6433aa50)` on a bare nonzero check. So while `0x4c`/
+`0x13` is armed, **recording in HD 120p would force the 4K drive code (w1=3 SLVS)
+onto HD 120p (w1=0)** -- a mismatch. The mode-reentry cycle must stay in the 4K
+family: **4K 24p -> 4K 30p -> 4K 24p, record in the 4K modes only** (or pass
+through HD 120p without recording). This corrects the ve19ht-style recipe for the
+modeov levels.
+### Wave 69 (2026-12-09): **CAMERA-CONFIRMED -- 0x6433aa50 override is a live record-path lever, but insufficient alone**
+
+First camera run of the RAM-only mode override (sessions M3K2_20261209T021551Z
+_modeov4c, _021846Z_modeov13, _021955Z_dump; clips C0226-C0231; operator).
+
+#### [Proven-from-camera] The override fires on the 4K-movie record path
+Both writes took: `modeov4c` wrote `0x4c`, `modeov13` wrote `0x13` to `0x6433aa50`
+("DONE: 4 bytes written, read back"). The post-record dump still read
+`*(0x6433aa50)=0x13` -- **the RAM write persisted across the record session and a
+USB disconnect/reconnect**, confirming the .data/cam_status persistence class.
+
+#### [Proven-from-camera] Effect: frame-rate collapse, output geometry unchanged
+All six clips are **3840x2160** (containers stamp nominal 23.976/29.97), but
+mpdecimate shows the encoder padded with duplicates -- the sensor delivered far
+fewer UNIQUE frames:
+- `modeov4c` (0x4c), C0226-0228: ~9/8/6 unique in 11/8.5/7 s  => **~0.85 unique-fps**
+- `modeov13` (0x13), C0229-0231: ~22/24/20 unique in 9/7.5/8 s => **~2.7 unique-fps**
+Stock 4K24 is 24 fps. So forcing either code broke the pipeline timing; neither
+produced a taller file. (Control nailed down: stock clips C0224/C0225 are 264/264 and
+252/252 UNIQUE frames; override clips are 9/264 and 22/216 -- the duplicate
+collapse is caused by the override, not the scene. Files are valid XAVC-S with no
+freeze or crash: the sensor simply delivered ~1-3 unique frames/sec.) (Clip->step mapping from session order + clip clusters;
+camera clock runs ~70 min off UTC but relative grouping is unambiguous.)
+
+#### [Inferred] Why: the override redirects the drive CODE only, not its matched config
+The stock full-frame 4K drive is `0x1f` (6000x3376 oversampled -> 2160). The
+override swaps the drive code the selector emits, but the matching FE record
+(0x637872c4 -> 0x63e0a318), timing row (rt_t14/rt_t18) and P2S/front-end config
+stay on the mode's original drive. The sensor is driven to one geometry while the
+rest of the pipeline expects another -> desync -> ~1-3 unique fps. Severity is not
+monotonic in readout height (0x4c/2160 stuttered worse than 0x13/2820),
+consistent with "mismatch against the current 0x1f config" rather than "readout
+too tall". **The single-word override is a real lever but insufficient by itself.**
+
+#### Consequence for open-gate
+Two independent walls are now both confirmed on silicon:
+1. Output height is clamped downstream to 2160 regardless of sensor drive (Stage H
+   0x639f456a + IMOLA create_ch, Wave 67) -- confirmed: every clip stayed 2160.
+2. A drive swap must be *coordinated* with its FE record + timing row + P2S config,
+   or the pipeline desyncs. The override alone cannot supply that.
+[Proven-from-camera] The drive code reached live state: mem_cam_core_state
+(0x640e0998) +0x1014 (VA 0x640e19ac) read 0x02 across all 25 prior dumps, 0x4c
+after modeov4c, 0x14 after modeov13 (copied at 0x6394c0ec). The post-remap drive
+code is committed by `str r0,[r4]` at 0x639332cc; [r4] (antigravity: 0x64356498)
+is NOT in the dump range -- adding it, plus a FIXED-TRIPOD modeov4c/modeov13/stock
+comparison, would show the on-sensor crop switch directly (clips so far were
+handheld, so crop factor is unmeasured).
+
+A RAM-only open-gate path would need the coordinated drive+FE+timing set AND a way
+past the downstream 2160 clamp (which is .text -- the hard wall). Redirecting the
+sensor drive by itself does not deliver open-gate.

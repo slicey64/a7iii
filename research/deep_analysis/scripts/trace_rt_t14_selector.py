@@ -62,8 +62,19 @@ PIX_CLOCK  = 36_000_000
 # zero in the image and filled at runtime. Located by codex, verified here.
 AVC_ROW4   = 0x63e341e4   # +0x04 W, +0x06 Ht   (ROM, independent)
 CREATE_CH  = 0x63e38a78   # +0x18 W, +0x1a Ht   (ROM, independent)
+CREATE_CH_TABLE = 0x63e389d8   # 168 x 0x28 rows; CREATE_CH is row 4
 YC_MODE_T  = 0x6433a2ec   # BSS, initializer unresolved
 SGC1_PARAM = 0x64326dc4   # BSS; +0x38 live H, +0x3c live V
+# PIPELINE (binding): Claude does the thinking; Codex does the doing. The
+# experiment design, evidence judgement, and verification stay with Claude.
+# Downstream output-height matching/creation sites (Stage G).
+AVC_MATCH_FN = 0x639f1e78
+AVC_HEIGHT_LOAD = 0x639f1ec0
+CREATE_CH_MATCH_FN = 0x639f45c4
+CREATE_CH_HEIGHT_LOADS = (0x639f46b8, 0x639f479c, 0x639f47fc)
+CHANNEL_PARAM_FN = 0x639f44ec
+CHANNEL_H2160_IMM = 0x639f456a
+CHANNEL_H1080_IMM = 0x639f455e
 # Cross-read with bionz-x-research (same image, SHA-256 e1b0f84e...): their
 # "Mode timing A" record is this tool's TIM_SRC, and it carries two more fields
 # than the installer trace found. They map into rt_t14 as w26 and w27.
@@ -768,6 +779,26 @@ def _vdispatch_rows(img, function):
     return vdispatch.scan_function(img.fw, vdispatch.md_thumb(), f, set(byva))
 
 
+def _anchored_instructions(img, function):
+    """Disassemble only the CFG spans retained for one functions.json anchor."""
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import vdispatch
+    _, byva = vdispatch._funcs()
+    f = byva.get(function)
+    if f is None:
+        return {}
+    ins = vdispatch._span_disassembly(img.fw, vdispatch.md_thumb(), f,
+                                      set(byva), 0x10000)
+    return {i.address: i for i in ins}
+
+
+def _is_insn(ins, mnemonic, op_str):
+    return (ins is not None and ins.mnemonic.lower() == mnemonic
+            and ins.op_str.replace(" ", "") == op_str.replace(" ", ""))
+
+
 @gate("the context object 0x641fec38 is BSS, so it is populated at runtime")
 def g41(img):
     return all(img.u32(CONTEXT + 4 * i) == 0 for i in range(16))
@@ -1004,6 +1035,97 @@ def g62(img):
             == bytes.fromhex("03 68 10 b5 5c 6a 02 9b a0 47 10 bd")
             and img.u32(CTRL_VTABLE + 0x28) == 0x63CED0D1
             and img.u32(CTRL_BASE_VTABLE + 0x28) == 0x63CED0D1)
+
+
+@gate("R15 positive: create_ch row height is matched, then a channel-height record is written")
+def g63(img):
+    # A passing positive has all three links in anchored function spans:
+    # table base + index*0x28, an LDRH of row+0x1a compared with open_param+0x0a,
+    # and the selected open path's output record receiving a height. The 4K24
+    # branch writes 0x870 from code; it does not copy create_ch's u16.
+    reader = _anchored_instructions(img, CREATE_CH_MATCH_FN)
+    writer = _anchored_instructions(img, CHANNEL_PARAM_FN)
+    base = img.resolve_add_pc(0x639F476E)
+    return (
+        base is not None and base[2] == CREATE_CH_TABLE
+        and _is_insn(reader.get(0x639F4690), "ldr", "r1,[r6]")
+        and _is_insn(reader.get(0x639F4692), "ldr", "r3,[r5,#0x14]")
+        and _is_insn(reader.get(0x639F4694), "cmp", "r1,r3")
+        and _is_insn(reader.get(0x639F4698), "ldr", "r1,[r6,#8]")
+        and _is_insn(reader.get(0x639F469A), "ldr", "r3,[r5,#0x20]")
+        and _is_insn(reader.get(0x639F469C), "cmp", "r1,r3")
+        and _is_insn(reader.get(0x639F4750), "movs", "r2,#0x28")
+        and _is_insn(reader.get(0x639F4770), "mla", "r3,r2,r8,r3")
+        and _is_insn(reader.get(0x639F479C), "ldrh", "r0,[r3,#0x1a]")
+        and _is_insn(reader.get(0x639F479E), "ldrh", "r2,[r5,#0xa]")
+        and _is_insn(reader.get(0x639F47A0), "cmp", "r0,r2")
+        and _is_insn(reader.get(0x639F47AC), "bl", "#0x639f44ec")
+        and _is_insn(writer.get(CHANNEL_H2160_IMM), "mov.w", "r3,#0x870")
+        and _is_insn(writer.get(0x639F456E), "strh", "r3,[r4,#2]")
+        and img.u32(CREATE_CH) == 4
+        and img.u32(CREATE_CH + 8) == 5
+        and img.u16(CREATE_CH + 0x18) == 3840
+        and img.u16(CREATE_CH + 0x1A) == 2160
+    )
+
+
+@gate("anchored AVC matcher loads config_start_param_avc row+0x06 as u16 and compares it")
+def g64(img):
+    ins = _anchored_instructions(img, AVC_MATCH_FN)
+    base = img.resolve_add_pc(0x639F1EB0)
+    return (
+        base is not None and base[2] == 0x63E34054
+        and _is_insn(ins.get(AVC_HEIGHT_LOAD), "ldrh", "r1,[r5,#-0x12]")
+        and _is_insn(ins.get(0x639F1EC4), "ldrh.w", "r2,[r4,#0x6ee]")
+        and _is_insn(ins.get(0x639F1EC8), "cmp", "r1,r2")
+        and _is_insn(ins.get(0x639F1FC4), "adds", "r5,#0x64")
+        and 0x63E34054 + 4 * 0x64 == AVC_ROW4
+        and img.u16(AVC_ROW4 + 6) == 2160
+    )
+
+
+@gate("create_ch matcher has three anchored u16 reads of row+0x1a, all compared to open_param height")
+def g65(img):
+    ins = _anchored_instructions(img, CREATE_CH_MATCH_FN)
+    expected = (
+        (0x639F46B8, "r1,[r6,#0x1a]", 0x639F46BA, "r3,[r5,#0xa]", 0x639F46BC, "r1,r3"),
+        (0x639F479C, "r0,[r3,#0x1a]", 0x639F479E, "r2,[r5,#0xa]", 0x639F47A0, "r0,r2"),
+        (0x639F47FC, "r2,[r7,#0x1a]", 0x639F47FE, "r3,[r5,#0xa]", 0x639F4800, "r2,r3"),
+    )
+    reads_match = all(
+        _is_insn(ins.get(load), "ldrh", f"{load_ops}")
+        and _is_insn(ins.get(open_height), "ldrh", f"{open_ops}")
+        and _is_insn(ins.get(compare), "cmp", f"{cmp_ops}")
+        for load, load_ops, open_height, open_ops, compare, cmp_ops in expected
+    )
+    return (
+        reads_match
+        and img.resolve_add_pc(0x639F4630)[2] == CREATE_CH_TABLE
+        and img.resolve_add_pc(0x639F476E)[2] == CREATE_CH_TABLE
+        and img.resolve_add_pc(0x639F47D4)[2] == CREATE_CH_TABLE
+        and CREATE_CH_TABLE + 4 * 0x28 == CREATE_CH
+        and img.u16(CREATE_CH + 0x1A) == 2160
+    )
+
+
+@gate("4K channel geometry is a ROM-code immediate; the 1080p branch has its own immediate")
+def g66(img):
+    ins = _anchored_instructions(img, CHANNEL_PARAM_FN)
+    return (
+        _is_insn(ins.get(0x639F4526), "ldr", "r3,[r6,#0x14]")
+        and _is_insn(ins.get(0x639F4528), "subs", "r3,#5")
+        and _is_insn(ins.get(0x639F452A), "cmp", "r3,#2")
+        and _is_insn(ins.get(0x639F452C), "bhi", "#0x639f4550")
+        and _is_insn(ins.get(CHANNEL_H2160_IMM), "mov.w", "r3,#0x870")
+        and _is_insn(ins.get(0x639F456E), "strh", "r3,[r4,#2]")
+        and _is_insn(ins.get(CHANNEL_H1080_IMM), "mov.w", "r3,#0x438")
+        and _is_insn(ins.get(0x639F4562), "b", "#0x639f456e")
+        and _is_insn(ins.get(0x639F4550), "ldr", "r3,[r6,#0x20]")
+        and _is_insn(ins.get(0x639F4552), "subs", "r3,#6")
+        and _is_insn(ins.get(0x639F4554), "cmp", "r3,#3")
+        and _is_insn(ins.get(0x639F4556), "bhi", "#0x639f4564")
+        and img.u32(CREATE_CH + 8) == 5
+    )
 
 
 def cmd_selftest(img, args):

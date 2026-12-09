@@ -2,6 +2,7 @@
 
     python -I -B emu_m3og.py                 all scenarios against the real 4.04 av-cam.bin (a7m3_map/work/extracted)
     python -I -B emu_m3og.py --show dump     print the dump's result text
+    python -I -B emu_m3og.py --modeov       audit and exercise levels 88-90 only
 
 The model camera: physical memory with av-cam.bin at 0x035C6000 (its reservation up to 0x048C6000 zero-filled), a
 kernel-log ring at 0x035A5000, an application-log ring at 0x03524FC0 and the two areas of the log module's buffer that
@@ -14,6 +15,7 @@ entries are called. Every system call the library makes is handled here; any oth
 import hashlib
 import io
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -25,10 +27,11 @@ from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0, UC_A
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-AVCAM = ROOT / 'work' / 'extracted' / 'a7m3_404' / '0700_part_image' / 'dev' / 'nflasha3' / 'av-cam.bin'
+AVCAM = Path(os.environ.get(
+    'M3_AVCAM', str(ROOT / 'work' / 'extracted' / 'a7m3_404' / '0700_part_image' / 'dev' / 'nflasha3' / 'av-cam.bin')))
 KEMCO = ROOT / 'work' / 'extracted' / 'a7m3_404' / 'update' / '0800_appli' / 'setting' / 'kemco.txt'
 DESIGN = ROOT / 'modding' / 'designs' / 'og_m3_v2.json'
-LIBS = {n: HERE / ('libJit_m3og_%s.so' % n) for n in ('dump', 'test1', 'test2', 'test3', 'test4', 'test5', 'test6', 'test7', 'test8', 'test9', 'test10', 'test11', 'test12', 'test13', 'test14', 'test15', 'test16', 'test17', 'putback', 'norestart', 'nocheck', 'dfelog')}
+LIBS = {n: HERE / ('libJit_m3og_%s.so' % n) for n in ('dump', 'test1', 'test2', 'test3', 'test4', 'test5', 'test6', 'test7', 'test8', 'test9', 'test10', 'test11', 'test12', 'test13', 'test14', 'test15', 'test16', 'test17', 'putback', 'norestart', 'nocheck', 'dfelog', 'modeov4c', 'modeov13', 'modeov_off')}
 
 BASE, STACK, STACK_SZ, RET = 0x10000000, 0x7E000000, 0x100000, 0x7F000000
 AV_PHYS, AV_END, KLOG_PHYS, KLOG_LEN = 0x035C6000, 0x048C6000, 0x035A5000, 0x20000
@@ -279,7 +282,111 @@ def run(level, cam):
     return r, text
 
 
+class ModeovCamera:
+    """Minimal physical-memory model for levels 88-90; no external design JSON is needed."""
+
+    def __init__(self):
+        img = AVCAM.read_bytes()
+        if len(img) > AV_END - AV_PHYS:
+            raise ValueError('av-cam.bin is larger than the modeled RAM reservation')
+        self.mem = bytearray(AV_PHYS - MEM_BASE) + bytearray(img) + bytearray(AV_END - AV_PHYS - len(img))
+        self.mem_base = MEM_BASE
+        self.files = {'/proc/cmdline': b'mem=0x02e68000@0x02000000\n',
+                      '/proc/version': b'Linux version 3.0.27 (modeov emulator)\n'}
+        self.dirs = {'/tmp_network': [], '/tmp/jiritsu': ['libJit.so']}
+        self.devmem = True
+        self.created = {}
+        self.fail_write_at = None
+        self.writes = []
+
+    def rd(self, phys, n):
+        o = phys - self.mem_base
+        if o < 0 or o + n > len(self.mem):
+            return None
+        return bytes(self.mem[o:o + n])
+
+    def wr(self, phys, data):
+        o = phys - self.mem_base
+        if o < 0 or o + len(data) > len(self.mem):
+            return False
+        self.mem[o:o + len(data)] = data
+        return True
+
+
+def modeov_selftest():
+    """Static and Unicorn checks for the three driver-mode override libraries."""
+    failures = []
+
+    def check(ok, what):
+        print('%-4s %s' % ('pass' if ok else 'FAIL', what))
+        if not ok:
+            failures.append(what)
+
+    if not AVCAM.is_file():
+        raise SystemExit('4.04 av-cam.bin not found at %s (set M3_AVCAM)' % AVCAM)
+    print('MODEOV emulator image: %s' % AVCAM)
+    modeov_va, modeov_phys = 0x6433AA50, 0x0433AA50
+    modeov_index = modeov_va - 0x60000000 - MEM_BASE
+    for name, value, marker in (('modeov4c', 0x4C, '0x58'), ('modeov13', 0x13, '0x59'), ('modeov_off', 0, '0x5a')):
+        path = LIBS[name]
+        facts = audit(path)
+        check(0 < path.stat().st_size <= 65520,
+              '%s: %d bytes, fits one upload packet; sha256 %s' %
+              (path.name, path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest()))
+        check(not facts['needed'] and not facts['undefined'] and facts['fp_simd'] == 0,
+              '%s: no imports; %d instructions, none FP/SIMD (%d literal-pool bytes)' %
+              (path.name, facts['insns'], facts['undecoded']))
+        allowed = {0, 3, 4, 5, 6, 20, 118, 180, 181, 201, 217}
+        check(facts['syscalls'] <= allowed and 181 in facts['r7_immediates'],
+              '%s: %d svc sites, system call numbers %s' % (path.name, facts['svc'], sorted(facts['syscalls'])))
+        cam = ModeovCamera()
+        if name == 'modeov_off':
+            cam.mem[modeov_index:modeov_index + 4] = struct.pack('<I', 0x4C)
+        before = bytes(cam.mem)
+        r, text = run(name, cam)
+        expected = struct.pack('<I', value)
+        check(not r.bad and '== write level ' + marker in text and 'modeov before VA 0x6433aa50 phys 0x0433aa50' in text
+              and ('u32 0x%08x' % value) in text and 'DONE: 0x00000004 bytes written in 0x00000001 run, read back' in text
+              and cam.writes == [(modeov_phys, expected)] and cam.rd(modeov_phys, 4) == expected
+              and cam.mem[:modeov_index] == before[:modeov_index]
+              and cam.mem[modeov_index + 4:] == before[modeov_index + 4:],
+              '%s: level marker, exact word at VA 0x%08x / phys 0x%08x, read-back and bounded memory change' %
+              (name, modeov_va, modeov_phys))
+        if name == 'modeov13':
+            caveat = ('MUST be shot in FULL-FRAME (APS-C/S35 OFF). In Super35 the remap collapses\n'
+                      '0x13 to 0x4c and the test is void.')
+            check(caveat in text and 'Output assertions' in text and 'does not promise a taller file' in text,
+                  'modeov13: full-frame caveat, Super35 collapse and unchanged output assertions are printed')
+    for name in ('modeov4c', 'modeov13'):
+        cam = ModeovCamera()
+        cam.mem[modeov_index:modeov_index + 4] = struct.pack('<I', 0x17)
+        before = bytes(cam.mem)
+        r, text = run(name, cam)
+        check(not r.bad and 'NOT DONE: MODEOV_VA is not stock' in text and '--modeov_off first' in text
+              and not cam.writes and bytes(cam.mem) == before,
+              '%s refuses a non-stock state without a write' % name)
+    for value, label in ((0, 'stock zero'), (0x17, 'unknown 0x17')):
+        cam = ModeovCamera()
+        cam.mem[modeov_index:modeov_index + 4] = struct.pack('<I', value)
+        before = bytes(cam.mem)
+        r, text = run('modeov_off', cam)
+        check(not r.bad and 'NOT DONE: MODEOV_VA is not a known modeov value' in text
+              and not cam.writes and bytes(cam.mem) == before,
+              'modeov_off refuses %s without a write' % label)
+    cam = ModeovCamera()
+    cam.fail_write_at = 0
+    r, text = run('modeov4c', cam)
+    check(not r.bad and 'write/read-back mismatch; original word put-back succeeded' in text
+          and cam.rd(modeov_phys, 4) == bytes(4) and cam.writes == [(modeov_phys, None), (modeov_phys, bytes(4))],
+          'modeov write failure: original stock word was restored and verified')
+    print('\n%d checks, %d failed' % (18, len(failures)))
+    raise SystemExit(1 if failures else 0)
+
+
 def main():
+    if '--modeov' in sys.argv:
+        modeov_selftest()
+        return
     design = json.loads(DESIGN.read_text())
     stock = Camera().mem
     steps = design['steps']
@@ -780,6 +887,55 @@ def main():
         check(facts['syscalls'] <= allowed and (181 in facts['r7_immediates']) == (n != 'dump'),
               '%s: %d svc sites, system call numbers %s%s' % (p.name, facts['svc'], sorted(facts['syscalls']),
                                                              '' if n != 'dump' else ' (181 = pwrite64 is never loaded in the read-only build)'))
+    modeov_va = 0x6433AA50
+    modeov_phys = modeov_va - 0x60000000
+    modeov_off = modeov_va - 0x60000000 - MEM_BASE
+    for name, value, marker in (('modeov4c', 0x4C, '58'), ('modeov13', 0x13, '59')):
+        cam = Camera()
+        before = bytes(cam.mem)
+        r, t = run(name, cam)
+        expected = struct.pack('<I', value)
+        check(not r.bad and '== write level ' + marker in t and 'modeov before VA 0x6433aa50 phys 0x0433aa50 u32 0x00000000' in t
+              and 'modeov after VA 0x6433aa50 phys 0x0433aa50 u32 0x%08x' % value in t
+              and 'DONE: 0x00000004 bytes written in 0x00000001 run, read back' in t
+              and cam.writes == [(modeov_phys, expected)] and diff(cam.mem, before) == [modeov_off]
+              and cam.rd(modeov_phys, 4) == expected,
+              '%s: marker, stock interlock, exact 4-byte write at 0x%08x, read-back and only target word changed' %
+              (name, modeov_va))
+        cam = cam_from(bytes(cam.mem))
+        r, t = run('modeov_off', cam)
+        check(not r.bad and '== write level 5a' in t and 'DONE: 0x00000004 bytes written' in t
+              and cam.writes == [(modeov_phys, bytes(4))] and cam.rd(modeov_phys, 4) == bytes(4),
+              '%s -> modeov_off: known value restored to the exact stock word' % name)
+    for name in ('modeov4c', 'modeov13'):
+        cam = Camera()
+        cam.mem[modeov_off:modeov_off + 4] = struct.pack('<I', 0x17)
+        before = bytes(cam.mem)
+        r, t = run(name, cam)
+        check(not r.bad and 'NOT DONE: MODEOV_VA is not stock' in t and '--modeov_off first' in t
+              and not cam.writes and bytes(cam.mem) == before,
+              '%s: refuses a non-stock value without writing' % name)
+    for value in (0x00, 0x17):
+        cam = Camera()
+        cam.mem[modeov_off:modeov_off + 4] = struct.pack('<I', value)
+        before = bytes(cam.mem)
+        r, t = run('modeov_off', cam)
+        check(not r.bad and 'NOT DONE: MODEOV_VA is not a known modeov value' in t
+              and not cam.writes and bytes(cam.mem) == before,
+              'modeov_off refuses %s without writing' % ('stock' if value == 0 else 'unknown 0x17'))
+    cam = Camera()
+    cam.fail_write_at = 0
+    r, t = run('modeov4c', cam)
+    check(not r.bad and 'write/read-back mismatch; original word put-back succeeded' in t
+          and cam.rd(modeov_phys, 4) == bytes(4) and diff(cam.mem) == []
+          and cam.writes == [(modeov_phys, None), (modeov_phys, bytes(4))],
+          'modeov write failure: original stock word restored and verified')
+    cam = Camera()
+    r, t = run('modeov13', cam)
+    check('HARD PRECONDITION: MUST be shot in FULL-FRAME (APS-C/S35 OFF).' in t
+          and 'In Super35 the remap collapses' in t and 'test is void.' in t
+          and 'Output assertions' in t and 'does not promise a taller file' in t,
+          'modeov13: hard full-frame caveat and output limitation are printed')
     bad = [w for ok, w in results if not ok]
     print('\n%d checks, %d failed' % (len(results), len(bad)))
     sys.exit(1 if bad else 0)

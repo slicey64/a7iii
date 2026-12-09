@@ -366,6 +366,12 @@ STEPS = {
              "RAM-only rt_t14 selector logger candidate (level 86). Writes the LIRO interposer and 1808-byte SHM ring, verifies each write, then installs the vtable A slot-6 pointer at 0x646bb260 last. Refuses foreign code/SHM state or a non-stock pointer. Records caller LR, context, selected row, selector, returned row pointer, and w27 so the staging and gain-helper call sites can be distinguished; it does not prove the returned row becomes the sgc1_param staging block. No explicit data/instruction-cache synchronization is implemented; do not treat as run-ready."),
     "hook_off": ("libJit_m3og_hook_off.so", "5a4e05c75878b1bc5978c8fb4e799a71163f020a313ce396fdfd8985bccbf66f", True,
                  "RAM-only rt_t14 selector hook OFF (level 87). Restores and verifies the exact stock vtable pointer only when the installed pointer, code blob, and scratch header match this build."),
+    "modeov4c": ("libJit_m3og_modeov4c.so", "ebb6b26d9453724641a6198d8b1f21b957f910ebda49bea7449e7769c4c0a478", True,
+                 "RAM-only driver-mode override control (level 88). Requires MODEOV_VA 0x6433aa50 to be stock 0, writes and reads back u32 0x4c, and restores the original word if verification fails. Recipe: In 4K movie, cycle 4K 24p -> 4K 30p -> 4K 24p (stay in the 4K family; do NOT record in HD 120p while armed -- the override is not 4K-gated and would force the 4K drive code onto HD 120p), record a short clip in each, then dump. This proves the override hook takes effect (the dump will show which drive the forced 0x4c selected) without risking geometry. Undo with modeov_off."),
+    "modeov13": ("libJit_m3og_modeov13.so", "4868ae82e9516183f25055c01db93677fbe41b77568a6cd8ad59a1fb3de9961b", True,
+                 "RAM-only driver-mode override probe (level 89). Requires MODEOV_VA 0x6433aa50 to be stock 0, writes and reads back u32 0x13, and restores the original word if verification fails. MUST be shot in FULL-FRAME (APS-C/S35 OFF). In Super35 the remap collapses 0x13 to 0x4c and the test is void. 0x13 is the 5012x2820 drive (2820<=3376, freeze-safe). Cycle 4K 24p -> 4K 30p -> 4K 24p full-frame (stay in the 4K family; do NOT record in HD 120p while armed), record each, dump. Output assertions downstream are untouched; this tests whether the override redirects the 4K movie drive and does not promise a taller file. Undo with modeov_off."),
+    "modeov_off": ("libJit_m3og_modeov_off.so", "a5b5a09265260f6899c97fa6da7b2ce755d2a92a7ec0c52c156c7c1713d3bd48", True,
+                   "RAM-only driver-mode override undo (level 90). Requires MODEOV_VA 0x6433aa50 to be a known written u32 value 0x4c or 0x13, writes and reads back stock 0, and restores the prior known value if verification fails. The undo for modeov4c and modeov13."),
     "sweep": ("libJit_m3og_sweep.so", "279cbfec63cc188dd82641abe62aaf6070836f499737a03e872a2ef6bcc854d9", False,
               "READ-ONLY caller-parameterized 32-bit word sweep. Requires --start, --size and --needle; reads at most 0x400000 bytes and reports every hit address (up to the bounded report limit)."),
 }
@@ -973,6 +979,8 @@ def canned_result(step, state, sweep_args=None):
     hook_state = hook_state or "off"
     state, _at, t14_state = state.partition("@")
     t14_state = t14_state or "stock"
+    state, _modeov_sep, modeov_state = state.partition("^")
+    modeov_state = modeov_state or "0"
     guard = int(gtxt or "0", 16)
     gline = lambda g: ("GUARD flag byte 0x%02x  refresh loop %s\nDFELOG flag byte 0x%02x  front-end status print %s"   # noqa: E731
                        % (g & 0xFF, "OFF" if g & 2 else "on, NO FORCED RESTART" if g & 0x40 else "STOCK", 0x0F if g & 0x100 else 0, "ON" if g & 0x100 else "off"))
@@ -989,7 +997,7 @@ def canned_result(step, state, sweep_args=None):
     new = state
     if step in ("hook", "hook_off"):
         level = 86 if step == "hook" else 87
-        lines += ["== write level %02x" % level,
+        lines += ["== write level 0x%02x" % level,
                   "hook site 0x646bb260 stock pointer 0x637b4921; accessor 0x637b4920",
                   "LIRO code 0x648672e0; SHM scratch 0x64860000 length 0x00000710"]
         if step == "hook":
@@ -1010,6 +1018,33 @@ def canned_result(step, state, sweep_args=None):
             lines.append("NOTHING TO DO: stock vtable pointer is already restored")
         else:
             lines.append("NOT DONE: unexpected/foreign redirect or LIRO contents (negative errno -16); nothing was repaired")
+        lines += ["after:", "VERDICT " + name[new], gline(guard)]
+    elif step in ("modeov4c", "modeov13", "modeov_off"):
+        level = {"modeov4c": 88, "modeov13": 89, "modeov_off": 90}[step]
+        value = {"modeov4c": "4c", "modeov13": "13", "modeov_off": "00"}[step]
+        lines += ["== write level 0x%02x" % level,
+                  "modeov before VA 0x6433aa50 phys 0x0433aa50 u32 0x%08x" % int(modeov_state, 16)]
+        if step in ("modeov4c", "modeov13"):
+            if modeov_state != "0":
+                lines.append("NOT DONE: MODEOV_VA is not stock (0x%08x); run --modeov_off first if this is a prior modeov value; unknown values are not cleared" % int(modeov_state, 16))
+            else:
+                modeov_state = value
+                lines += ["modeov after VA 0x6433aa50 phys 0x0433aa50 u32 0x000000%s" % value,
+                          "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+                if step == "modeov4c":
+                    lines += ["NOTE: 0x4c is the remap-identity control.",
+                              "In 4K movie, cycle 4K 24p -> 4K 30p -> 4K 24p (stay in the 4K family; do NOT record in HD 120p while armed -- the override is not 4K-gated and would force the 4K drive code onto HD 120p), record a short clip in each, then dump. This proves the override hook takes effect (the dump will show which drive the forced 0x4c selected) without risking geometry. Undo with modeov_off."]
+                else:
+                    lines += ["HARD PRECONDITION: MUST be shot in FULL-FRAME (APS-C/S35 OFF). In Super35 the remap collapses 0x13 to 0x4c and the test is void.",
+                              "0x13 is the 5012x2820 drive (2820<=3376, freeze-safe). Cycle 4K 24p -> 4K 30p -> 4K 24p full-frame (stay in the 4K family; do NOT record in HD 120p while armed), record each, dump.",
+                              "Output assertions downstream are untouched; this tests whether the override redirects the 4K movie drive and does not promise a taller file. Undo with modeov_off."]
+        elif modeov_state in ("4c", "13"):
+            modeov_state = "0"
+            lines += ["modeov after VA 0x6433aa50 phys 0x0433aa50 u32 0x00000000",
+                      "NOTE: MODEOV_VA restored to stock; this is the undo for modeov4c and modeov13.",
+                      "DONE: 0x00000004 bytes written in 0x00000001 run, read back"]
+        else:
+            lines.append("NOT DONE: MODEOV_VA is not a known modeov value (0x%08x); modeov_off only undoes 0x4c or 0x13" % int(modeov_state, 16))
         lines += ["after:", "VERDICT " + name[new], gline(guard)]
     elif step in ("vtbias", "vtbias_off"):
         # Levels 44/45 touch no design block, so the verdict is unchanged either side of the write.
@@ -1283,6 +1318,8 @@ def canned_result(step, state, sweep_args=None):
     state_out = new + ("@" + t14_state if t14_state != "stock" else "")
     if hook_state != "off":
         state_out += "#" + hook_state
+    if modeov_state != "0":
+        state_out += "^" + modeov_state
     return ("\n".join(lines) + "\n").encode(), state_out + ("|%x" % guard if guard else "")
 
 
@@ -1519,6 +1556,7 @@ def selftest():
                 "ve22_off": "NOTHING TO DO", "ve19h_off": "NOTHING TO DO",
                 "ve19ht_off": "NOTHING TO DO", "ve19w27_off": "NOTHING TO DO",
                 "ve19tall_off": "NOTHING TO DO", "hook_off": "NOTHING TO DO",
+                "modeov_off": "NOT DONE",
                 **{name: None for name in READ_ONLY_STEPS}}.get(step, "DONE")
         expected_verdict = "READY (read-only)" if step in READ_ONLY_STEPS else "READY (stock)"
         check("%s: result header ok, complete, verdict %s%s" % (step, expected_verdict, "" if want is None else ", outcome " + want),
@@ -1576,6 +1614,29 @@ def selftest():
             check("hook_off simulator restores the vtable pointer and leaves LIRO code and records inert",
                   "stock vtable pointer restored and read back" in probe_text and
                   "LIRO code and scratch remain inert" in probe_text, "")
+        if step == "modeov4c":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("modeov4c simulator prints the control recipe and remap-identity note",
+                  all(x in probe_text for x in ("== write level 0x58", "0x6433aa50", "0x0433aa50",
+                      "u32 0x0000004c", "In 4K movie, cycle 4K 24p -> 4K 30p -> 4K 24p",
+                      "do NOT record in HD 120p while armed",
+                      "This proves the override hook takes effect", "without risking geometry", "Undo with modeov_off")), "")
+        if step == "modeov13":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            caveat = ("MUST be shot in FULL-FRAME (APS-C/S35 OFF). In Super35 the remap collapses "
+                      "0x13 to 0x4c and the test is void.")
+            check("modeov13 simulator keeps the full-frame caveat verbatim and makes no taller-file promise",
+                  " ".join(caveat.split()) in " ".join(probe_text.split()) and
+                  " ".join(caveat.split()) in STEPS["modeov13"][3] and
+                  all(x in probe_text for x in ("== write level 0x59",
+                      "0x13 is the 5012x2820 drive (2820<=3376, freeze-safe)",
+                      "Cycle 4K 24p -> 4K 30p -> 4K 24p full-frame (stay in the 4K family; do NOT record in HD 120p while armed), record each, dump.",
+                      "Output assertions downstream are untouched", "does not promise a taller file", "Undo with modeov_off")), "")
+        if step == "modeov_off":
+            probe_text = canned_result(step, "stock")[0].decode("utf8", "replace")
+            check("modeov_off simulator refuses stock and only allows the two known written values",
+                  all(x in probe_text for x in ("== write level 0x5a", "NOT DONE: MODEOV_VA is not a known modeov value",
+                                                "modeov_off only undoes 0x4c or 0x13")), "")
     sim = make_sim(files=files, emulate=emulator())
     hook_trial = []
     for step in ("hook", "hook", "hook_off", "hook_off"):
@@ -1591,6 +1652,21 @@ def selftest():
     facts = s.results.get("k2", {}).get("result", {})
     check("hook simulator refuses foreign redirect/window state without repair",
           facts.get("outcome") == "NOT DONE" and sim.state == "stock#foreign", str(facts.get("outcome")))
+    sim = make_sim(files=files, emulate=emulator())
+    modeov_trial = []
+    for step in ("modeov4c", "modeov13", "modeov_off", "modeov13", "modeov_off", "modeov_off"):
+        s, _m, sim = simulate(step, sim)
+        facts = s.results.get("k2", {}).get("result", {})
+        modeov_trial.append((step, facts.get("outcome")))
+    check("modeov control/probe/undo ladder: one modeov value at a time, stock restored, repeated undo refuses",
+          modeov_trial == [("modeov4c", "DONE"), ("modeov13", "NOT DONE"), ("modeov_off", "DONE"),
+                           ("modeov13", "DONE"), ("modeov_off", "DONE"), ("modeov_off", "NOT DONE")], str(modeov_trial))
+    txt = canned_result("modeov13", "stock^4c")[0].decode("utf8", "replace")
+    check("modeov control refuses a prior non-stock value and tells the operator to run modeov_off",
+          "NOT DONE: MODEOV_VA is not stock (0x0000004c); run --modeov_off first" in txt, "")
+    txt = canned_result("modeov_off", "stock^17")[0].decode("utf8", "replace")
+    check("modeov_off refuses an unknown value without trying to clear it",
+          "NOT DONE: MODEOV_VA is not a known modeov value (0x00000017)" in txt, "")
     sim = make_sim(files=files, emulate=emulator())
     trial = []
     for step in ("ve19w27", "ve19tall", "ve19w27_off", "ve19tall", "ve19tall_off", "ve19w27_off", "dump"):
@@ -1847,7 +1923,7 @@ def main():
         print("Nothing was sent to any device.")
         return
     if not args.step:
-        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, hook, tail_pre, tail_pre_2, liro_shm, liro_code, tail_post, tail_post_2, context or sweep (plus matching _off steps)")
+        parser.error("name a step: dump, test1 to test24, norestart, nocheck, dfelog, putback, vheight, ve19, ve22, ve19h, ve19ht, ve19w27, ve19tall, hook, modeov4c, modeov13, modeov_off, tail_pre, tail_pre_2, liro_shm, liro_code, tail_post, tail_post_2, context or sweep (plus matching _off steps)")
     try:
         reject_write_request(args.step, args.write)
     except ValueError as exc:
