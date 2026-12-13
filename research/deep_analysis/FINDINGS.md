@@ -7499,3 +7499,920 @@ handheld, so crop factor is unmeasured).
 A RAM-only open-gate path would need the coordinated drive+FE+timing set AND a way
 past the downstream 2160 clamp (which is .text -- the hard wall). Redirecting the
 sensor drive by itself does not deliver open-gate.
+
+### Wave 70 (2026-12-09): **BREAKTHROUGH -- the 2160 "wall" is data, not .text; the record resolution is set in Linux user-space (libmpr.so). Full byte-verified Tier-1A patch plan.**
+
+A ~13-round external-model collaboration (detailed round-by-round disassembly lives in
+the gitignored OPENGATE_HANDOFF_REPLY1..13.md on disk; every claim below was
+re-verified here against av-cam.bin / libmpr.so before acceptance). This wave OVERTURNS
+the Wave 64/69 conclusion that the 2160 output is an unbreakable `.text` immediate.
+
+#### Goal fixed: TRUE open-gate only
+A taller raster with MORE real vertical pixels (3:2), NOT anamorphic-squeezed-into-
+3840x2160 (which adds no vertical pixels; de-squeeze is upscale). Tier-1 pulls 2304-2432
+real lines from the 3376 the stock 0x1f drive already reads -- no Wall-1/VTOTAL touch.
+
+#### [Proven-from-firmware] Wall 2 is a 3-way dispatch, not a clamp
+`FUN_639f44ec` is three-way: Branch 1 reads out.w/out.h from an IMOLA `create_ch`
+.rodata table; Branch 3 is the 3840x2160 immediate (0x639f456a) -- a FALLBACK, not an
+unconditional clamp. `action_open_command` (0x639f45c4, in `enc/imola_enc_state.cpp`)
+receives the open request `req` in r5: **req[+0x08]=picture_width, req[+0x0a]=picture_
+height** (logged at 0x639f4654 / 0x639f4684). It searches TWO .rodata tables, both with
+format-5 (XAVC-S) 4K rows at indices 37-42:
+  - Table-1 0x63e389d8 (stride 0x28): w@+0x18, h@+0x1a. 3-pass search; Pass 3 keys on
+    (format, HEIGHT) only -- width is free.
+  - Table-2 0x63e34054 (stride 0x64): w@+0x04, h@+0x06, matched on W AND H. Gate
+    `FUN_63d5c682` returns nonzero for format in {0,1,4,5,8,...}, so format-5 XAVC-S
+    DOES consult this table (no free bypass).
+Both tables return height = the matched row's stored value, so raising the output needs
+BOTH tables' format-5 rows patched AND req[+0x0a] steered past 2160.
+
+#### [Proven-from-firmware] The request resolution is BORN IN LINUX USER-SPACE -- no Route F
+The `action_open_command` caller is built at runtime (no static pointer/branch/offset/
+adr reaches 0x639f45c4), so the SENDER is user-space. The Linux layer is unpacked at
+`nflasha15_ext/`; `lib/libmpr.so` (12.5 MB, FULL symbol table) carries the resolution:
+  - .rodata resolution table @0x94f884 (stride 0x0c: {packed WxH, var, id}); the two 4K
+    rows are 0x94f884 (3840x2160 var0 id13) and 0x94f890 (var1 id14). var0=interlaced,
+    var1=progressive (720p only var1; SD/1080 both) -> progressive 4K uses id14.
+  - symbol chain: `MprLibCore::GetPictureSize(VResolution,u16*w,u16*h)` -> `MprIf::
+    SetRecDefinition(VResolutionParam*)` -> the 0x88-byte command forwarded to av-cam.
+This is where req[+0x0a] is set, and it is mprotect-writable -- defeating the Route-F
+I-cache blocker entirely. (codex is tracing GetPictureSize->SetRecDefinition to confirm
+the exact id and that no intermediate ==2160 reject exists.)
+
+#### [Proven-from-firmware] Supporting map
+  - DMM canvas: 3 sibling tables, idx-4 entry each (0x63de8ed8 / 0x63de8f80 /
+    0x63de9028), u32[6] = {W, H, Hstride, Vstride, flag=1, pool=665}. BOTH height words
+    (+0x04, +0x0c) are 2160 and must move. Pool-id 665 (byte capacity) is a fixed preset
+    (FUN_63729e60), fine for the smaller Tier-1A frame.
+  - RTOS mode table 0x63e08b3c/0x63e08b4c: {packed WxH, 1, fps-tag 2|3, col4}. Col4 is
+    NOT a sensor drive code (the IMX410 setter 0x637b41a4 rejects drive 0, which row
+    0x63e08b3c carries) -- it is a mode/preset enum. Patch the resolution word only.
+  - IMOLA FUN_639db6d4 is a pure async enqueuer -- no height/MaxFS check in firmware;
+    the H.264 Level 5.1/5.2 MaxFS 36,864 ceiling is hardware-enforced (why targets stay
+    under it). Still/aspect table 0x63e6726a already lists full-width 3:2 (3840x2560),
+    proving the front-end geometry supports 3:2 readout.
+  - Route A (0x6433aa50, Wave 66-69) RETIRED: FUN_63937ad4 tests it as a <=1/>1 boolean,
+    not a drive code.
+
+#### [Proven-from-firmware] Byte-verified Tier-1A patch sheet (3456x2304; 28 u32 writes)
+Targets 3456x2304 (3:2, 31,104 MBs, -4% vs 4K: fits the stock ~2376-line FE output and
+pool 665 unchanged -- NO FE-register or pool edits). Every stock word below was read and
+confirmed = 0x08700f00 (or [3840,2160,3840,2160] for DMM). PA = VA - 0x60000000.
+  RTOS (av-cam, .rodata/.data persist; /dev/mem pread/pwrite helper):
+    IMOLA T1 +0x18: 0x63e38fb8/fe0/0x63e39008/030/058/080  0x08700f00 -> 0x09000d80
+    IMOLA T2 +0x04: 0x63e34ecc/f30/f94/0x63e34ff8/0x63e3505c/0c0  0x08700f00 -> 0x09000d80
+    DMM idx-4 (+0x00/+0x04/+0x08/+0x0c) x3: 0x63de8ed8/0x63de8f80/0x63de9028
+       3840,2160,3840,2160 -> 3456,2304,3456,2304 ; pool 665 untouched
+    RTOS mode tbl 0x63e08b3c (+0x63e08b4c for 4K30): res word -> 0x09000d80; col4 kept
+  USER-SPACE (libmpr.so, per owning PID):
+    0x94f884 & 0x94f890 (same 4 KB page 0x94f000): 0x08700f00 -> 0x09000d80
+    method: if helper host != libmpr owner -> ptrace POKEDATA (raw NR 26; detach on every
+    path, preserve signals); if host == owner -> mprotect the 0x94f000 page (RWX->write->
+    restore RX). .rodata is PT_LOAD#1 (p_offset==p_vaddr==0, R-E) so VA=map_base+file_off.
+Tier-1B (3648x2432, 34,656 MBs, packed 0x09800e40) adds ~35 FE vertical regs (rec[10]/
+[26] +0x20a/+0x20e) and a pool-665 capacity check (FUN_63729a6c).
+
+#### Open gates before the first silicon run
+  1. codex LIBMPR_RESOLUTION_TRACE.md: confirm the 4K row/id, the GetPictureSize->
+     SetRecDefinition->0x88 path (no ==2160 reject), whether 0x63e08b3c is read by (w,h)
+     on the record path, and pool-665 capacity (Tier 1B).
+  2. Camera Branch-1 probe (6 Table-1 words 3840->3264 in FF 4K24 XAVC-S): a sheared/
+     3264-wide clip or an IMOLA 0x1f1 error = Branch 1 reachable (PASS); a clean 4K clip
+     = Branch 3. Dump 0x646bb138, an unused 0x647xxxxx BSS tail, and 0x641dc0d4.
+Then compile the two helpers and run Tier-1A 3456x2304. **Net: open-gate flipped from a
+.text dead-end (Wave 69) to a byte-verified, mostly-RAM/user-space table-edit plan.**
+
+### Wave 71 (2026-12-09): **codex libmpr trace -- CORRECTION to Wave 70's libmpr lever; RTOS edits confirmed required; user-space sender unresolved**
+
+codex ran the full static trace of libmpr.so (research/deep_analysis/
+LIBMPR_RESOLUTION_TRACE.md); every claim below was re-verified against the binary here.
+
+#### [Proven] The libmpr 4K lever is .text immediates, NOT the 0x94f884 .rodata table
+`MprLibCore::GetPictureSize` (0x85d798) is a `tbb [pc,r0]` enum switch (`cmp r0,#0xc;
+bhi err`), not a table read. The enum-3 (4K) case HARD-CODES the output:
+  0x85d7d2 `mov.w r3,#0xf00` (3840) -> strh [r1];  0x85d7d8 `mov.w r3,#0x870` (2160) ->
+  strh [r2]@0x85d818.
+It never references 0x94f884 (that table is read by a separate helper 0x26d8c8 NOT proven
+on the movie path). **So Wave-70's "patch the 0x94f884 .rodata row" is superseded:** the
+libmpr lever is the enum-3 immediate pair, a .TEXT patch (userspace mprotect+cacheflush
+work -- not the RTOS I-cache blocker). Verified encodings: 3456=#0xd80 (4f f4 58 63),
+2304=#0x900 (4f f4 10 63), 3648=#0xe40 (4f f4 64 63), 2432=#0x980 (4f f4 18 63).
+
+#### [Proven] RTOS table edits are REQUIRED and match the Wave-70 sheet byte-for-byte
+action_open_command matches req+8/+0xa against BOTH format-5 tables (create_ch rows 37-42
++0x18/+0x1a via FUN_639f44ec; config_start_param_avc rows 37-42 +0x04/+0x06 via
+FUN_639f1e78@0x639f4622). codex's VA/file-offset table for all 6 rows x2 matches Wave 70.
+This is the solid, fully-verified core; libmpr alone cannot satisfy the format-5 open.
+
+#### [Lead] The user-space 0x88 sender is UNRESOLVED -- the real remaining unknown
+codex could not connect GetPictureSize/SetRecDefinition to the av-cam 0x88 request or name
+the IPC sender. `MprIf::SetRecDefinition` forwards an 8-byte key/ENUM record (FeaCore stores
+the enum at core+0x164c), NOT width/height. `MprLibCore::EncOpen` (0x85db9c) builds a local
+geometry record (w/h at local +0x3c/+0x3e) and hands it to internal 0x35ea08, but it is NOT
+proven this becomes req+8/+0xa. So patching GetPictureSize's immediates is a CANDIDATE, not
+a proven way to change req+0xa. **Static analysis has hit its limit on the sender; the
+decisive next step is empirical** -- apply the proven RTOS edits (+ the libmpr immediate
+patch) and observe whether req+0xa follows on silicon.
+
+#### [Proven] Loose ends codex closed/clarified
+Pool 665 capacity UNRESOLVED (FUN_63729a6c is a message-header helper, tag 0x0059000e, no
+size table). Aspect byte is SEPARATE (GetPictureAspectForCodecDrv 0x85d6c4, enum->2/3/0 at
+local +0x4f; GetPictureSize doesn't touch it). RTOS mode lookup FUN_6396c230->FUN_637791b8
+confirmed a (w,h)->row+0xc lookup over the 0x63e08b3c/4c table (col4 = mode enum, not a
+drive code), but NOT proven on the action_open_command edge -- a separate candidate gate.
+The 4K24 sub-row among 37-42 is still not statically pinned (req-field writer untraced).
+
+### Wave 72 (2026-12-09): **st=4/Branch-3 verified; user-space->RTOS 0x88 sender closed; Option 1 (fileformat 5->6) vs Option 2 (Route F) resolved**
+
+Follow-up disassembly across `av-cam.bin` and `libmpr.so` closing all three static pulls
+from `research/handoffs/antigravity_opengate_pickup_2026-12-09.md`.
+
+#### [Proven-from-firmware] Stock 4K XAVC-S uses `stream_type = 4` -> Branch 3 (not Branch 1 / rows 37-42)
+- `0x63689420` (`tbb [pc, r1]` at `0x6368942c` after `subs r1,#1`):
+  - `fileformat = 5` (XAVC-S, `PRM_AVSC_CMD+0x14`) -> byte at `0x63689434` (`0x1d`) -> `0x63689430 + 2*0x1d = 0x6368946a` (`movs r0,#4`, `stream_type = 4`).
+  - `fileformat = 6` -> byte at `0x63689435` (`0x1f`) -> `0x6368946e` (`movs r0,#5`, `stream_type = 5`).
+  - `fileformat = 0xf` -> byte at `0x6368943e` (`0x31`) -> `0x63689492` (`movs r0,#0xe`, `stream_type = 14`).
+- `FUN_639f44ec` (`0x639f4526`): `ldr r3,[r6,#0x14]; subs r3,#5; cmp r3,#2; bhi 0x639f4550` -> Branch 1 (reading `out.w/out.h` from `create_ch` `0x63e389d8`) runs **only for `stream_type` in `{5,6,7}`**. `st=4` falls through `0x639f4550` (`[r6,#0x20]` in `{6..9}` -> 1920x1080) to Branch 3 hardcoded `mov.w r3,#0xf00` (`0x639f4564`) / `mov.w r3,#0x870` (`0x639f456a`).
+- **Consequence:** Editing `create_ch`/`config_start_param_avc` rows 37-42 (`st=5`) has zero effect while `fileformat=5` (`st=4`). Editing rows 0-5 (`st=4`) geometry also fails because Branch 3 ignores `create_ch` width/height.
+
+#### [Proven-from-firmware] End-to-end user-space -> RTOS `0x88` request path CLOSED
+- **`libmpr.so` (`MprLibCore::EncOpen` `0x85db9c` -> `0x35ea08` -> `0x35a48c` -> `0x3567bc`):**
+  - `EncOpen` calls `MprLibCore::GetPictureSize` (`0x85d798`) writing `u16 w, h` to `r7+0x3c` / `r7+0x3e`, which are offsets **`+0x38` / `+0x3a`** inside the `0x5c`-byte per-stream struct at `r7+4`.
+  - `EncOpen` (`0x85dc88`) calls `MprLibCore::GetCodecInfoForCodecDrv` (`0x85d574`) with `MPR::ContentType` (`[r5,#4]`): for `0x100`/`0x200000` (XAVC-S), `0x85d62e` writes `CodecType = 0x20` (`[r7,#0x64]`) and **`CodecDrv::FileFormat = 5`** (`0x20 - 0x1b` at `0x85d632`: `1b 3b`, `subs r3,#0x1b`) into `[r7,#0x60]`.
+  - `0x35ea08` calls `0x35a48c` to build `McIf::PRM_AVSC_CMD` (`[r4+4]` = IPC copy of the `0x5c`-byte `r7+4` struct via `0x18da20`; **`[r4+0x14] = FileFormat`** at `0x35a4c2`), then sends via **`0x3567bc`** (corrected in Wave 75; `0x3707bc` is a debug-gated hex-dump printer, not the sender).
+- **`av-cam.bin` (`sfmc_enc_codec_video::open` `0x6368b7f4` -> `0x6368b72c` -> `0x63c47550` -> `0x63abd5b0`):**
+  - Receives `McIf::PRM_AVSC_CMD&` in `r1` (`r7`), `PIN_YC_IMAGE_SIZE_INFO&` in `r2` (`r8`), with `r5 = [r7,#4]` (`0x68`-byte sub-struct copied to `this+0x360`).
+  - `open_param + 0x08` (`[sp+0x28]`) and `+0x0a` (`[sp+0x2a]`) are copied **directly from `*(u16*)(r5+0x38)` and `*(u16*)(r5+0x3a)`** (`0x6368b924..0x6368b93c`; height halved only if `this+0x3a9 == 0`, interlaced). **`PIN_YC_IMAGE_SIZE_INFO` is NOT used for `+0x08/+0x0a`** (it populates `open_param + 0x3c..+0x7f` via `0x636898d0`).
+  - `open_param + 0x14` (`stream_type`) is `0x63689420(this, [r7+0x14], *(u8*)(r5+0x36))` (`0x6368b8ae..0x6368b8c2`).
+  - Zero `==3840`/`==2160` (`0xf00`/`0x870`) checks exist in `0x63689200..0x6368ba00` or `0x63c47000..0x63c47800`.
+- **Conclusion:** Patching `GetPictureSize` enum-3 immediates (`0x85d7d2`/`0x85d7d8`) **directly controls** `action_open_command` `req+0x08/+0x0a`.
+
+#### [Proven-from-firmware] Option 1 (`fileformat 5->6`, `st 4->5`) feasibility & diffs
+- **Linux MP4 muxer NOT affected by `FileFormat`:** `GetCodecInfoForCodecDrv` (`0x85d574`) has only 3 callers (`0x85d934`, `0x85dc88`, `0x85de60`), all forwarding `CodecDrv::FileFormat` solely to RTOS CodecDrv IPC (`0x35ec04`/`0x35ea08`/`0x35e5ec`). Linux MP4 muxing (`MMgrMp4IfoAcsr`, `MovieEncoderMgr`, etc.) keys on `MPR::ContentType`, not `CodecDrv::FileFormat`. On RTOS, `XAVCS_MP4` (`0x63f5aaa7`) and `XAVC_MXF_L` (`0x63f5aab1`) have no static pointer xrefs in `av-cam.bin`.
+- **`sfmc_enc_timing_setup` (`0x636b1436..0x636b1684`) & `sfmc_enc` checks:**
+  - `0x636c` bitmask `0x6368977c` (`0x00020260` = bits `5,6,9,17`) and lookup tables `0x63689e84` (`0x63de3460`), `0x63689ea4` (`0x63eca412`) treat `fileformat=5` and `6` identically.
+  - `0x636b1436` sets `r7=1` (`ff=5`) vs `r7=6` (`ff=6`) for `0x63c642f4`: for 4K 24p/25p/30p (`r6=0, r8=4` or `r8=2`, and `r6=3,4`), `0x63c642f4` writes the **identical** timing object pointer (`this+0x50` / `this+0x3c` / `this+0xcc`) for both `r7=1` and `r7=6`.
+  - `0x63c4659e` flips `sfmc_enc_ctrl +0x1f8/+0x200` from `0x20` (`ff=5`) to `0x50` (`ff=6`); in metadata callbacks (`0x63d61458`, `0x639fe8c0`), `+0x1f8` is tested only for nonzero (`cbz r0`). `0x636b1a8c` checks `fileformat==5` only when `[r4,#0x2ff]==2 && [r4,#0x2fa]==0x10` (MPEG2 path).
+- **Table diff `st=4` (rows 0-5) vs `st=5` (rows 37-42) — CRITICAL DETAILS:**
+  - Matched pairs by `(fps, res_tag)` are `(0,37)`, `(1,39)`, `(2,38)`, `(3,40)`, `(4,41)`, `(5,42)` (`38`/`39` are swapped relative to `1`/`2`).
+  - `create_ch` (`0x63e389d8`): matched pairs differ **only** in `+0x00` (`4` vs `5`) and `+0x14` (`2..7` vs `8..0xd`).
+  - `config_start_param_avc` (`0x63e34054`): matched pairs differ in **4 fields**: `+0x00` (`4` vs `5`), `+0x18` (`2..7` vs `8..0xd`), **`+0x20` u16** (`0x0018`/`0x001e` (`24`/`30`) in `st=4` vs `0x3840`/`0x4650` (`14400`/`18000`) in `st=5`, read by `create_imola_enc_start_param` `0x639f15f6` -> `+0x9a` and `0x639f28f2` -> `[r4,#0x7f4]` -> `0x63d5d506`), and **`+0x60` u8** (`0` in `st=4` vs `8` in `st=5`, indexing the `0x118`-stride table `0x63e37a88` at `0x639f1828->0x639f1bda->0x63d60dd2`, where row 0 vs row 8 differ at `+0x020`, `+0x050`, `+0x0b8`, `+0x114`).
+- **Corrected Option 1 plan (no Route F / no RTOS `.text`):**
+  1. **`libmpr.so` `.text` (3 sites, same page/mprotect+cacheflush or ptrace POKEDATA):**
+     - `0x85d632`: `1b 3b` -> `1a 3b` (`subs r3,#0x1b` -> `#0x1a`; flips XAVC-S `FileFormat` `5->6` -> `st=5` -> Branch 1).
+     - `0x85d7d2`: `4f f4 70 63` -> `4f f4 58 63` (`3840->3456` for Tier-1A; `64 63` for `3648`).
+     - `0x85d7d8`: `4f f4 07 63` -> `4f f4 10 63` (`2160->2304` for Tier-1A; `18 63` for `2432`).
+  2. **`av-cam.bin` `.rodata` (RTOS RAM):**
+     - `create_ch` rows 37-42 `+0x18` (`0x63e38fb8/fe0/0x63e39008/030/058/080`): `0x08700f00` -> `0x09000d80`.
+     - `config_start_param_avc` rows 37-42 `+0x04` (`0x63e34ecc/f30/f94/0x63e34ff8/0x63e3505c/0c0`): `0x08700f00` -> `0x09000d80`.
+     - **Recommended clean alignment on rows 37-42:** also align `config_start_param_avc` rows 37-42 `+0x20` (`0x08004650->0x0800001e` on rows 37-38, `0x08003840->0x08000018` on rows 39-42) and `+0x60` (`8->0` on rows 37-42) to match `st=4` so ONLY the Branch-1 geometry path changes.
+     - DMM idx-4 (`0x63de8ed8/0x63de8f80/0x63de9028` `+0x00..+0x0c`): `3840,2160,3840,2160` -> `3456,2304,3456,2304`.
+     - RTOS mode table (`0x63e08b3c`, `0x63e08b4c` res words): `0x08700f00` -> `0x09000d80` (if `FUN_6396c230` sits on this path).
+  3. **Cheapest silicon sanity check before full Tier-1A:** flip ONLY `0x85d632` (`5->6`) + `create_ch` rows 37-42 `+0x18` `3840->3264` (keeping `2160`) to verify `FileFormat 5->6` produces a clean/sheared 3264x2160 MP4 without breaking muxing or timing (or hits Option 2 Route F fallback if MXF/timing objects reject).
+
+### Wave 73 (2026-12-09): **Wave 72 independently byte-verified; height-halving branch read precisely (progressive 24p is safe)**
+
+Second-pass verification of Wave 72's three load-bearing claims directly against
+`av-cam.bin` (BASE `0x635c6000`) and `libmpr.so` — the verify-don't-trust gate before
+these feed a patch plan. All three confirmed; one caveat sharpened.
+
+#### [Proven-from-firmware] The three Wave-72 pillars reproduce byte-for-byte
+- **Mapper arms:** tbb table at `0x63689430`: byte[idx4]=`0x1d` -> `0x6368946a` `movs r0,#4`
+  (`ff=5 -> st=4`); byte[idx5]=`0x1f` -> `0x6368946e` `movs r0,#5` (`ff=6 -> st=5`). Confirms
+  the `fileformat 5->6` lever flips `stream_type 4->5` into Branch 1.
+- **End-to-end copy:** `0x6368b924 ldrh r3,[r5,#0x38]` / `0x6368b92c ldrh r3,[r5,#0x3a]`
+  -> `strh [sp,#0x28]`/`[sp,#0x2a]` (= `open_param+0x08`/`+0x0a`). Width/height provably
+  sourced from `+0x38/+0x3a` of the `PRM_AVSC_CMD+4` struct that `GetPictureSize` writes;
+  `PIN_YC_IMAGE_SIZE_INFO` is NOT the source. The `GetPictureSize` `.text` immediate patch
+  therefore reaches `action_open_command req+0x08/+0x0a`. **Dataflow gap (open since codex's
+  LIBMPR_RESOLUTION_TRACE and Reply 14) is now CLOSED and confirmed by two independent passes.**
+- **Table diff:** `config_start_param_avc` `0x63e34054` row0 (`st4`) `+0x20=0x001e`, `+0x60=0`
+  vs row37 (`st5`) `+0x20=0x4650`, `+0x60=8`. Confirms the two extra `st5->st4` alignment
+  edits in the Wave-72 Option-1 sheet are real and `.rodata`-patchable.
+
+#### [Proven-from-firmware] Height-halving branch is interlace-gated — progressive 4K24p takes the UNHALVED path
+Exact branch at `0x6368b920..0x6368b93c`:
+```
+0x6368b920  bl 0x63c47420          ; r0 = scan-mode probe (interlace flag; cf. this+0x3a9, Wave 72)
+0x6368b924  ldrh r3,[r5,#0x38]      ; width
+0x6368b926  cbz r0,0x6368b936      ; r0 == 0  -> UNHALVED path
+0x6368b928  strh [sp,#0x28]         ; (r0!=0) open_param+8 = width
+0x6368b92c  ldrh r3,[r5,#0x3a]
+0x6368b92e  lsrs r3,r3,#1           ; (r0!=0) height >> 1   <-- HALVED
+0x6368b930  strh [sp,#0x2a]         ;         open_param+0xa = height/2
+0x6368b936  ldrh r5,[r5,#0x3a]      ; (r0==0) height
+0x6368b93c  strh [sp,#0x2a]         ;         open_param+0xa = height (UNHALVED)
+```
+So height is halved **only when `0x63c47420` returns nonzero** (interlaced per Wave 72's
+`this+0x3a9` read). Progressive 4K 24p/25p/30p — the open-gate target — takes the `r0==0`
+branch and stores `+0x3a` **unhalved**, so the patched `GetPictureSize` height lands intact.
+- **Residual (camera-only):** confirm `0x63c47420` returns 0 for the exact 4K24p XAVC-S open.
+  If it unexpectedly returns nonzero, the recorded height would be half the patched value and
+  `GetPictureSize`'s height immediate would need pre-doubling (e.g. `#0x900*2` for 2304) — a
+  trivial fix, but only a capture reveals which branch fires.
+
+#### Static status
+With Wave 72 + this pass, the Option-1 (`fileformat 5->6`) path is a complete, byte-verified,
+Route-F-free recipe end to end (libmpr `.text` x3 + av-cam `.rodata`). Remaining unknowns are
+all silicon-only: the `0x63c47420` scan-mode branch for 24p, MP4-muxer behaviour under `st=5`,
+and pool-665 byte capacity (Tier-1B). Next action is the Wave-72 step-3 cheap sanity capture.
+
+### Wave 74 (2026-12-09): **libmpr is dlopen-only — no executable links it; `im.elf` and `libMWF.so` are the only two dlopen callers. Process-enumeration experiment specified; a zero-code USB path to `/proc` found.**
+
+Post-camera-test analysis of the failed Option-1 probe (patches applied in `im.elf` pid 163,
+recorded 4K geometry unchanged at 3840x2160). Everything below is from the extracted firmware
+and the mods repo; the on-silicon questions it raises are specified in
+`briefs/k_libmpr_process_enum.md`.
+
+#### [Proven-from-binary] libmpr enters a process only by `dlopen` — this is hypothesis 1's mechanism
+- Transitive `DT_NEEDED` closure over all **326 ELF32 files** in `nflasha15_ext` reaching
+  `libmpr.so`: **14 files, 0 of them ET_EXEC**. No executable in the rootfs links libmpr at load
+  time, so every libmpr mapping is a runtime `dlopen`.
+- Closure: `libmpr.so` <- `libmprctrl.so` <- `libObj.so` (and `libObj.so` -> `libmpr.so`
+  directly); plus `libNetCommon.so`, `libIMDB.so` (string ref), and five service-mode
+  `scenario/MPR_SCN_*.so` plugins (`FORMAT`, `GET_CONTENT_COUNT`, `GET_TOTAL_LOG`,
+  `FLASH_BACKUP_INIT`, `SET_FACTORY_MODE`).
+- `libObj.so` is `DT_NEEDED` by **nothing**; exactly two files carry it as a literal string, i.e.
+  are its `dlopen` callers: **`bin/im.elf`** (`/usr/lib/libObj.so`) and **`lib/libMWF.so`**.
+  `libMWF.so` is itself `DT_NEEDED` by ~30 `libInfra*`/`libNet*`/`libBizFw*` framework libraries.
+- `im.elf` is 23 KB and links `libIMDB.so`, `libosal_uipc.so`, `libosal_utm.so`,
+  `libSTMcmdexecute.so` — a thin host that dlopens the object framework. This explains the
+  observed runtime libmpr base `0x0744e000` in `im.elf` (dlopen, not load-time).
+- [inferred] Since `libMWF.so` — the library the whole application framework depends on — is one
+  of only two dlopen callers of `libObj.so`, **a second libmpr-hosting process is likely**, and
+  it would hold a stock `.text` page while our COW write sat in `im.elf`. This is exactly
+  hypothesis 1 and is now the leading explanation of the failed capture. It is decided by the
+  Experiment-1 enumeration, not by more static work.
+
+#### [Proven-from-binary] Supporting facts
+- `libmpr.so` has one `R E` PT_LOAD at `p_offset 0 / p_vaddr 0` (`FileSiz 0xbc9124`): **file
+  offset == VA** for all three patch sites, and a mapping's patch VA is
+  `map_base + (site - pgoff)`. Stock bytes: `0x85d630` = `0b 60 1b 3b`, `0x85d7d2` =
+  `4f f4 70 63`, `0x85d7d8` = `4f f4 07 63`.
+- `MprLibCore::GetCodecInfoForCodecDrv` (`0x85d575`) is a GLOBAL export, and **no other file in
+  the rootfs references the symbol name** — called only from inside libmpr, consistent with
+  Wave 72's three internal callers (`0x85d934`, `0x85dc88`, `0x85de60`).
+- `scenario/CAMERA_SCN_MOVIE_REC_START.so` links **only** `libosal_uipc.so` (+ libc family): the
+  record-start scenario is a thin UIPC sender, so the record host cannot be identified from link
+  data. The Linux process inventory is not derivable from the firmware at all — it needs a
+  camera-side `/proc` read.
+- Partition layout: `nflasha7` is the Linux root (`/bin`, `/etc`, `/lib`, `/tmp_bt`, `/usr`) and
+  `nflasha15` mounts at `/usr`; `nflasha3` holds `av-cam.bin`, `vmlinux.bin`, `initrd.img`.
+  `/bin` has `busybox` (433 KB), a real `ps` (73 KB) and `vmstat` — so an on-camera shell, if one
+  can be opened, answers the topology question directly.
+
+#### [Proven-from-binary] A zero-code route to `/proc` exists in the runner we already use
+`run_a7m3_ram_test.py --fetch-logs` is a **generic arbitrary-path file reader**:
+`JIRITSU_SET_FILE_PATH` (`0x400F`) with `b"\x00" + via + path + b"\x00"` then `JIRITSU_GET_FILE2`
+(`0x4011`) with `b"\x00\xff\x00"`, `via` in `("../..", "/tmp/jiritsu/../..")`. Nothing restricts
+the path to `/tmp_bt`, so `/proc/<pid>/maps` and `/proc/<pid>/comm` are likely readable over the
+existing transport with **no camera-side code**. The one unknown is whether `GET_FILE2` can read
+a zero-`st_size` pseudo-file; one probe of `/proc/version` settles it.
+Also unexercised: `pmca/platform/backend/senser.py` implements `interactiveShell` over
+`setTerminalEnable` + `readTerminal`/`writeTerminal`, plus `readFile`/`readMemory`. Untested on
+4.04; if the terminal comes up, `ps` and `grep libmpr /proc/*/maps` end the experiment outright.
+**Caveat:** `--fetch-logs` re-enters service mode (0C02 -> 0336), so a USB-side `/proc` read
+samples the *service-mode* process table. It can prove ">1 process maps libmpr" but cannot prove
+the negative; a single-process result still needs the in-camera mod to confirm.
+
+#### Correction carried forward
+`LIBMPR_RESOLUTION_TRACE.md` and Wave 71 state the user-space -> RTOS sender is unresolved. That
+is **superseded by Waves 72/73**, which name it (`0x35ea08` -> `0x35a48c` builds
+`McIf::PRM_AVSC_CMD`, `[r4+0x14] = FileFormat` at `0x35a4c2`, send at **`0x3567bc`**). The older
+file is historical for the *sender-unresolved* claim only.
+**Wave 75 corrects this entry twice over:** (a) the send is at `0x3567bc`, not `0x3707bc`
+(`0x3707bc` is a debug-gated hex-dump printer); and (b) per Wave 76, `MprLibCore::EncOpen` is NOT
+on the live 4K path at all, so this chain is not the one that runs on a 4K clip.
+**Any conclusion previously drawn from the `0x3707bc` address SHOULD be re-opened** — the earlier
+"do not re-open that gap" instruction was itself based on the wrong sender and is withdrawn.
+
+#### Next action
+`briefs/k_libmpr_process_enum.md`: Phase 0 is the host-side `/proc` read over the existing
+transport (no camera code); Phase 1 is `LibmprEnum.mod`, a pure read-only SMOD v2 toggle that
+enumerates every libmpr-mapping pid and `pread64`s the three patch sites out of
+`/proc/<pid>/mem`, giving the per-process COW differential plus a `yama/ptrace_scope` read that
+pre-checks the v2 ptrace path. Decision tree for both outcomes is in §5 of the brief.
+
+
+### Wave 75 (2026-12-09): **CORRECTION — the McIf sender is `0x3567bc`, not `0x3707bc`**
+Full detail: `OPENGATE_HANDOFF_REPLY19.md` §1.2.
+- `0x3707bc` is a **debug-gated hex-dump printer**. Its first act is `ldr r6,[r7,#0x48]; cmp r6,#1;
+  bne 0x37095c` on a stack argument supplied by the debug-flag getter `0x356794`, and its entire
+  body (`0x3707bc..0x370962`) contains **zero** calls to `osal_valloc_msg_wait@plt` /
+  `osal_snd_msg@plt` / `memcpy`.
+- The real sender is **`0x3567bc`**: `osal_valloc_msg_wait@plt` (`0x18bd60`) -> memcpy thunk
+  (`0x18da20` -> `memcpy@plt` `0x18b87c`, length `0x24`) -> `osal_snd_msg@plt` (`0x18c914`),
+  taking the `0x24`-byte message in `r0`.
+- The EncOpen builder settles it: `0x35ea6e bl 0x35a48c` (build) -> `0x35ea78 bl 0x18da20` (memcpy)
+  -> `0x35ea7c bl 0x356794` (debug flag) -> `0x35ea8a bl 0x3707bc` (hex-dump) ->
+  **`0x35eab0 bl 0x3567bc` (the send)**.
+- Caller counts: `0x35a48c` = 64, `0x3567bc` = 65, `0x3707bc` = 49.
+
+### Wave 76 (2026-12-09): **Step 3B silicon — `MprLibCore::EncOpen` is NOT on the live path; the builder is entered by a `MovieEncoderIf` vtable thunk**
+Full detail: `OPENGATE_HANDOFF_REPLY19.md`, `REPLY20.md` §2. Camera log `camera_logs/20261209_132502`.
+- `LibmprTrace.mod` armed 4 detours in `im.elf`; clean run (`lt_armed … h=4`,
+  `lt_unarmed restored=4`, `drops=0`). Counters: `seq=15 h1=1 h2=7 h3=7 h4=0`.
+- **`GetCodecInfoForCodecDrv` (`0x85d574`) fired exactly once, `lr=0x0085d939`** = the call site
+  `0x85d934` inside `MprLibCore::PreProc` (`0x85d84c`, symbol confirmed, `lr` at `+0xed`). EncOpen's
+  site (`0x85dc88`) and EncStart's (`0x85de60`) **never fired**. `FeaIf::EncOpen` (`0x5373d8`):
+  `h4 = 0`.
+- Yet both builders ran with `FileFormat = 5` (`seq=3` via `0x35ea08`, `seq=10` via `0x35e5ec`).
+  Resolution: our caller scans had only looked for `BL`. A **`B.W`** scan finds a second entry —
+  `0x35ea08` <- `b.w` from `0x5505b0`, `0x35e5ec` <- `b.w` from `0x550558` — argument-shuffling
+  thunks reached **only** as function pointers from the vtable at `0xa12838..0xa128ac`.
+- **The vtable class is `MovieEncoderIf : BaseFilter`** (RTTI at `0xa12944` ->
+  `"14MovieEncoderIf"`, base `"10BaseFilter"`; `_ZTV` stripped). 30 slots; the live ones are
+  `+0x3c` (EncOpen, msg `0x3002`), `+0x4c` (EncStart, `0x3005`), `+0x58` (`0x3007`).
+- **Therefore the `0x85d632` patch was on a dead path *for the EncOpen/EncStart route*** — this is
+  the complete explanation for Step 3A's "18/18 `.rodata` words patched, still `ff=00000005`".
+  **Precision added 2026-12-09:** "dead path" must not be read as "dead everywhere". `0x85d632` is
+  bypassed by the `MovieEncoderIf` vtable route, but it is **live for `MprLibCore::PreProc`** —
+  the one call site Step 3B did observe (`h=1`, `tid=365`, `lr=0x0085d939`, `r0=0x100`). Keeping it
+  armed in Run 1 therefore aligns that fourth `FileFormat`-bearing send at `6` as well, and is not
+  merely a control.
+- Thread split: `tid 365` = the `MprLibCore` route (PreProc), `tid 1135` = the vtable route.
+- **METHOD LESSON: a `BL`-only caller scan is unsound.** Always include `B.W` (tail calls) and
+  function-pointer/vtable references.
+
+### Wave 77 (2026-12-09): **the `FileFormat` lever, corrected twice; `ff=6 -> st=5` proven through the `tbb` mapper**
+Full detail: `OPENGATE_HANDOFF_REPLY20.md` §0-1, `REPLY21.md` §0-1.
+- **Do NOT patch the thunks' `ldrb r4,[r7,#0xc]`.** That byte is the builder's **4th** argument =
+  the McIf **command-tag selector** (`0x35ea3c cbnz r5`: `0` -> tag `0x210`/`0x1610`, non-zero ->
+  `0x1520`), and `r5` is then reused as the payload length (`movs r5,#0x5c`). Silicon proves it:
+  `seq=3` logged `r0=0x210` and `sp0=0x5c`, reachable only with arg3 `== 0` and `sb == 1`, while
+  `FileFormat` was `5`. Patching it would leave `ff=5` and flip the command id.
+- **`FileFormat` is the builder's 3rd argument**: `mov fp, r2` … `mov r3, fp` ->
+  `0x35a4c2 strb.w sb,[r4,#0x14]`. The lever is `mov r3, fp` -> `movs r3, #6`:
+  | builder | msg | site | aligned word | before -> after |
+  |---|---|---|---|---|
+  | `0x35ea08` | `0x3002` | `0x35ea60` | `0x35ea60` | `0xf107465b` -> `0xf1072306` |
+  | `0x35e5ec` | `0x3005` | `0x35e64e` | `0x35e64c` | `0x465b9304` -> `0x23069304` |
+  | `0x35e2c8` | `0x3007` | `0x35e32a` | `0x35e328` | `0x465b9304` -> `0x23069304` |
+  Each is one aligned 32-bit read-modify-write; APSR-inert; covers **both** routes.
+- **`[r6+0x14]` in `FUN_639f44ec` is `stream_type`, not `FileFormat`.** `0x6368b8ae
+  ldrb r1,[r7,#0x14]` -> `bl 0x63689420` (a `tbb` mapper, table at `0x63689430`). Decoded:
+  `ff=5 -> st=4` (tbl `0x1d` -> `0x6368946a movs r0,#4`), **`ff=6 -> st=5`** (tbl `0x1f` ->
+  `0x6368946e movs r0,#5`).
+- So stock `ff=5` -> `st=4` fails `FUN_639f44ec`'s `(st-5) <= 2` test, skips Branch 1, and falls
+  into the **`.text` hardcoded `3840x2160`** at `0x639f4564`/`0x639f456a`. With `ff=6 -> st=5`,
+  Branch 1 runs and that `.text` pair becomes dead code.
+- `create_ch` = `0x63e389d8`, stride `0x28`, **168 rows** (`0x639f483c cmp r6,#0xa8`), W/H as `u16`
+  at `+0x18`/`+0x1a`. `row[+0x00]` census: idx 0..36 = `st 4`; **idx 37..42 = `st 5`, `3840x2160`**;
+  idx 43..51 = `st 5` HD/FHD. **Patch rows 37..42 only.** The twelve `u16` addresses are
+  W `0x63e38fb8 / fe0 / 0x63e39008 / 030 / 058 / 080` and H at each `+2`.
+  (Note: `0x63e38fb8..0x63e39080` are the **`+0x18` field** addresses, not row bases — row bases
+  are `0x63e38fa0..0x63e39068`.)
+- `action_open_command` Pass 3 (`0x639f47f6`) matches on **`(stream_type, row[+0x1a])` only** and
+  ignores width; a total miss branches to `0x639f48ae`, bypassing `FUN_639f44ec`. So never move
+  `+0x1a` ahead of `req[+0x0a]`; a width-only `3264x2160` probe is the valid Branch-1 test.
+
+### Wave 78 (2026-12-09): **SSYC Entry 0 — the VDF path is eliminated; the setter block was misidentified**
+Full detail: `OPENGATE_HANDOFF_REPLY23.md`.
+- **Accessor census for `C_DataflowInfra_Entry_ImageSizeInfo` (`E = payload_off + 0x14`):** the
+  geometry slice **payload `+0x18..+0x2a`** is written by the ten `strh` accessors
+  **`0x63d8ce3c..0x63d8cede`** (obj `+0x2c..+0x3e`). The block `0x63d8cf04..0x63d8cf40` writes obj
+  `+0x42..+0x48` = payload `+0x2e..+0x34` — `strb` **flag** setters, *past* the geometry slice.
+  (Waves 20-21 are **not** invalidated: they only ever examined that tail, for `YcCompress` /
+  `StripWidth` / absent `SetData_YcBitDepth`.)
+- `0x6371ecfc` forwards `[r4+0x120]` -> payload `+0x04` and `[r4+0x124]` -> payload `+0x08`;
+  **neither is W/H.** It calls all seven flag setters with small constants and delegates geometry
+  to `0x63ca6aa0`.
+- **`0x63ca6aa0` (size `0x3f0`) has nine arms, none 4K**, all `.text` immediates, selector
+  `[r0+0x10]`, `tbh` table at `0x63ca6ab4`: 1 = 1920x1080, 2/3 = 720x480, 4 = 1024x768,
+  5 = 1024x684, 6 = 800x600, 7 = 960x540, 8 = 720x540, 9 = 1024x576. **The default path
+  (`0x63ca6e2c`) writes `0` to all ten geometry fields.** (This corrects Wave-era notes recording
+  the arms as "1920x1080 cases 1..4 / 720x540 cases 5..9".)
+- The ten setters have exactly **two** callers: `0x63ca6aa0` and `0x636203dc` (which hardcodes
+  **640x480**). **Per-field `SetData_*` is therefore structurally excluded as the 4K path**, forcing
+  the bulk `0x3c`-byte copy via `0x63d8cd96` (callers `0x639563c0`, `0x63922c7c`, `0x63c2f012`).
+- `0x63955c24` is **`0x674` bytes, not `0x24`** — an early-return truncation bug in an ad-hoc
+  extent walker. It is a pure copier: `src+0x24/26 -> row+0x18`, `src+0x2c/2e -> row+0x20`,
+  `src+0x34/36 -> row+0x28`; no immediates, no table.
+- **METHOD LESSON: never derive a function extent by "stop at the first `pop {…pc}`."** It
+  truncated `0x63955c24` 46x and *over-ran* `0x63c2f012` 5x (real size `0x36`). Use the
+  `functions.json` CFG extents from Waves 16/19.
+
+### Wave 79 (2026-12-09): **the 4K SSYC geometry is a RAM field — `[r4+0x14e]`/`[r4+0x150]` in `0x639475f8` (REC pin)**
+Full detail: `OPENGATE_HANDOFF_REPLY24.md`.
+- **Pin index mapping, verified** from the `cmp r5` chain at `0x63956ba6` in `0x639563c0`:
+  **`0 = EE, 1 = REC, 2 = PROXY, 3 = 4K EE`**.
+- `0x63956380` is **not** a caller of `0x63955c24` — it is an 8-byte **PIC veneer**
+  (`ldr r2,[pc,#4]; add r2,pc; b.w 0x63955c24`) with 16 callers. Wave 17 S6's "three callers" is
+  two real callers plus this veneer.
+- **`0x63944628` and `0x63944f78` both pass `pin_index = 0` (EE), not REC.** The REC-pin caller is
+  **`0x639475f8`** (size `0x19dc`, tag `Sequence`), at `0x639485ca` (`movs r0,#1`) and
+  `0x63948ede` (REC or PROXY per `[r4+0x2fc] == 3`).
+- `src` is a **stack struct** (`sp+0x170`, `sp+0x68`), zeroed by `0x63d42474` =
+  `memset(r0, 0, 0x108)`, then filled from live object fields:
+  ```
+  0x63948072  ldrh.w r0,[r4,#0x14e]   ; WIDTH
+  0x63948088  ldrh.w r1,[r4,#0x150]   ; HEIGHT
+  0x63948094/96  -> src+0x24/+0x26
+  0x639480c8/0x63948098 -> src+0x2c/+0x2e
+  0x639480ca/0x6394809a -> src+0x34/+0x36
+  ```
+  Exactly the three pairs `0x63955c24` forwards.
+- **`[r4+0x14e]` independently corroborated as width:** `0x63958a18` does
+  `ldrh.w r1,[r6,#0x14e]; cmp.w r1,#0xf00` (3840), and its callers are `0x639475f8` and
+  `0x63949358`.
+- **Consequence for Tier-1A: the encoded-raster lever is a RAM write at `[r4+0x14e]`/`[r4+0x150]`
+  (or at their upstream writer) — not a `.rodata` edit and not a `.text` patch.** Closer in shape
+  to the Wave 66-69 RAM levers. Route F remains not required.
+- **Open:** who writes `[r4+0x14e]`/`[r4+0x150]`.
+
+
+### Wave 80 (2026-12-09): **Check A CLOSED — the W/H origin is a `.bss` descriptor at `*(0x64755058)+0x68`; 3456 passes `0x63958a18`; a SECOND W/H pair feeds the EE/PROXY pins; two clamps found**
+Full detail: `OPENGATE_HANDOFF_REPLY25.md`.
+- **Origin chain:** `*(0x64755058)` = `0x6433a2ec` (live pointer table) `+ 0x68` = `0x6433a354`,
+  a descriptor sitting in a **`0x64336354..0x6433e354` zero run = `.bss`** (populated at
+  runtime, NOT `.rodata`). The copier is **`0x63d41680`** (size `0x60`, exactly one caller):
+  `memcpy(obj+0x14e, src+0x0a, 4)` -> W/H pair 1; `memcpy(obj+0x152, src+0x16, 4)` -> W/H
+  pair 2; `str [obj+0x168] = src[0]` -> mirror. Source pointer is GOT-resolved inside
+  `ImageParam_Sync.cpp`: `0x639345e2 ldr.w r6,[pc,#0x9bc]; add r6,pc` (r6 = `0x647538b4`) and
+  `0x63934a40 ldr.w r3,[pc,#0x564]` (= `0x17a4`), slot = `0x64755058`.
+- **`0x63958a18` and width 3456:** gated by `cmp r2,#0` at `0x63958bc4` (5th arg); then
+  `0x63958bc8 ldrh.w r1,[r6,#0x14e]`, `== 0xf00` -> arm A `0x63958bda`, `== 0x1000` -> arm B
+  `0x63958c02`, else -> arm C `0x63958c2a`. **Arm C logs `'SyncUtilitySpc: split size error: %d'`
+  via the generic logger `0x6396abc0` (2748 callers, non-fatal), then resolves the SAME pointer
+  `0x63e2fac8` that arm A (3840) uses, and joins the common tail at `0x63958c84`.** It does NOT
+  call the FATAL helper `0x639383a4`. **3456 therefore passes cleanly with 3840's parameters.**
+  Arm B uses `0x63e2fb48` (`+0x80`). Separately `0x63958b92 cmp.w r2,#0x438` (1080) on
+  `[r6+0x150]` treats 2304 exactly as 2160.
+- **A SECOND W/H pair:** Site B (`sp+0x68`, serving pin 0 EE at `0x63948eba` and pin 1 REC / pin 2
+  PROXY at `0x63948ede`) reads **`[r4+0x152]`/`[r4+0x154]`**, not `+0x14e`/`+0x150`
+  (`0x63948daa`/`0x63948dbc` -> `sp+0x8c/0x8e`, `+0x94/0x96`, `+0x9c/0x9e`).
+  **Tier-1A must patch BOTH pairs**, or both descriptor pairs (`src+0x0a` and `src+0x16`).
+- **Two clamps (Tier-1A hazards)** — every `strh` to `+0x14e`/`+0x150` in the image is a
+  read-modify-write clamp, never an origin (66 paired hits across 52 functions):
+  (a) `0x63947820..0x63947842` in `Sequence_MovieSplit`: if `[r4+0xe58]` in {1,6} and W > 1920,
+      **force 1920x1080**; (b) `0x63934a04..0x63934a2c` and `0x63934a4c..0x63934a74` in
+  `ImageParam_Sync`: if `[r4+0x1ac]==2` and W*H > `0xe1000` (921600), **force 1024x684** — the
+  same geometry as the `0x63ca6aa0` sel-5 arm (Wave 78). Also `0x639349f0`: unconditional
+  `lsrs r3,#1` halving of `+0x150` when `[[r5+8]+0x5dd] != 0`. And `0x63934a78` =
+  `memcpy(r4+0x168, r4+0x14e, 4)`, so `+0x168/+0x16a` mirrors the primary pair automatically.
+- **New identities** (none previously on file): `0x639475f8` = `Sequence_MovieSplit.cpp`
+  (`0x19dc`, 0 direct callers); `0x63949358` = `Sequence_ShsMovie.cpp` (`0xf18`);
+  `0x63958a18` = `SyncUtilitySpc` width dispatch (`0x292`, 2 callers);
+  `0x639345d8` = `ImageParam_Sync.cpp` (`0xea4`, 0 direct callers);
+  `0x63d41680` = ImageParam initializer (`0x60`, 1 caller); `0x63ad2a58` = memcpy;
+  `0x6396abc0` = generic logger; `0x639383a4` = FATAL helper.
+  **`0x63d2c33e` is NOT a singleton getter** — it is a 4-byte generic deref
+  (`ldr r0,[r0]; bx lr`) with 346 callers, so `r4 = *(arg0)` in `0x639475f8`.
+  The object is neither the VD_Pre descriptor `0x64356310` nor composite state `0x640e0998`.
+- **METHOD LESSON: linear disassembly of `0x639475f8` desyncs on an interior literal pool.** A
+  single-pass scan of that function silently returned zero Site-B hits. Use a multi-anchor resync
+  scan (restart at every 2-byte offset, keep agreeing decodes) on any function this large.
+- **Open:** the values of `[r4+0xe58]` and `[r4+0x1ac]` during 4K REC (they gate the two clamps),
+  and who populates the `.bss` descriptor `0x6433a2ec`.
+
+
+### Wave 81 (2026-12-09): **`gotxref` on slot `0x64755058` — 48 loaders, NONE writes the W/H fields; the `0xe58` clamp gate is latched by a one-byte `.bss` flag at `0x64688b25`**
+Full detail: `OPENGATE_HANDOFF_REPLY26.md`.
+- `scripts/gotxref.py slot 0x64755058` (selftest 6/6 PASS, GOT base `0x647538b4` confirmed
+  independently): **67 load sites across 48 functions, all reg-offset, all holding `0x6433a2ec`.**
+  One symbol-named: `0x63926f28` = `N6Camera8Function15ExecModeHandlerE`
+  (`Camera::Function::ExecModeHandler`).
+- **Negative result that matters:** across all 48 loaders, descriptor-window stores hit struct
+  `+0x00` (`0x63941b58`, `0x63949df2`), `+0x04`, `+0x08`, `+0x0c`, `+0x10` (`0x6391ce6c`),
+  `+0x14`, `+0x28`/`+0x2c`/`+0x30` (`0x6391be50..0x6391be7a`) — **never `+0x0a` or `+0x16`**, the
+  two W/H pairs. No bulk `memcpy`/`memset` with `r0 = base+0x68` either. The writer therefore
+  receives the pointer as an argument; `0x63941720` and `0x63949358` both `mov r1, r5` at their
+  store cluster and pass it on.
+- **Static tracing is exhausted at this hop:** an image-wide paired scan for both `+0x72` and
+  `+0x7e` on a shared base yields **55** functions; the struct-relative `+0x0a`/`+0x16` pair yields
+  **366**. Those offsets carry no discriminating power. Settling Case 1 vs 2 vs 3 now **requires**
+  the live dump (`0x6433a2ec` len `0x100`).
+- **RETRACTION:** Wave 80's "it is Case 2" was an overclaim. `.bss` residency rules out
+  `.rodata`-resident storage but says nothing about what fills `0x6433a35e`/`0x6433a36a` or when.
+  Cases 1 (table-seeded), 2 (mode-init) and 3 (recomputed per Record) all remain open.
+- **CORRECTION to the clamp analysis (Wave 80 item (a)):** `[r4+0xe58]` is **written four
+  instructions before it is tested**. `0x639475f8` does `0x6394781c bl 0x6395830c` then
+  `0x63947820 ldr.w r3,[r4,#0xe58]`. `0x6395830c` (size `0x40`; callers `0x639475f8`,
+  `0x63949358`, `0x6394a278`) is a **latch**: if its predicate is true **and** `[r4+0xe58]` is in
+  `{2,3,4,5}`, it sets `[r4+0xe58] := 1` — one of the two values that arms the 1920x1080 clamp.
+  So "4K24p is not clamped, therefore `e58` is outside `{1,6}`" is an observation about the
+  predicate, not an invariant of the state.
+- **The predicate is one `.bss` byte.** `0x63957624` (size `0x8`, exactly one caller) is
+  `ldr r3,[pc,#4]; add r3,pc; ldrb r0,[r3]; bx lr` -> **flag global `0x64688b25`, statically
+  `0x00`**. `cbz r0` means flag `0` => the latch never runs, which is why stock 4K24p is never
+  clamped. **If `ff=6` ever flips it, the clamp dies to a single-byte RAM write
+  (`0x64688b25 = 0`)** — no RTOS `.text` hook needed. `0x64688b25` has exactly one reader, so its
+  writer is the whole story.
+- `0x6395830c` also increments a counter at `0x64356f54` and its skip path calls `0x6396a2dc`
+  with `movw r1,#0x2048`. **`0x64356f54` is 4 bytes below the `0x64356f58/5c/60` trio** that all
+  three width arms of `0x63958a18` use (Wave 80) — the same control block.
+- `[r4+0x1ac]`: **116** store sites image-wide, too generic to attribute. The only one on this
+  object is `0x6393469a` in `ImageParam_Sync` (`ldr.w r7,[r0,#0xb4]; str.w r7,[r4,#0x1ac]`).
+- Alignment confirmed for any future poke: `0x6433a35e % 4 == 2` and `0x6433a36a % 4 == 2`; both
+  W/H pairs straddle 4-byte boundaries (hence `0x63d41680`'s `memcpy(...,4)`). Use 2-byte writes
+  or aligned RMW over `0x6433a35c..0x6433a363` and `0x6433a368..0x6433a36f`.
+- **Dump list for the Run-1 follow-up:** `0x6433a2ec` len `0x100` (`PA 0x0433a2ec`) and the single
+  byte `0x64688b25` (`PA 0x04688b25`).
+
+
+### Wave 82 (2026-12-09): **the MovieSplit `1920x1080` clamp chain is fully static and CLOSED — `0x64688b25` is written only by `SyncYCOut.cpp` on the EE pin path, set iff the EE pin row's `+0x04` is 802 or 811**
+Full detail: `OPENGATE_HANDOFF_REPLY27.md`. (`picxref.py` / `gotxref.py` selftests PASS before
+each query.)
+- `picxref.py base 0x64688b25` -> **2 accesses total**: the only writer is **`0x639563c0`
+  (`SyncYCOut.cpp`) at `0x63956e8c` (`strb`)**, and the only reader is `0x63957624` at
+  `0x63957628` (`ldrb`).
+- **The store sits on the EE arm only.** `0x63956e64 cmp r5,#2 (PROXY) / 0x63956e68 cmp r5,#3
+  (4K EE) / 0x63956e6c cmp r5,#1 (REC)` all branch away; the fall-through (`r5 == 0` = **EE**)
+  runs `0x63956e76 bl 0x638e5b90` (EE send), and only on success (`cbnz r0` skips) reaches:
+  `0x63956e82 ldr r0,[r3,#4]` with `r3` = **`0x64356e58`** (the SyncYCOut pin row table) ->
+  `0x63956e84 bl 0x63d43ada` -> `0x63956e8c strb r0,[0x64688b25]`. Both PIC targets resolve
+  exactly (`0x63956e80 -> 0x64356e58`, `0x63956e8a -> 0x64688b25`).
+- **`0x63d43ada` (size `0x18`, 1 caller) is a two-value test:** returns 1 iff its argument is
+  `802 (0x322)` or `811 (0x32b)`, else 0. So
+  **`0x64688b25 = 1` iff `*(0x64356e5c)` in {802, 811}.**
+- **Full chain:** EE-pin success -> `0x64688b25 := (*(0x64356e5c) in {802,811})` ->
+  `0x63957624` -> `0x6395830c` latches `[r4+0xe58] := 1` when flag != 0 and `e58` in `{2,3,4,5}`
+  -> `0x639475f8` forces `1920x1080` when `e58` in `{1,6}` and `W > 1920`.
+- **Tier-1A consequence:** the clamp is driven by the **EE (monitor/live-view) pin format id**, not
+  by geometry. The REC arm (`0x63956e90`) never reaches the store, so `FileFormat 5 -> 6` on the
+  REC path is very unlikely to arm it. Upgrades Wave 81's "inert unless flipped" to **"inert
+  unless the EE pin's `+0x04` is 802/811"**, which the Run-1 dump reads directly.
+- `picxref base 0x64356e58`: `+0x04` has **1 reader, 0 writers** — `0x63955c24`'s two writes to
+  this table (`0x63955d0c`, `0x6395627c`) land at *register-computed* offsets (`pin_index*0x3c`)
+  and cannot be attributed statically. `+0x04` is therefore populated from `0x63955c24`'s `src`.
+- **`0x6394a278` identified** (third caller of `0x6395830c`): size `0x53e`, tag `SHS`, strings
+  `'Sequence Stage Error!'` and **`'SHS dummy2 pin: rec[%d-%d]'`** -> High-Speed (HFR/S&Q) **movie**,
+  not stills. `0x63949358 + 0xf18 = 0x6394a270`, 8 bytes before it. The `0x6395830c` latch is thus
+  confined to the movie sequence family; FF 4K24p runs on `Sequence_MovieSplit`.
+- Neighbourhood arithmetic confirmed: `0x64688cbd - 0x64688b25 = 0x198` (the per-channel
+  `SET_MOVIE_FORMAT` serializer table, Wave 11 N5); `0x64356f54 - 0x64356e58 = 0xfc`;
+  `0x64356e58 + 4*0x3c = 0x64356f48`. `0x64356f54` therefore sits immediately after the four
+  `0x3c` `SyncYCOut` pin rows, and `0x639563c0` owns both ends of that `.bss` block.
+- `0x6396a2dc(..., 0x2048)` accepted as a Wave-33 publish-primitive sibling notification id
+  (`0x2044` = `SET_MOVIE_FORMAT`, `0x2049` = `SET_STREAMING_FORMAT`), not a control path. It is
+  called on `0x6395830c`'s **skip** path only.
+- **Run-1 dump target list, FINAL (spec: `briefs/k4_step3a_dump_targets.md`, for codex) — three
+  ranges:** `PA 0x0433a2ec` len `0x100` (descriptor + both W/H pairs); `PA 0x04688b20` len `0x10`
+  (the latch byte); **`PA 0x04356e58` len `0x120`** (`0x120/16 = 18` exact, so no short-tail case;
+  35 `rawblk` lines total) — a single merged block superseding the earlier
+  separate `0x40` + `0x20` entries, covering **all four** `0x3c` `SyncYCOut` pin rows plus
+  `0x64356f54..0x64356f63`: row 0 EE (`+0x04` @`0x64356e5c` = the 802/811 latch source), row 1 REC
+  (geometry `+0x18..+0x2a` @`0x64356eac..0x64356ebe`, which cross-checks the descriptor against the
+  live REC row), rows 2/3 PROXY and 4K EE, then the `0x6395830c` counter and the
+  `0x64356f58/5c/60` trio. End = `0x64356f78`.
+- **Run-1 expected readings:** `s3a_stagea patched=12/18 stock=6 other=0 rerr=0` — `BLK[18]` is 6
+  `create_ch` rows 37..42 (left at stock `3840x2160`) plus 12 `config_start_param_avc` alignment
+  words (the only ones Run 1 patches); `18/18` would be a mistake, not a success.
+  `FileFormat=6` is confirmed by `s3a_timing ... ff=00000006 f1f8=50 f200=50`, **not** by the new
+  entry hooks: `0x35ea08`/`0x35e5ec` entry precedes the patch sites `0x35ea60`/`0x35e64e` in the
+  same bodies, so they correctly log `r2=00000005`, `r3=00000000` even on success. The
+  `r3=00000006` reading belongs to Hook 2 on `0x35a48c` (`lr` = `0x35ea73` / `0x35e657`, returns
+  from `bl` at `0x35ea6e` / `0x35e652`, both after the patch sites). `step3a_dump.c`'s `PHYS_DELTA` is `0x60000000`.
+- **Pre-flight verification of the four userspace patch words against `libmpr.so` (12,516,292 B),
+  2026-12-09 — all 4-byte aligned, all pre-images MATCH:** `0x35ea60` `0xf107465b` ->
+  `0xf1072306`; `0x35e64c` `0x465b9304` -> `0x23069304`; `0x35e328` `0x465b9304` ->
+  `0x23069304`; `0x85d630` `0x3b1b600b` -> `0x3b1a600b` (one byte at `0x85d632`:
+  `subs r3,#0x1b` -> `subs r3,#0x1a`, i.e. `0x20-0x1b=5` -> `0x20-0x1a=6`; the Wave-76 dead path,
+  kept armed as a control).
+
+### Wave 83 (2026-12-11): **the `libmpr.so` resolution table at `0x94d584` is NOT a width allowlist and NOT on the XAVC-S path — a single xref, a benign miss, and `C0247.MP4` already disproved the blocker reading**
+
+Raised after reading the A6400 sibling project `AlphaPrism-dev/prism-research`
+(`docs/avcam-map/og-*.md`), whose `og-mpr-dim-source-spec.md` reports that on **ILCE-6400 2.00**
+`libmpr.so`, `mp4FileLib_Rec::CreateNewMovieResource` (`+0x7C9AD8`) and
+`AddAVCSeqParamSet` (`+0x7CB288`) switch container width against
+`{480, 640, 800, 1280, 1440, 1920, 3840}` and return `0xB0810001` for anything else. A table
+holding exactly those seven widths does exist in our A7 III 4.04 `libmpr.so`. **It is not the
+same mechanism, and it gates nothing we do.** Recorded here because the coincidence is strong
+enough that the next reader will re-raise it as a Stage 3B-1 blocker otherwise.
+
+#### [Proven-from-binary] One xref in the whole binary, and the structure is three u32s — not u16 width pairs
+
+- The table is at **file offset / VA `0x94d584`** (`.rodata` has `sh_addr == sh_offset == 0x932620`
+  in this `.so`, so the two coincide). **Exactly one** word anywhere in the 12,516,292-byte image
+  points into its body (`0x94d584..0x94d5cb`): the literal-pool slot at **`0x27a200`**.
+- That slot is loaded by **`ldr r1, [pc, #0x48]` at `0x27a1b6`**, inside the function entered at
+  **`0x27a1a8`** (`push {r4,r5,r6,r7,lr}; sub sp,#0x5c; add r7,sp,#0`). The function `memcpy`s
+  (`blx 0x18b87c`) **`0x54` = 84 B = 7 rows x 12 B** of the table onto its own stack frame.
+- **Each row is three `u32`s, and `word0` is a packed `(w << 16) | h`** — the earlier reading of
+  the bytes as `(u16 h, u16 w, u32, u32)` pairs was wrong and is retracted:
+
+| offset | `word0` | decoded | `word1` | `word2` |
+|---|---|---|---:|---:|
+| `0x0094d584` | `0x05a00438` | `1440x1080` | 0 | 1 |
+| `0x0094d590` | `0x050002d0` | `1280x720` | 2 | 1 |
+| `0x0094d59c` | `0x028001e0` | `640x480` | 2 | 0 |
+| `0x0094d5a8` | `0x07800438` | `1920x1080` | 2 | 1 |
+| `0x0094d5b4` | `0x032001e0` | `800x480` | 2 | 3 |
+| `0x0094d5c0` | `0x0f000870` | `3840x2160` | 2 | 1 |
+| `0x0094d5cc` | `0x00000000` | — | 5 | 5 |
+
+  Row 7 is the **zero terminator**: the walk at `0x27a1c4`/`0x27a1c6`
+  (`ldr r1,[r0,r3]; cbnz r1`) exits on `word0 == 0`.
+
+#### [Proven-from-binary] It is an attribute lookup whose miss path is benign — there is no `0xB0810001`
+
+- Matching is **two-key**: `cmp r5, r1` at `0x27a1cc` tests arg1 against `word0`, then
+  `ldr r0,[r4]; ldr r1,[r1,#4]; cmp r0, r1` at `0x27a1d2..0x27a1d6` tests `*arg2` against `word1`.
+- On a hit (`0x27a1da..0x27a1e8`): `movs r3,#0xc` (the 12-byte stride),
+  `mla r2, r3, r2, r1`, `ldr r3,[r2,#-0x4c]` — i.e. `word2` of the matched row — then
+  `str r3,[r4]`, writing it back through arg2.
+- On a miss the loop simply terminates and `strb r1,[r6]` (`0x27a1c8`) stores **zero** to the
+  arg3 found-byte. **No error constant is produced and no error branch exists.** The
+  `0xB0810001` family does occur 229 times elsewhere in this image, but **not** on this
+  function's paths.
+- The `640x480` / `800x480` / `1440x1080` membership marks this as **legacy SD/VGA-era container
+  metadata**, not an XAVC-S gate.
+
+#### [Proven-hardware] `C0247.MP4` already falsified the blocker reading
+
+Stage 2B (`20261210_205052`, Wave-level record in `REPLY32`) recorded **`C0247.MP4` at
+`3264x2160`** — `width=3264` in the MP4 track **and** `coded_width=3264` in the H.264 SPS,
+`display_aspect_ratio=68:45`, 108 frames, 23.976 fps, 98.7 Mbps, High@L5.1 — on stock `st=4`,
+with `0x94d584` **unpatched**. `3264x2160` is absent from the table above. A real clip therefore
+already proves the table does not gate active-size on the XAVC-S recording path. Our width comes
+from the code site `0x85d7d4..db` (`0x85d7d2`: `mov.w r3,#0xf00` = 3840; `0x85d7d8`:
+`mov.w r3,#0x870` = 2160), not from this lookup.
+
+#### Consequence for Stage 3B-1, and the one thing still open
+
+- **Do not add a `0x94d584` patch to Stage 3B-1.** It is dead on our path and a miss is harmless.
+- `[lead]` A benign miss **here** says nothing about whether some *other* site checks
+  `H = 2304` specifically. Stage 3B-1 drives `ValidSizeY = 2304`, and Stage 3A's reset on Record
+  press is still unexplained; a height-specific gate elsewhere remains unexcluded. Keep it on the
+  3B-1 question list as a lead, not as a patch target.
+
+#### [Proven-from-binary] What does transfer from the A6400 project, and what does not
+
+- **Nothing address-level transfers.** Different body, sensor and encoder: ILCE-6400 / IMX284 /
+  ZIMA versus ILCE-7M3 4.04 / IMX410 / IMOLA. Their `REGLIST_1` (`0x6454C484`), `SyncRCCalc`
+  (`0x6392F93E`) and 177-site Patch B v3 are specific to builds `dd8f8d0c` / `90d515cf`.
+- **The `(h << 16) | w` packing is confirmed independently.** They identify the encoder
+  write-unit descriptor `[unit+0x2C]` as `(height << 16) | width`, which is the same encoding our
+  geometry constants use: `0x08700f00` = `3840x2160`, `0x08700cc0` = `3264x2160`,
+  `0x08700d80` = `3456x2160`, `0x09000d80` = `3456x2304`.
+- `[Inferred]` **RTOS L1 cache coherency is a real mechanism for us, in two specific places.**
+  `/dev/mem` `O_SYNC` writes reach DRAM without cleaning or invalidating the RTOS Cortex-A5's L1
+  D-cache or I-cache. (1) **L1 I-cache on the cold `.bss` stub window** `0x64695d00..0x6469617f`:
+  on a cold boot those lines have never been fetched, so a stub executes cleanly — but re-arming
+  a *different* stub at the same address without a full power cycle could execute stale
+  instructions even after DRAM is rewritten. Cold boot / battery pull is therefore a
+  **correctness** requirement, not only DRAM hygiene. (2) **L1 D-cache on live tables**: arming in
+  4K Movie Standby is *not* equivalent to their LiveView-then-Movie (`0x03 -> 0x1F`) transition,
+  because VDF is already pumping DMM idx-4 continuously and it is hot in cache. This is why the
+  Stage 3B-2 out-of-mode rule (Stills/1080p -> patch -> 4K Movie) and the Wave 51/56 mode cycle
+  (4K -> 120p -> 4K to re-latch `rt_t14`) exist. Stale D-cache on `table[4]` (`st3vsy`) or
+  `table[9]` (`st3cch`) is a plausible contributor to the Stage 3A reset, and 3B-0 on a cold boot
+  with zero geometry writes tests it directly.
+- `[lead]` Their front-end work (sensor `Y_START`/`Y_SIZE`, CamPig/CamCore `in_h`, resizer
+  `v_step_q12`, and the `SyncRCCalc` 16:9 crop guard that a single `beq -> nop` defeats) is the
+  better roadmap **if and when** Wall B (past `6000x3376` / VTOTAL 3734) is revisited. It is
+  orthogonal to Wall A (`H = 2304`), which is what 3B-0/3B-1 are settling.
+
+### Wave 84 (2026-12-11): **Stage 3B-0 PASSED ON SILICON — Cause 4 is eliminated; the four hooks survive Record press, and the slot census splits exactly along `create_ch` (one-shot) vs `proc_vsync` (per-frame)**
+
+First camera run of `RouteFStage3B0.mod`. Two sessions:
+`camera_logs/20261211_194832` (arm + one clip, fetched before the OFF toggle) and
+`camera_logs/20261211_195300` (the complete ON -> capture -> OFF cycle, after re-reading the
+same armed session). Artifacts: `RouteFStage3B0.mod` **14,180 B**
+`748dcf068310142c882421960f0b80e0607e1491ec859eb61feffbce7c0b8494`; `Step3ADump.mod` **7,140 B**
+`0b5ffa2ee1f1040f8717274d26a788bc985284e36779ccc33f20ca5035d876cf`; `MLV2.TAR` **337,920 B**
+`fcbba12e7cf893aa8de57c1ab4bb0579fb9ef56a0dde5816d2ef866463fc171a`.
+
+#### [Proven-hardware] The hooks survive Record press — Stage 3A's reset was the geometry write, not the mechanism
+
+The full lifecycle logged clean, with **zero geometry writes**:
+
+```
+rfs3b0_precheck_zero=PASS (0x480 B)
+route_f_stage3b0_on=PASS geometry_writes=0
+rfs3b0_armed=7/7
+...
+off pointers restored before snapshots and blob clearing
+off snapshots fsync=PASS slots=4 latch=0x40
+route_f_stage3b0_off=PASS snapshots_preserved=1
+```
+
+All 7 `.data` pointers read `stock` before arming, published to the cold `.bss` stubs
+(`64695d01`, `64695e41`, `64695e4d`, `64695f01/29/51/79` — Thumb bit set on every one), and came
+back `restored-stock` on OFF; all 3 blobs `clear=PASS`. The live-DRAM `0x480`-byte zero gate over
+`0x64695d00..0x6469617f` **passed on first arm**, so the window really is quiescent on a cold
+boot. **No reset occurred.** Stage 3A reset the body on Record press and wiped RAM and every log;
+3B-0, differing only in that it writes no geometry, did not. **Cause 4 is eliminated** — the
+read-only trampoline mechanism, with `{r0-r4, r12, lr}` + APSR preservation and disjoint scratch,
+is sound on silicon.
+
+A secondary confirmation from the first session: the ON-sequence lines were still present in the
+**volatile** mirror `/tmp_bt/mods/route_f_stage3b0.log` *after* the clip was recorded. Had the
+body reset during Record, that file would have been cleared before anything else ran.
+
+#### [Proven-hardware] Slot firing census — the `st3cch` / `st3vsy` semantics are now measured, not inferred
+
+Each slot header is magic `0x13373b` with the slot index in the low byte; the counter is the
+`u32` at `+0x04`:
+
+| slot | VA | header | counter | reading |
+|---|---|---|---:|---|
+| `st3cch[6]` | `0x64696000` | `0x13373b00` | **1** | fired **once** — one-shot, per channel creation |
+| `st3cch[7]` | `0x64696050` | `0x13373b01` | 0 | never fired |
+| `st3vsy[6]` | `0x646960a0` | `0x13373b02` | 0 | never fired |
+| `st3vsy[7]` | `0x646960f0` | `0x13373b03` | **3432** (`0xd68`) | fired **per frame** — continuous vsync |
+
+The one-shot / per-frame split matches the `create_ch` and `proc_vsync` names that `REPLY39`
+carried only as `[Inferred]` from a READY/ACTIVE reading. **The firing pattern confirms the
+semantics independently of the table contents** — which matters, because Wave 83 established the
+table cells are three Thumb code pointers and can never label their own events. `3432` is a
+genuine count, not a saturation artifact: there is no cap constant in `route_f_stage3b0.c` (the
+counter logic lives in the hand-assembled `STAGE3B0_TRAMPS` blobs) and `3432` is not a round cap.
+
+**Consequence:** the live pair is **`st3cch[6]` + `st3vsy[7]`**. The 2-slot `st3cch[6,7]`-only
+bisect that `REPLY39 §5` reserved for an instant-reset outcome is **unnecessary** — slots
+`st3cch[7]` and `st3vsy[6]` are dead on the FF 4K24p Record path.
+
+#### [Proven-hardware] The live `create_ch` geometry word, captured in flight
+
+`st3cch[6]`'s first-hit latch captured a full record. At **`+0x38`**:
+
+```
+0x64696000  13373b00 00000001 643827cc 64374c70
+0x64696010  00000001 00000001 00000001 00000000
+0x64696020  64143104 ffffffff 646be400 00000000
+0x64696030  00000000 00000000 08700f00 03010100
+0x64696040  01000705 00000000 64134790 646be3e8
+```
+
+`+0x38` = **`0x08700f00`** = `(0x0870 << 16) | 0x0f00` = **`3840x2160`** — stock, in the
+`(h << 16) | w` packing (Wave 83). This is the word the Route-F chain ultimately has to change,
+now proven observable in flight at a known offset in a known slot.
+
+**CORRECTED — the whole record is `Q` and the active `elem`, not merely "pointer-shaped" words.**
+This entry first dismissed `+0x08`..`+0x4c` as pointer-shaped and listed `Q = M + 0xb8c0` and the
+active `elem` as *unobserved*. **They were captured all along, in this same slot**; the reviewer
+decoded the layout:
+
+| slot off | value | field |
+|---|---|---|
+| `+0x08` | `0x643827cc` | `r0` = `S_sm` |
+| `+0x0c` | `0x64374c70` | `M = *(u32*)r0` |
+| `+0x10` | `0x00000001` | write-once latched flag |
+| `+0x14` | `0x00000001` | `Q + 0x00` — `count` = 1 |
+| `+0x18` | `0x00000001` | `Q + 0x04` — `write_idx` = 1 |
+| `+0x1c` | `0x00000000` | `Q + 0x08` — `read_idx` = 0 |
+| `+0x20` | `0x64143104` | `Q + 0x0c` — `elems[0]`, the **active elem** |
+| `+0x24` | `0xffffffff` | `Q + 0x10` — `elems[1]`, empty |
+| `+0x28` | `0x646be400` | `elem + 0x00` — header/vptr |
+| `+0x2c` | `0x00000000` | `elem + 0x04` — `mode` = 0 (encode) |
+| `+0x30` | `0x00000000` | `elem + 0x08` — **DMM `Adr` = 0** |
+| `+0x34` | `0x00000000` | `elem + 0x0c` — **DMM `Size` = 0** |
+| `+0x38` | `0x08700f00` | `elem + 0x10` — W/H, stock `3840x2160` |
+| `+0x3c` | `0x03010100` | `elem + 0x14` |
+| `+0x40` | `0x01000705` | `elem + 0x18` |
+| `+0x48` | `0x64134790` | `elem + 0x20` — `r4_enc` |
+| `+0x4c` | `0x646be3e8` | `elem + 0x24` — sibling/vptr |
+
+`+0x14..+0x27` is a `0x14`-byte copy of the `Q` header; `+0x28..+0x4f` a `0x28`-byte copy of the
+pre-write `elem`. **The decode is self-validating:** `elem + 0x20` (`0x64134790`) `+ 0xe974` =
+**`0x64143104`**, exactly the elem pointer stored at `Q + 0x0c`. And `M = 0x64374c70` gives
+`Q = M + 0xb8c0 = 0x64380530`.
+
+**The load-bearing result: `elem + 0x08` (`Adr`) and `elem + 0x0c` (`Size`) are both `0x00000000`
+on live stock 4K24p.** `ImolaCreateCh` is therefore **not** handed a pre-sized DMM buffer from
+pool 665 in `elem + 0x0c`, so rewriting `elem + 0x10` alone **cannot** create a `Size`-field
+mismatch inside the elem. That closes the k11 Item-3 overrun worry and materially de-risks
+Stage 3B-1.
+
+`[Inferred]` **Logging defect to fix in 3B-1:** the OFF hex logger prints each individual byte as
+an 8-digit `%08x` word (`0x13373b00` emitted as `000000000000003b0000003700000013`), which is what
+obscured the `Q`/`elem` structure in the first place. Emit clean `u32` words, four per line, as
+`Step3ADump`'s `rawblk` lines already do.
+
+#### [Proven-hardware] Independently cross-checked, and DMM idx-4 is coherent
+
+`Step3ADump`'s read-only `/dev/mem` dump reproduces the slot bytes **identically** through a
+different code path — `rawblk st3b0 64696000 13373b00 00000001 643827cc 64374c70` and
+`08700f00` at `+0x38`. Two independent observers, same bytes.
+
+All three DMM idx-4 blocks are identical and stock:
+
+```
+rawblk dmm4a  63de8ed8 00000f00 00000870 00000f00 00000870
+rawblk dmm4a  63de8ee8 00000001 00000299 00000b40 00000870
+```
+
+`0xf00`/`0x870` = 3840/2160 twice (size and valid size), `0xb40` = 2880, `0x299` = **665** (the
+pool-665 reference). `dmm4b` (`0x63de8f80`) and `dmm4c` (`0x63de9028`) read the same.
+
+#### [Proven-hardware] The `P+0x7c` latch is `0x40` bytes, not `0x3c` — open question closed
+
+`off snapshots fsync=PASS slots=4 latch=0x40`. The dumped block spans
+`0x64696140..0x6469617f` and holds **three `0x14`-byte records** each tagged `0x71769658`, with
+pointer-shaped words into `0x646a----` (the same region as `vt_sfmc_timing` at `0x646a8650`), and
+a trailing `0x00000001` at `+0x3c`. This settles the `0x3c`-vs-`0x40` discrepancy between the
+reviewer's answer and `REPLY39`: **`0x40` is correct**, which is what makes the `st3b0` `0x180`
+span and the `0x480` window both end on `0x6469617f`.
+
+#### [Proven-hardware] The clip is stock on both writer paths — `C0248.MP4`
+
+```
+width=3840   coded_width=3840    sample_aspect_ratio=1:1
+height=2160  coded_height=2160   display_aspect_ratio=16:9
+profile=High level=51  r_frame_rate=24000/1001  nb_frames=132  duration=5.5055
+bit_rate=101020490   format bit_rate=103532728   size=71308167
+major_brand=XAVC  compatible_brands=XAVCmp42iso2
+```
+
+The MP4 track header and the H.264 SPS are written by **different** code paths, and both read
+3840 — corroborating `geometry_writes=0` from the other side. (Stage 2B's `C0247.MP4` is the
+contrast: `width=3264` **and** `coded_width=3264` when geometry *was* being driven.) Container is
+healthy: normal `pcm_s16be` audio and `rtmd` timecode tracks, no wrap, no black rows, no
+corruption. `ffprobe`'s edit-list / `timestamp 1001` warnings are standard for Sony XAVC-S.
+Note the clip ran **5.5 s**, not the 3 s the runbook specifies, and `creation_time`
+(`2026-12-12T01:58:50Z`) comes from the **camera's** clock and must not be used to order events
+against host log times; `C0248` following Stage 2B's `C0247` is the provenance evidence.
+
+#### Two defects this run exposed
+
+- **The log sink landed on internal flash.** `sink mount=/tmp source=/dev/nflasha10 fs=vfat
+  opts=rw,sync,dirsync,noatime,...`. `nflasha*` is internal NAND (`av-cam.bin` comes from
+  `nflasha3`, `libmpr.so` from `nflasha15`), so the k13b `removable_fs()` allowlist
+  (`vfat`/`exfat`/`msdos`) **cannot distinguish the SD card from vfat-formatted NAND**. The
+  type-only filter was the wrong design; a device-source exclusion (`/dev/nflasha*`) is required.
+  It cost nothing here because there was no reset and the `/tmp_bt` mirror was fetchable, but it
+  must be fixed before any run whose conclusion depends on reset survival. 1,778 B were written
+  to internal flash.
+- **CORRECTED — `s3a_timing` is NOT dead; the mid-run USB fetch tore down Movie state.** This
+  entry first recorded `s3a_timing` as a dead instrument needing re-basing. **That conclusion was
+  wrong**, and the reviewer identified the real cause. `s3a_timing_done hits=3 sig_pass=0 rerrs=0`
+  with all three hits `sig=FAIL` and zeroed `w`/`h`/`fps`/`f1f8`/`f200` — but the scan **found the
+  live object** at `phys=11769ce8` reading `ff=00000005`, exactly where prior `sig=PASS` runs found
+  it. Three independent anomalies in the same dump explain it:
+  1. **`s3a_vt1 va=646a8650 636b12e5 … 636b17ad` and `va=646a8680 636b199d`** — the three
+     `vt_sfmc_timing` pointers read **stock**, even though `Step3ADump` ran *before* the 3B-0 OFF
+     toggle and should have seen `64695d01` / `64695e41` / `64695e4d`.
+  2. **`rawblk pintab 64356e98..64356ec8` is all zeros** — the REC pin row
+     (`0x64356e94..0x64356ecf`) was wiped, while row 0 still holds `08700f00` at `0x64356e6c` and
+     the 4K EE row holds it at `0x64356f18`. Movie state specifically, not the whole block.
+  3. **`st3vsy[7]` froze at `0xd68`** — identical in both logs, i.e. the vsync hook stopped firing.
+  The sequence was: arm -> record (hooks fire, `st3cch[6]` latches) -> **intermediate USB fetch
+  (`camera_logs/20261211_194832`)** -> `Step3ADump` ON -> 3B-0 OFF. Entering/leaving USB service
+  mode evidently tore down Movie recording state and **restored the RTOS `.data` vtables**, while
+  leaving Linux `/tmp_bt` and the RTOS cold `.bss` (`0x64695d00..0x6469617f`) intact — which is why
+  the latched snapshot survived and stays trustworthy, while every *live* reading taken afterwards
+  is post-teardown. **Do not re-base the scan.** Run Stage 3B-1 in a single pass with **no
+  intermediate USB fetch before `Step3ADump` ON**, and confirm `s3a_timing` returns to `sig=PASS`.
+
+#### Next
+
+Stage 3B-1 (`ImolaCreateCh`-only, `H = 2304`, `ValidSize = 3456x2160`) now has both prerequisites:
+a hook mechanism proven on silicon, and the live `create_ch` geometry word observable at
+`st3cch[6]+0x38`. `[lead]` Wave 83's open question stands — a benign miss at `0x94d584` says
+nothing about whether some other site gates `H = 2304` specifically, and Stage 3A's reset is now
+attributable to write incoherence rather than to hooking, which sharpens but does not answer it.
+
+### Wave 85 (2026-12-12): Stage 3B-1b built offline — one `st3cch[6]` hook tests `ImolaCreateCh` at 3840x2304
+
+#### [Verified-offline] One pointer, one 0x180-byte cold window, no other firmware targets
+
+`RouteFStage3B1b.mod` publishes only `st3cch[6]` at VA `0x64717b58` / PA `0x04717b58`,
+stock `0x63d56f21` to Thumb target `0x64695f01`. Its 256-byte trampoline is at
+`0x64695f00..0x64695fff`; the scratch block is at `0x64696000..0x6469605f` and remains inside
+`Step3ADump`'s existing `st3b0` read range. ON refuses unless the entire `0x180`-byte window
+`0x64695f00..0x6469607f` is zero and the pointer is stock. It writes/verifies the trampoline,
+then scratch magic `0x13373b1b`, then publishes/verifies the one pointer. Error rollback restores
+the pointer and clears the whole cold window. OFF restores the pointer before logging six
+four-word scratch lines and clearing only the code bytes; all `0x60` scratch bytes are preserved.
+
+The queue trampoline matches only `elem + 0x10 == 0x08700f00` and changes it to
+`0x09000f00` (`3840x2304`). It leaves `elem + 0x08/+0x0c` untouched and records the pre-write
+element, queue header, pre/post W/H, rewrite count, and sentinel `0x1337d001`. No rodata,
+`libmpr.so`, `vt_sfmc_timing`, other `.data` pointer, DMM idx-4, or Slot-1 target is changed.
+The strict removable-SD mount filter accepts only `vfat`/`exfat`/`msdos`, `rw`, and `/dev/mmcblk*`
+or `/dev/sd*` sources, while rejecting internal flash and blocked system mountpoints. In Movie
+Standby, `NON-DURABLE` is the expected sink because the RTOS owns the SD card; the RAM mirror log
+is `/tmp_bt/mods/route_f_stage3b1b.log`, with `O_SYNC` and fsync after each line.
+
+#### [Verified-offline] Build, Unicorn, and bundle gates pass
+
+The pinned `av-cam.bin` is 18,449,784 B, SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; file offset `0x1151b58`
+contains stock pointer `0x63d56f21`. The builder also checked the three earlier staged module
+hashes, zero forbidden ELF relocations, empty `.bss`/`.data`, a maximum named lifecycle call path
+of 1,636 B, and the compiled-source Capstone contract: no FP/SIMD, exactly 32 B RTOS stack depth,
+tail target `0x63d56f21`, and rewrite target `0x09000f00`.
+
+The resulting zero-hook, zero-BSS module is 7,460 B,
+SHA-256 `d26ae24c633f8e5eb26aab2d747419aad034da9648eb35b52290e958d5d43d3e`. All 9/9 Unicorn
+groups pass, including the 1920x1080/non-encode/empty-queue/null-pointer guards, dirty final byte
+refusal at `0x6469607f`, mount filtering, exact ON/OFF order, idempotence, pointer restoration,
+scratch preservation, and full-window rollback on injected failures.
+
+The private bundle was rebuilt offline. `MLV2.TAR` is 358,400 B,
+SHA-256 `2fad21cad3dd7f4e01285c36e37fbfd570bf96fca8d43a7ae570cde974a3c579`; `libJit.so` is
+17,116 B, SHA-256 `da691b0d9b6787a189d55f08d860350bd8fa2c6ed0aed7a636d2e63d64cb8e05` (60-byte
+digest-only change). `verify_bundle(Path("."))` passes. The staged `Step3ADump.mod`,
+`RouteFStage3B0.mod`, and `RouteFStage3B1.mod` remain at their pinned sizes and hashes.
+
+#### [UNTESTED ON CAMERA] Wall A remains open
+
+No camera run was performed for 3B-1b. A clean 3840x2160 clip with
+`rewrite_count=1` and `post_wh=0x09000f00` will establish Wall A (`ImolaCreateCh H=2304` at full
+3840 width). A freeze at `STBY` lasting more than 10 seconds after Record isolates failure to
+`ImolaCreateCh(3840x2304)`; the next height bisect is 3840x2176. The single-pass sequence and
+recovery conditions are in `STAGE3B1B_OPERATOR_RUNBOOK.md`; no intermediate USB fetch belongs
+between arming and enabling `Step 3A Dump`.

@@ -25,3 +25,26 @@ vdispatch.json.tmp
 failed-*.patch
 codex-last-*.md
 rea_evidence/
+
+# Mod build outputs, toolchain venvs and caches — reproducible from source, and
+# open_gate_mod/.venv alone is ~484 MB (ziglang). Keep local.
+**/build/
+**/.venv/
+**/__pycache__/
+*.pyc
+*.o
+*.elf
+*.mod
+
+k1*.sh
+HANDOFF_*.md
+AUDIT_*.md
+codex-*.md
+NEON_ORCHESTRATOR_HANDOFF.md
+OPENGATE_*.md
+OVERLAP_AUDIT.md
+run-*.log
+codex-runs/
+handoffs/
+camera_logs/
+camera_proc/
