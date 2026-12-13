@@ -14,6 +14,7 @@ import, and are pinned in the runner. And they check the interlock is really in 
 """
 import os
 import hashlib
+import json
 import re
 import struct
 import subprocess
@@ -64,6 +65,22 @@ def table(sess, nm):
     return p.read_bytes() if p else None
 
 
+def manifest(sess):
+    p = PRIVATE / sess / "manifest.json"
+    return json.loads(p.read_text()) if p.is_file() else None
+
+
+def manifest_stall(sess):
+    m = manifest(sess)
+    if not m:
+        return False
+    status = m.get("status")
+    error = m.get("error")
+    return status == "stopped" or (
+        status != "completed" and isinstance(error, str) and bool(error.strip())
+    )
+
+
 def selftest():
     print("== the design constants, checked against the camera's own dumps ==")
     offs = {C8: define("VROW_C8_OFF"), C12: define("VROW_C12_OFF"), C13: define("VROW_C13_OFF")}
@@ -79,22 +96,49 @@ def selftest():
          (define("SGC1_VA"), define("SGC1_H_OFF"), define("SGC1_V_OFF"))
          == (0x64326DC4, 0x38, 0x3C))
 
-    # Level 46 has since been RUN, so the newest sessions hold 3620 and not the stock values it
-    # demands. The durable claim is about the sessions taken before the write: reading "every
-    # session" literally made these gates fail on a correct camera.
-    sess = [d.name for d in sorted(PRIVATE.glob("M3K2_*_dump"))
-            if (d / "mem_rt_t18_0x641fece8.bin").exists()]
+    # Count every dump session. Truncated sessions stay in the partition, but only as
+    # explicitly named skips whose manifest records a non-completed transport result.
+    sess = [d.name for d in sorted(PRIVATE.glob("M3K2_*_dump"))]
     stock, written = [], []
+    skipped, completed_missing = [], []
     for s in sess:
-        c18 = cells(table(s, "rt_t18"), LIVE_ROW)
-        c40 = cells(table(s, "rt_t40"), LIVE_ROW)
+        t18, t40 = table(s, "rt_t18"), table(s, "rt_t40")
+        missing = [name for name, buf in (("rt_t18", t18), ("rt_t40", t40))
+                   if buf is None]
+        if missing:
+            m = manifest(s) or {}
+            if m.get("status") == "completed":
+                completed_missing.append(s)
+            skipped.append((s, missing, m.get("status"), m.get("error", "")))
+            continue
+        c18 = cells(t18, LIVE_ROW)
+        c40 = cells(t40, LIVE_ROW)
         trip = (STOCK_V - 1, STOCK_V, STOCK_V)
         both = ((c18[C8], c18[C12], c18[C13]), (c40[C8], c40[C12], c40[C13]))
         (stock if both == (trip, trip) else written).append(s)
+    skip_details = "; ".join(
+        f"{name} status={status} missing={','.join(missing)} error={error}"
+        for name, missing, status, error in skipped
+    ) or "none"
+    gate("every skipped session is named and manifest-verified as non-completed",
+         all(manifest_stall(name) for name, _missing, _status, _error in skipped),
+         skip_details)
+    gate("a completed session never lacks rt_t18 or rt_t40",
+         not completed_missing, " ".join(completed_missing) or "none")
+    partial_ref = "M3K2_20261208T225544Z_dump"
+    partial_t18 = table(partial_ref, "rt_t18")
+    partial_c18 = cells(partial_t18, LIVE_ROW) if partial_t18 is not None else []
+    gate("225544Z's intact rt_t18 prefix is stock at row 25 despite missing rt_t40",
+         partial_t18 is not None and
+         (partial_c18[C8], partial_c18[C12], partial_c18[C13])
+         == (STOCK_V - 1, STOCK_V, STOCK_V),
+         str((partial_c18[C8], partial_c18[C12], partial_c18[C13]))
+         if partial_c18 else "rt_t18 missing")
     gate("in every session before the write, both tables read exactly what level 46 demands",
-         len(stock) >= 3 and len(stock) + len(written) == len(sess),
+         len(stock) >= 3 and len(stock) + len(written) + len(skipped) == len(sess),
          f"{len(stock)} stock, {len(written)} written: "
-         + " ".join(w[14:21] for w in written))
+         + " ".join(w[14:21] for w in written)
+         + f"; {len(skipped)} skipped of {len(sess)} sessions")
     # Of the sessions where rt_t18 is stock, one -- the Wave 51 session -- has the hardware at
     # 3620 because rt_t14 was written instead. So the claim holds only where rt_t14 is ALSO
     # stock; see wave48's two dissociation gates.

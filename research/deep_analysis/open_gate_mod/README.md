@@ -1,51 +1,56 @@
-# OpenGateProbe.mod — the Option-1 open-gate silicon probe (SMOD v2)
+# OpenGateProbe.mod — Run 1 (12 Stage-A + 4 libmpr words)
 
-Draft MLV2 RAM-mod implementing the Reply-16 §5 probe. Built on the Pro422Bitrate.mod
-pattern (`~/Downloads/a7iii-mods-private-main/.../src/pro_422_bitrate/`). See FINDINGS.md
-Waves 72/73 and OPENGATE_HANDOFF_REPLY15/16 for the derivation.
+> **PIPELINE (binding, carried forward):** Claude does the thinking; Codex does the doing. Experiment design, evidence judgement, and verification stay with Claude. Disassembly, decompilation, helper C, builds, and hash pinning are Codex's work. The operator runs the camera.
 
-## What it does (ON)
-Flips XAVC-S `FileFormat` 5→6 (→ `stream_type` 5 → av-cam Branch 1, table-driven geometry)
-and makes the st=5 4K rows record **3264×2160** so the result is visibly non-stock while
-staying 4:2:0/8-bit MP4. OFF restores exact 4.04 stock.
+## Run-1 patch set
 
-- **Stage A** — 18 av-cam `.rodata` words via `/dev/mem` (PA = VA − 0x60000000), identical
-  mechanism to Pro422: 6× create_ch `+0x18` (3840→3264), 6× config `+0x20` + 6× config
-  `+0x60` aligned to the matched st=4 values (so a reject means "st=5 unmuxable", not "MXF
-  GOP param"). Full LIRO/G+0x3c/stock-verify/read-back/rollback.
-- **Stage B** — 1 libmpr.so `.text` word `0x85d630` `0x3b1b600b→0x3b1a600b` (the 5→6 flip).
-  **In-process only in v1**: patches libmpr via `mprotect`+`__ARM_NR_cacheflush` *iff this
-  process maps libmpr.so*; otherwise writes nothing and logs the owning PID.
+[Proven-from-firmware] `av-cam.bin` contains the 12 stock alignment words below, and `libmpr.so` (12,516,292 bytes) contains the four stock words below; `test_open_gate_probe_unicorn.py` checks each against the extracted files. Evidence: the named binaries and that test's stock-match gate.
 
-## Expected outcome (record FF 4K24p XAVC-S after ON)
-- clean/sheared **3264×2160 MP4** → Branch 1 live + st=5 muxes → proceed to full Tier-1A.
-- broken / MXF / timing reject → Option 1 out → pivot to Option 2 (Route F).
+[Proven-from-firmware] Run 1 leaves the six `create_ch` row 37–42 words at stock `0x08700f00` (`3840x2160`) and expects the Stage-A readback `patched=12/18 stock=6`. Evidence: `RUN1_OPERATOR_RUNBOOK.md` §6 and the `create_ch` table in `FINDINGS.md` Wave 77.
 
-## Status
-- All 18 av-cam stock bytes + the libmpr word **re-verified against av-cam.bin / libmpr.so**
-  this session.
-- Build toolchain present locally (`~/bionz-x-research/tools/...`); **`ziglang` not installed**
-  — `pip install ziglang pyelftools` into a venv, then
-  `python3 -I build_open_gate_probe.py --python <venv>/bin/python`.
+[Inferred] Stage A writes only the 12 `config_start_param_avc` alignment words; the target values are the Run-1 choices and are not stock firmware values. Evidence: `open_gate_probe.c` `BLK[]`, the Run-1 brief, and Unicorn cases 2–3.
 
-## Build + selftest status
-- Builds clean: `build/OpenGateProbe.mod` (2524 B, 0 hooks, 0 relocs).
-- **Selftest PASSES 12/12** (`test_open_gate_probe_unicorn.py`, Unicorn vs real 4.04
-  av-cam.bin + libmpr.so): stock-match, exact 18-word write-set, idempotent ON/OFF,
-  byte-identical OFF restore, every refusal (G+0x3c/LIRO/unexpected/open-err), partial-write
-  rollback, Stage-B in-process patch + idempotency + unexpected-refuse + not-mapped sentinel.
+| VA | Stock bytes (LE) | Target bytes (LE) | Run-1 role |
+|---|---|---|---|
+| `0x63e34ee8` | `50 46 00 08` | `1e 00 00 08` | row 37 `+0x20` |
+| `0x63e34f4c` | `50 46 00 08` | `1e 00 00 08` | row 38 `+0x20` |
+| `0x63e34fb0` | `40 38 00 08` | `18 00 00 08` | row 39 `+0x20` |
+| `0x63e35014` | `40 38 00 08` | `18 00 00 08` | row 40 `+0x20` |
+| `0x63e35078` | `40 38 00 08` | `18 00 00 08` | row 41 `+0x20` |
+| `0x63e350dc` | `40 38 00 08` | `18 00 00 08` | row 42 `+0x20` |
+| `0x63e34f28` | `08 00 00 00` | `00 00 00 00` | row 37 `+0x60` |
+| `0x63e34f8c` | `08 00 00 00` | `00 00 00 00` | row 38 `+0x60` |
+| `0x63e34ff0` | `08 00 00 00` | `00 00 00 00` | row 39 `+0x60` |
+| `0x63e35054` | `08 00 00 00` | `00 00 00 00` | row 40 `+0x60` |
+| `0x63e350b8` | `08 00 00 00` | `00 00 00 00` | row 41 `+0x60` |
+| `0x63e3511c` | `08 00 00 00` | `00 00 00 00` | row 42 `+0x60` |
 
-## GATES remaining before this touches a camera
-1. **[DONE] Selftest** — 12/12 above; Stage B logic (maps parse, idempotency, refusal,
-   sentinel) is now exercised.
-2. **/proc topology (camera-only)** — confirm which PID maps `libmpr.so` and whether the mod
-   runs in that process. If not, Stage B logs `libmpr_not_in_self <pid>` and defers (sentinel
-   +1); v2 then adds a ptrace path for that PID. This is the one thing emulation cannot settle.
-3. **Review Stage B** (codex) — the `mprotect`/cacheflush path against the live loader once
-   topology is known (the emulator stubs those syscalls).
+[Proven-from-firmware] The stock bytes at the four `libmpr.so` file offsets match the extracted library. Evidence: `RUN1_OPERATOR_RUNBOOK.md` §0 and the stock-match gate in `test_open_gate_probe_unicorn.py`.
 
-## Log (via MLV2 `--fetch-logs`, `/tmp_bt/mods/open_gate_probe.log`)
-`og_pre_on <mask>` (blocks already patched) · `og_avcam_on <n>` (av-cam words written) ·
-`og_libmpr_on <vaddr>` (libmpr patched in-process) **or** `libmpr_not_in_self <pid>`
-(deferred). Refusals: `liro_bad`, `g3c_nonzero`, `unexpected_blk <va>`, `write_fail_rb <i>`,
-`libmpr_unexpected`/`_mprotect_err`/`_readback_fail`.
+[Inferred] Stage B changes those four words to the Run-1 target bytes. The three `MovieEncoderIf` builder sites are identified in `FINDINGS.md` Wave 77; the fourth site is specified in the Run-1 brief. Evidence: those source records and `open_gate_probe.c` `LIBMPR[]`.
+
+| File offset | Stock word | Stock bytes (LE) | Target word | Target bytes (LE) |
+|---|---:|---|---:|---|
+| `0x35ea60` | `0xf107465b` | `5b 46 07 f1` | `0xf1072306` | `06 23 07 f1` |
+| `0x35e64c` | `0x465b9304` | `04 93 5b 46` | `0x23069304` | `04 93 06 23` |
+| `0x35e328` | `0x465b9304` | `04 93 5b 46` | `0x23069304` | `04 93 06 23` |
+| `0x85d630` | `0x3b1b600b` | `0b 60 1b 3b` | `0x3b1a600b` | `0b 60 1a 3b` |
+
+## Behavior and guards
+
+- [Inferred] Stage A verifies the LIRO header at `0x035c6000`, reads `G+0x3c` (`0x6433ccac`), refuses ON unless it is zero, checks all 12 words before writing, reads back each write, and rolls back on write/readback or post-write guard failure. Evidence: `open_gate_probe.c` and Unicorn cases 2, 6–10, 17–18.
+- [Inferred] Stage A never writes `G+0x3c` or `0x635d6106`, `0x63957d66`, or `0x63957fe2`; the Unicorn syscall harness rejects writes to those physical addresses. Evidence: `open_gate_probe.c` and `FORBIDDEN_PA` in `test_open_gate_probe_unicorn.py`.
+- [Inferred] The maps parser resolves every site with `vaddr = start + (off - pgoff)` from an `r-x` `libmpr.so` mapping and checks that the four bytes fit inside that mapping. An absent library returns `1` after Stage A without a Stage-B write; a malformed/incomplete mapping returns `-9`. Evidence: `find_libmpr_self()` and Unicorn cases 11–12, including split mappings with nonzero `pgoff`.
+- [Inferred] Stage B prechecks all four words before the first `mprotect`; an unexpected word logs `libmpr_unexpected <vaddr>` and refuses with `-9`. Each changed word gets an RWX page, a four-byte write, `__ARM_NR_cacheflush`, RX restoration, and readback; a later failure attempts to restore changed words with the same cache-coherency sequence. Evidence: `libmpr_apply()` / `libmpr_restore()` and Unicorn cases 13–16.
+- [Inferred] `og_pre_on` uses `00000fff` when all 12 Stage-A words are already targeted; `og_avcam_on` / `og_avcam_off` report the number written, and `og_libmpr_on` / `og_libmpr_off` report the Stage-B changed-site mask. Evidence: `log_line()` calls in `open_gate_probe.c` and Unicorn cases 2–5.
+- [Inferred] The four Stage-B `[off, off+4)` ranges do not overlap `LibmprTrace.mod`'s four 8-byte detours. Evidence: `assert_nonoverlap()` in `test_open_gate_probe_unicorn.py` and the detour table from the Run-1 brief.
+
+## Build and verification
+
+- [Inferred] `build/OpenGateProbe.mod` is **3,620 bytes**, has **0 hooks**, uses **0 BSS**, and has SHA-256 `48400c4489215252fd432e155bbe516de057d5251bba9996d7141b0b64f14cb3`. The object and linked ELF have zero forbidden relocations and empty `.bss`/`.data`. Evidence: `build_open_gate_probe.py` checks and the successful build output.
+- [Inferred] `test_open_gate_probe_unicorn.py` passes **19/19** cases against the extracted 4.04 binaries, including ON/OFF, idempotency, create_ch preservation, refusals, Stage-A and Stage-B rollback, split maps, and detour non-overlap. Evidence: the test output from the current build.
+
+## Limits
+
+- [Inferred] Unicorn uses a synthetic `/proc/self/maps` file and stubs syscalls; it cannot establish the camera process's live libmpr mapping, live `mprotect`/cacheflush behavior, or the resulting recording. Evidence: `run_life()` in `test_open_gate_probe_unicorn.py`.
+- [Inferred] No camera run has verified the Run-1 output; the final readout and media result remain open for the operator. Evidence: the test suite is offline and this build has no camera result.

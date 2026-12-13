@@ -61,6 +61,16 @@ BLOCKS = [
     (0x63E3511C, 0x00000008, 0x00000000),
 ]
 
+RAWBLK = [
+    ("desc", 0x0433A2EC, 0x100),
+    ("latch", 0x04688B20, 0x010),
+    ("pintab", 0x04356E58, 0x120),
+    ("st3b0", 0x04696000, 0x180),
+    ("dmm4a", 0x03DE8ED8, 0x020),
+    ("dmm4b", 0x03DE8F80, 0x020),
+    ("dmm4c", 0x03DE9028, 0x020),
+]
+
 
 def load_mod(path):
     raw = path.read_bytes()
@@ -84,6 +94,16 @@ def expected_vtable_lines(tag, pa, size, firmware_window):
         words = struct.unpack_from("<4I", firmware_window, pa - FW_BASE + offset)
         va = pa + PHYS_DELTA + offset
         out.append(f"{tag} va={va:08x} " + " ".join(f"{value:08x}" for value in words))
+    return out
+
+
+def expected_rawblk_lines(firmware_window):
+    out = []
+    for tag, pa, size in RAWBLK:
+        for offset in range(0, size, 16):
+            words = struct.unpack_from("<4I", firmware_window, pa - FW_BASE + offset)
+            va = pa + PHYS_DELTA + offset
+            out.append(f"rawblk {tag:<6} {va:08x} " + " ".join(f"{value:08x}" for value in words))
     return out
 
 
@@ -166,7 +186,7 @@ def configured_scan_memory():
     return data, good, poison
 
 
-def run_life(code, entry_offset, on_arg, firmware_window, scan_memory):
+def run_life(code, entry_offset, on_arg, firmware_window, scan_memory, *, fail_pas=None):
     uc = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     uc.mem_map(MOD_BASE, 0x10000)
     uc.mem_write(MOD_BASE, code)
@@ -193,6 +213,8 @@ def run_life(code, entry_offset, on_arg, firmware_window, scan_memory):
             address += 1
 
     def phys_read(pa, count):
+        if fail_pas and any(pa <= bad < pa + count for bad in fail_pas):
+            return None
         if SCAN_BASE <= pa and pa + count <= SCAN_END:
             offset = pa - SCAN_BASE
             return bytes(scan_memory[offset:offset + count])
@@ -250,10 +272,10 @@ def run_life(code, entry_offset, on_arg, firmware_window, scan_memory):
             pread_sizes[r2] = pread_sizes.get(r2, 0) + 1
             if r2 == 512 and SCAN_BASE <= r4 < SCAN_END:
                 scan_chunk_reads += 1
-            try:
-                payload = phys_read(r4, r2)
-            except AssertionError:
-                raise
+            payload = phys_read(r4, r2)
+            if payload is None:
+                machine.reg_write(UC_ARM_REG_R0, (-5) & 0xFFFFFFFF)
+                return
             assert len(payload) == r2
             machine.mem_write(r1, payload)
             machine.reg_write(UC_ARM_REG_R0, r2)
@@ -326,6 +348,27 @@ def main():
     assert_line(case1, "s3a_stagea patched=0/18 stock=18 other=0 rerr=0")
     assert [line for line in case1["lines"] if line.startswith("s3a_vt1 ")] == vt1_lines
     assert [line for line in case1["lines"] if line.startswith("s3a_vt2 ")] == vt2_lines
+    rawblk_lines = expected_rawblk_lines(firmware_window)
+    assert len(rawblk_lines) == 65
+    observed_rawblk = [line for line in case1["lines"] if line.startswith("rawblk ")]
+    assert observed_rawblk == rawblk_lines, f"rawblk lines differ: {len(observed_rawblk)} vs {len(rawblk_lines)}"
+    st3b0_lines = [line for line in observed_rawblk if line.startswith("rawblk st3b0 ")]
+    assert len(st3b0_lines) == 24
+    assert st3b0_lines[0].split()[2] == "64696000"
+    assert st3b0_lines[-1].split()[2] == "64696170"
+    for tag, start_va, end_va in (
+        ("dmm4a", "63de8ed8", "63de8ee8"),
+        ("dmm4b", "63de8f80", "63de8f90"),
+        ("dmm4c", "63de9028", "63de9038"),
+    ):
+        tag_lines = [line for line in observed_rawblk if line.startswith(f"rawblk {tag} ")]
+        assert len(tag_lines) == 2
+        assert tag_lines[0].split()[2] == start_va
+        assert tag_lines[-1].split()[2] == end_va
+    assert not any(line.startswith("rawblk st3scr ") for line in observed_rawblk)
+    assert not any(line.startswith("rawblk canary ") for line in observed_rawblk)
+    assert not any(line.startswith(("rawblk st3tbl ", "rawblk st3cch ", "rawblk st3vsy "))
+                   for line in observed_rawblk)
     observed_runs = [line for line in case1["lines"] if line.startswith("s3a_bss_zero pa=")]
     assert observed_runs == bss_lines, f"BSS zero runs differ: {observed_runs} != {bss_lines}"
     assert_line(case1, bss_best)
@@ -358,6 +401,27 @@ def main():
     assert_line(case2_partial, "s3a_blk_diff idx=15 va=63e35054 val=00000008 state=stock")
     assert_line(case2_partial, "s3a_stagea patched=16/18 stock=2 other=0 rerr=0")
     print("[PASS] 2b. Two Stage-A stock reverts are reported, with 16/18 patched")
+
+    run1_stagea = patch_stagea(firmware_window, {0, 1, 2, 3, 4, 5})
+    case2_run1 = run_life(code, entry, 1, run1_stagea, bytearray(SCAN_SIZE))
+    assert case2_run1["result"] == 0
+    assert_line(case2_run1, "s3a_stagea patched=12/18 stock=6 other=0 rerr=0")
+    assert sum(1 for line in case2_run1["lines"] if line.startswith("s3a_blk_diff ")) == 6
+    print("[PASS] 2c. Run-1 Stage-A (12/18 patched, 6 create_ch stock) is recognized")
+
+    case2_err = run_life(code, entry, 1, firmware_window, bytearray(SCAN_SIZE),
+                         fail_pas={0x04688B20})
+    assert case2_err["result"] == 0
+    assert_line(case2_err, "rawblk latch 64688b20 ERR")
+    err_rawblk = [line for line in case2_err["lines"] if line.startswith("rawblk ")]
+    assert len(err_rawblk) == 65
+    successful_rawblk = [line for line in err_rawblk if " ERR" not in line]
+    assert len(successful_rawblk) == 64
+    assert successful_rawblk == [
+        line for line in rawblk_lines if not line.startswith("rawblk latch ")
+    ]
+    assert_line(case2_err, "s3a_done")
+    print("[PASS] 2d. rawblk read failure emits ERR and continues dump (65 total, 64 successful)")
 
     # Case 3: LIRO mismatch must refuse before any later checks.
     bad_header = bytearray(firmware_window)

@@ -35,3 +35,17 @@ rea_evidence/
 *.o
 *.elf
 *.mod
+
+k1*.sh
+HANDOFF_*.md
+AUDIT_*.md
+codex-*.md
+NEON_ORCHESTRATOR_HANDOFF.md
+OPENGATE_*.md
+OVERLAP_AUDIT.md
+run-*.log
+codex-runs/
+handoffs/
+camera_logs/
+camera_proc/
+

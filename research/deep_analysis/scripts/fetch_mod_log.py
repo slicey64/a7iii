@@ -21,11 +21,20 @@ import traceback
 DEFAULT_REPO = Path("/home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main")
 DEFAULT_OUT = Path("/home/brennan/a7iii-deep-analysis/research/deep_analysis/camera_logs")
 DEFAULT_PATHS = (
+    "/tmp_bt/mods/route_f_stage2.log",
+    "/tmp_bt/mods/route_f_stage2a.log",
+    "/tmp_bt/mods/route_f_stage2b.log",
+    "/tmp_bt/mods/route_f_stage3a.log",
+    "/tmp_bt/mods/route_f_stage3b0.log",
+    "/tmp_bt/mods/route_f_stage3b1.log",
+    "/tmp_bt/mods/route_f_stage3b1b.log",
+    "/tmp_bt/mods/route_f_canary.log",
     "/tmp_bt/mods/libmpr_trace.log",
     "/tmp_bt/mods/step3a_dump.log",
     "/tmp_bt/mods/libmpr_enum.log",
     "/tmp_bt/mods/open_gate_probe.log",
     "/tmp_bt/mods/mod_loader.log",
+    "/tmp_bt/vcd_patch_2304.log",
 )
 
 

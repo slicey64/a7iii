@@ -8070,3 +8070,297 @@ each query.)
   `0x23069304`; `0x85d630` `0x3b1b600b` -> `0x3b1a600b` (one byte at `0x85d632`:
   `subs r3,#0x1b` -> `subs r3,#0x1a`, i.e. `0x20-0x1b=5` -> `0x20-0x1a=6`; the Wave-76 dead path,
   kept armed as a control).
+
+### Wave 83 (2026-12-11): **the `libmpr.so` resolution table at `0x94d584` is NOT a width allowlist and NOT on the XAVC-S path — a single xref, a benign miss, and `C0247.MP4` already disproved the blocker reading**
+
+Raised after reading the A6400 sibling project `AlphaPrism-dev/prism-research`
+(`docs/avcam-map/og-*.md`), whose `og-mpr-dim-source-spec.md` reports that on **ILCE-6400 2.00**
+`libmpr.so`, `mp4FileLib_Rec::CreateNewMovieResource` (`+0x7C9AD8`) and
+`AddAVCSeqParamSet` (`+0x7CB288`) switch container width against
+`{480, 640, 800, 1280, 1440, 1920, 3840}` and return `0xB0810001` for anything else. A table
+holding exactly those seven widths does exist in our A7 III 4.04 `libmpr.so`. **It is not the
+same mechanism, and it gates nothing we do.** Recorded here because the coincidence is strong
+enough that the next reader will re-raise it as a Stage 3B-1 blocker otherwise.
+
+#### [Proven-from-binary] One xref in the whole binary, and the structure is three u32s — not u16 width pairs
+
+- The table is at **file offset / VA `0x94d584`** (`.rodata` has `sh_addr == sh_offset == 0x932620`
+  in this `.so`, so the two coincide). **Exactly one** word anywhere in the 12,516,292-byte image
+  points into its body (`0x94d584..0x94d5cb`): the literal-pool slot at **`0x27a200`**.
+- That slot is loaded by **`ldr r1, [pc, #0x48]` at `0x27a1b6`**, inside the function entered at
+  **`0x27a1a8`** (`push {r4,r5,r6,r7,lr}; sub sp,#0x5c; add r7,sp,#0`). The function `memcpy`s
+  (`blx 0x18b87c`) **`0x54` = 84 B = 7 rows x 12 B** of the table onto its own stack frame.
+- **Each row is three `u32`s, and `word0` is a packed `(w << 16) | h`** — the earlier reading of
+  the bytes as `(u16 h, u16 w, u32, u32)` pairs was wrong and is retracted:
+
+| offset | `word0` | decoded | `word1` | `word2` |
+|---|---|---|---:|---:|
+| `0x0094d584` | `0x05a00438` | `1440x1080` | 0 | 1 |
+| `0x0094d590` | `0x050002d0` | `1280x720` | 2 | 1 |
+| `0x0094d59c` | `0x028001e0` | `640x480` | 2 | 0 |
+| `0x0094d5a8` | `0x07800438` | `1920x1080` | 2 | 1 |
+| `0x0094d5b4` | `0x032001e0` | `800x480` | 2 | 3 |
+| `0x0094d5c0` | `0x0f000870` | `3840x2160` | 2 | 1 |
+| `0x0094d5cc` | `0x00000000` | — | 5 | 5 |
+
+  Row 7 is the **zero terminator**: the walk at `0x27a1c4`/`0x27a1c6`
+  (`ldr r1,[r0,r3]; cbnz r1`) exits on `word0 == 0`.
+
+#### [Proven-from-binary] It is an attribute lookup whose miss path is benign — there is no `0xB0810001`
+
+- Matching is **two-key**: `cmp r5, r1` at `0x27a1cc` tests arg1 against `word0`, then
+  `ldr r0,[r4]; ldr r1,[r1,#4]; cmp r0, r1` at `0x27a1d2..0x27a1d6` tests `*arg2` against `word1`.
+- On a hit (`0x27a1da..0x27a1e8`): `movs r3,#0xc` (the 12-byte stride),
+  `mla r2, r3, r2, r1`, `ldr r3,[r2,#-0x4c]` — i.e. `word2` of the matched row — then
+  `str r3,[r4]`, writing it back through arg2.
+- On a miss the loop simply terminates and `strb r1,[r6]` (`0x27a1c8`) stores **zero** to the
+  arg3 found-byte. **No error constant is produced and no error branch exists.** The
+  `0xB0810001` family does occur 229 times elsewhere in this image, but **not** on this
+  function's paths.
+- The `640x480` / `800x480` / `1440x1080` membership marks this as **legacy SD/VGA-era container
+  metadata**, not an XAVC-S gate.
+
+#### [Proven-hardware] `C0247.MP4` already falsified the blocker reading
+
+Stage 2B (`20261210_205052`, Wave-level record in `REPLY32`) recorded **`C0247.MP4` at
+`3264x2160`** — `width=3264` in the MP4 track **and** `coded_width=3264` in the H.264 SPS,
+`display_aspect_ratio=68:45`, 108 frames, 23.976 fps, 98.7 Mbps, High@L5.1 — on stock `st=4`,
+with `0x94d584` **unpatched**. `3264x2160` is absent from the table above. A real clip therefore
+already proves the table does not gate active-size on the XAVC-S recording path. Our width comes
+from the code site `0x85d7d4..db` (`0x85d7d2`: `mov.w r3,#0xf00` = 3840; `0x85d7d8`:
+`mov.w r3,#0x870` = 2160), not from this lookup.
+
+#### Consequence for Stage 3B-1, and the one thing still open
+
+- **Do not add a `0x94d584` patch to Stage 3B-1.** It is dead on our path and a miss is harmless.
+- `[lead]` A benign miss **here** says nothing about whether some *other* site checks
+  `H = 2304` specifically. Stage 3B-1 drives `ValidSizeY = 2304`, and Stage 3A's reset on Record
+  press is still unexplained; a height-specific gate elsewhere remains unexcluded. Keep it on the
+  3B-1 question list as a lead, not as a patch target.
+
+#### [Proven-from-binary] What does transfer from the A6400 project, and what does not
+
+- **Nothing address-level transfers.** Different body, sensor and encoder: ILCE-6400 / IMX284 /
+  ZIMA versus ILCE-7M3 4.04 / IMX410 / IMOLA. Their `REGLIST_1` (`0x6454C484`), `SyncRCCalc`
+  (`0x6392F93E`) and 177-site Patch B v3 are specific to builds `dd8f8d0c` / `90d515cf`.
+- **The `(h << 16) | w` packing is confirmed independently.** They identify the encoder
+  write-unit descriptor `[unit+0x2C]` as `(height << 16) | width`, which is the same encoding our
+  geometry constants use: `0x08700f00` = `3840x2160`, `0x08700cc0` = `3264x2160`,
+  `0x08700d80` = `3456x2160`, `0x09000d80` = `3456x2304`.
+- `[Inferred]` **RTOS L1 cache coherency is a real mechanism for us, in two specific places.**
+  `/dev/mem` `O_SYNC` writes reach DRAM without cleaning or invalidating the RTOS Cortex-A5's L1
+  D-cache or I-cache. (1) **L1 I-cache on the cold `.bss` stub window** `0x64695d00..0x6469617f`:
+  on a cold boot those lines have never been fetched, so a stub executes cleanly — but re-arming
+  a *different* stub at the same address without a full power cycle could execute stale
+  instructions even after DRAM is rewritten. Cold boot / battery pull is therefore a
+  **correctness** requirement, not only DRAM hygiene. (2) **L1 D-cache on live tables**: arming in
+  4K Movie Standby is *not* equivalent to their LiveView-then-Movie (`0x03 -> 0x1F`) transition,
+  because VDF is already pumping DMM idx-4 continuously and it is hot in cache. This is why the
+  Stage 3B-2 out-of-mode rule (Stills/1080p -> patch -> 4K Movie) and the Wave 51/56 mode cycle
+  (4K -> 120p -> 4K to re-latch `rt_t14`) exist. Stale D-cache on `table[4]` (`st3vsy`) or
+  `table[9]` (`st3cch`) is a plausible contributor to the Stage 3A reset, and 3B-0 on a cold boot
+  with zero geometry writes tests it directly.
+- `[lead]` Their front-end work (sensor `Y_START`/`Y_SIZE`, CamPig/CamCore `in_h`, resizer
+  `v_step_q12`, and the `SyncRCCalc` 16:9 crop guard that a single `beq -> nop` defeats) is the
+  better roadmap **if and when** Wall B (past `6000x3376` / VTOTAL 3734) is revisited. It is
+  orthogonal to Wall A (`H = 2304`), which is what 3B-0/3B-1 are settling.
+
+### Wave 84 (2026-12-11): **Stage 3B-0 PASSED ON SILICON — Cause 4 is eliminated; the four hooks survive Record press, and the slot census splits exactly along `create_ch` (one-shot) vs `proc_vsync` (per-frame)**
+
+First camera run of `RouteFStage3B0.mod`. Two sessions:
+`camera_logs/20261211_194832` (arm + one clip, fetched before the OFF toggle) and
+`camera_logs/20261211_195300` (the complete ON -> capture -> OFF cycle, after re-reading the
+same armed session). Artifacts: `RouteFStage3B0.mod` **14,180 B**
+`748dcf068310142c882421960f0b80e0607e1491ec859eb61feffbce7c0b8494`; `Step3ADump.mod` **7,140 B**
+`0b5ffa2ee1f1040f8717274d26a788bc985284e36779ccc33f20ca5035d876cf`; `MLV2.TAR` **337,920 B**
+`fcbba12e7cf893aa8de57c1ab4bb0579fb9ef56a0dde5816d2ef866463fc171a`.
+
+#### [Proven-hardware] The hooks survive Record press — Stage 3A's reset was the geometry write, not the mechanism
+
+The full lifecycle logged clean, with **zero geometry writes**:
+
+```
+rfs3b0_precheck_zero=PASS (0x480 B)
+route_f_stage3b0_on=PASS geometry_writes=0
+rfs3b0_armed=7/7
+...
+off pointers restored before snapshots and blob clearing
+off snapshots fsync=PASS slots=4 latch=0x40
+route_f_stage3b0_off=PASS snapshots_preserved=1
+```
+
+All 7 `.data` pointers read `stock` before arming, published to the cold `.bss` stubs
+(`64695d01`, `64695e41`, `64695e4d`, `64695f01/29/51/79` — Thumb bit set on every one), and came
+back `restored-stock` on OFF; all 3 blobs `clear=PASS`. The live-DRAM `0x480`-byte zero gate over
+`0x64695d00..0x6469617f` **passed on first arm**, so the window really is quiescent on a cold
+boot. **No reset occurred.** Stage 3A reset the body on Record press and wiped RAM and every log;
+3B-0, differing only in that it writes no geometry, did not. **Cause 4 is eliminated** — the
+read-only trampoline mechanism, with `{r0-r4, r12, lr}` + APSR preservation and disjoint scratch,
+is sound on silicon.
+
+A secondary confirmation from the first session: the ON-sequence lines were still present in the
+**volatile** mirror `/tmp_bt/mods/route_f_stage3b0.log` *after* the clip was recorded. Had the
+body reset during Record, that file would have been cleared before anything else ran.
+
+#### [Proven-hardware] Slot firing census — the `st3cch` / `st3vsy` semantics are now measured, not inferred
+
+Each slot header is magic `0x13373b` with the slot index in the low byte; the counter is the
+`u32` at `+0x04`:
+
+| slot | VA | header | counter | reading |
+|---|---|---|---:|---|
+| `st3cch[6]` | `0x64696000` | `0x13373b00` | **1** | fired **once** — one-shot, per channel creation |
+| `st3cch[7]` | `0x64696050` | `0x13373b01` | 0 | never fired |
+| `st3vsy[6]` | `0x646960a0` | `0x13373b02` | 0 | never fired |
+| `st3vsy[7]` | `0x646960f0` | `0x13373b03` | **3432** (`0xd68`) | fired **per frame** — continuous vsync |
+
+The one-shot / per-frame split matches the `create_ch` and `proc_vsync` names that `REPLY39`
+carried only as `[Inferred]` from a READY/ACTIVE reading. **The firing pattern confirms the
+semantics independently of the table contents** — which matters, because Wave 83 established the
+table cells are three Thumb code pointers and can never label their own events. `3432` is a
+genuine count, not a saturation artifact: there is no cap constant in `route_f_stage3b0.c` (the
+counter logic lives in the hand-assembled `STAGE3B0_TRAMPS` blobs) and `3432` is not a round cap.
+
+**Consequence:** the live pair is **`st3cch[6]` + `st3vsy[7]`**. The 2-slot `st3cch[6,7]`-only
+bisect that `REPLY39 §5` reserved for an instant-reset outcome is **unnecessary** — slots
+`st3cch[7]` and `st3vsy[6]` are dead on the FF 4K24p Record path.
+
+#### [Proven-hardware] The live `create_ch` geometry word, captured in flight
+
+`st3cch[6]`'s first-hit latch captured a full record. At **`+0x38`**:
+
+```
+0x64696000  13373b00 00000001 643827cc 64374c70
+0x64696010  00000001 00000001 00000001 00000000
+0x64696020  64143104 ffffffff 646be400 00000000
+0x64696030  00000000 00000000 08700f00 03010100
+0x64696040  01000705 00000000 64134790 646be3e8
+```
+
+`+0x38` = **`0x08700f00`** = `(0x0870 << 16) | 0x0f00` = **`3840x2160`** — stock, in the
+`(h << 16) | w` packing (Wave 83). This is the word the Route-F chain ultimately has to change,
+now proven observable in flight at a known offset in a known slot.
+
+**CORRECTED — the whole record is `Q` and the active `elem`, not merely "pointer-shaped" words.**
+This entry first dismissed `+0x08`..`+0x4c` as pointer-shaped and listed `Q = M + 0xb8c0` and the
+active `elem` as *unobserved*. **They were captured all along, in this same slot**; the reviewer
+decoded the layout:
+
+| slot off | value | field |
+|---|---|---|
+| `+0x08` | `0x643827cc` | `r0` = `S_sm` |
+| `+0x0c` | `0x64374c70` | `M = *(u32*)r0` |
+| `+0x10` | `0x00000001` | write-once latched flag |
+| `+0x14` | `0x00000001` | `Q + 0x00` — `count` = 1 |
+| `+0x18` | `0x00000001` | `Q + 0x04` — `write_idx` = 1 |
+| `+0x1c` | `0x00000000` | `Q + 0x08` — `read_idx` = 0 |
+| `+0x20` | `0x64143104` | `Q + 0x0c` — `elems[0]`, the **active elem** |
+| `+0x24` | `0xffffffff` | `Q + 0x10` — `elems[1]`, empty |
+| `+0x28` | `0x646be400` | `elem + 0x00` — header/vptr |
+| `+0x2c` | `0x00000000` | `elem + 0x04` — `mode` = 0 (encode) |
+| `+0x30` | `0x00000000` | `elem + 0x08` — **DMM `Adr` = 0** |
+| `+0x34` | `0x00000000` | `elem + 0x0c` — **DMM `Size` = 0** |
+| `+0x38` | `0x08700f00` | `elem + 0x10` — W/H, stock `3840x2160` |
+| `+0x3c` | `0x03010100` | `elem + 0x14` |
+| `+0x40` | `0x01000705` | `elem + 0x18` |
+| `+0x48` | `0x64134790` | `elem + 0x20` — `r4_enc` |
+| `+0x4c` | `0x646be3e8` | `elem + 0x24` — sibling/vptr |
+
+`+0x14..+0x27` is a `0x14`-byte copy of the `Q` header; `+0x28..+0x4f` a `0x28`-byte copy of the
+pre-write `elem`. **The decode is self-validating:** `elem + 0x20` (`0x64134790`) `+ 0xe974` =
+**`0x64143104`**, exactly the elem pointer stored at `Q + 0x0c`. And `M = 0x64374c70` gives
+`Q = M + 0xb8c0 = 0x64380530`.
+
+**The load-bearing result: `elem + 0x08` (`Adr`) and `elem + 0x0c` (`Size`) are both `0x00000000`
+on live stock 4K24p.** `ImolaCreateCh` is therefore **not** handed a pre-sized DMM buffer from
+pool 665 in `elem + 0x0c`, so rewriting `elem + 0x10` alone **cannot** create a `Size`-field
+mismatch inside the elem. That closes the k11 Item-3 overrun worry and materially de-risks
+Stage 3B-1.
+
+`[Inferred]` **Logging defect to fix in 3B-1:** the OFF hex logger prints each individual byte as
+an 8-digit `%08x` word (`0x13373b00` emitted as `000000000000003b0000003700000013`), which is what
+obscured the `Q`/`elem` structure in the first place. Emit clean `u32` words, four per line, as
+`Step3ADump`'s `rawblk` lines already do.
+
+#### [Proven-hardware] Independently cross-checked, and DMM idx-4 is coherent
+
+`Step3ADump`'s read-only `/dev/mem` dump reproduces the slot bytes **identically** through a
+different code path — `rawblk st3b0 64696000 13373b00 00000001 643827cc 64374c70` and
+`08700f00` at `+0x38`. Two independent observers, same bytes.
+
+All three DMM idx-4 blocks are identical and stock:
+
+```
+rawblk dmm4a  63de8ed8 00000f00 00000870 00000f00 00000870
+rawblk dmm4a  63de8ee8 00000001 00000299 00000b40 00000870
+```
+
+`0xf00`/`0x870` = 3840/2160 twice (size and valid size), `0xb40` = 2880, `0x299` = **665** (the
+pool-665 reference). `dmm4b` (`0x63de8f80`) and `dmm4c` (`0x63de9028`) read the same.
+
+#### [Proven-hardware] The `P+0x7c` latch is `0x40` bytes, not `0x3c` — open question closed
+
+`off snapshots fsync=PASS slots=4 latch=0x40`. The dumped block spans
+`0x64696140..0x6469617f` and holds **three `0x14`-byte records** each tagged `0x71769658`, with
+pointer-shaped words into `0x646a----` (the same region as `vt_sfmc_timing` at `0x646a8650`), and
+a trailing `0x00000001` at `+0x3c`. This settles the `0x3c`-vs-`0x40` discrepancy between the
+reviewer's answer and `REPLY39`: **`0x40` is correct**, which is what makes the `st3b0` `0x180`
+span and the `0x480` window both end on `0x6469617f`.
+
+#### [Proven-hardware] The clip is stock on both writer paths — `C0248.MP4`
+
+```
+width=3840   coded_width=3840    sample_aspect_ratio=1:1
+height=2160  coded_height=2160   display_aspect_ratio=16:9
+profile=High level=51  r_frame_rate=24000/1001  nb_frames=132  duration=5.5055
+bit_rate=101020490   format bit_rate=103532728   size=71308167
+major_brand=XAVC  compatible_brands=XAVCmp42iso2
+```
+
+The MP4 track header and the H.264 SPS are written by **different** code paths, and both read
+3840 — corroborating `geometry_writes=0` from the other side. (Stage 2B's `C0247.MP4` is the
+contrast: `width=3264` **and** `coded_width=3264` when geometry *was* being driven.) Container is
+healthy: normal `pcm_s16be` audio and `rtmd` timecode tracks, no wrap, no black rows, no
+corruption. `ffprobe`'s edit-list / `timestamp 1001` warnings are standard for Sony XAVC-S.
+Note the clip ran **5.5 s**, not the 3 s the runbook specifies, and `creation_time`
+(`2026-12-12T01:58:50Z`) comes from the **camera's** clock and must not be used to order events
+against host log times; `C0248` following Stage 2B's `C0247` is the provenance evidence.
+
+#### Two defects this run exposed
+
+- **The log sink landed on internal flash.** `sink mount=/tmp source=/dev/nflasha10 fs=vfat
+  opts=rw,sync,dirsync,noatime,...`. `nflasha*` is internal NAND (`av-cam.bin` comes from
+  `nflasha3`, `libmpr.so` from `nflasha15`), so the k13b `removable_fs()` allowlist
+  (`vfat`/`exfat`/`msdos`) **cannot distinguish the SD card from vfat-formatted NAND**. The
+  type-only filter was the wrong design; a device-source exclusion (`/dev/nflasha*`) is required.
+  It cost nothing here because there was no reset and the `/tmp_bt` mirror was fetchable, but it
+  must be fixed before any run whose conclusion depends on reset survival. 1,778 B were written
+  to internal flash.
+- **CORRECTED — `s3a_timing` is NOT dead; the mid-run USB fetch tore down Movie state.** This
+  entry first recorded `s3a_timing` as a dead instrument needing re-basing. **That conclusion was
+  wrong**, and the reviewer identified the real cause. `s3a_timing_done hits=3 sig_pass=0 rerrs=0`
+  with all three hits `sig=FAIL` and zeroed `w`/`h`/`fps`/`f1f8`/`f200` — but the scan **found the
+  live object** at `phys=11769ce8` reading `ff=00000005`, exactly where prior `sig=PASS` runs found
+  it. Three independent anomalies in the same dump explain it:
+  1. **`s3a_vt1 va=646a8650 636b12e5 … 636b17ad` and `va=646a8680 636b199d`** — the three
+     `vt_sfmc_timing` pointers read **stock**, even though `Step3ADump` ran *before* the 3B-0 OFF
+     toggle and should have seen `64695d01` / `64695e41` / `64695e4d`.
+  2. **`rawblk pintab 64356e98..64356ec8` is all zeros** — the REC pin row
+     (`0x64356e94..0x64356ecf`) was wiped, while row 0 still holds `08700f00` at `0x64356e6c` and
+     the 4K EE row holds it at `0x64356f18`. Movie state specifically, not the whole block.
+  3. **`st3vsy[7]` froze at `0xd68`** — identical in both logs, i.e. the vsync hook stopped firing.
+  The sequence was: arm -> record (hooks fire, `st3cch[6]` latches) -> **intermediate USB fetch
+  (`camera_logs/20261211_194832`)** -> `Step3ADump` ON -> 3B-0 OFF. Entering/leaving USB service
+  mode evidently tore down Movie recording state and **restored the RTOS `.data` vtables**, while
+  leaving Linux `/tmp_bt` and the RTOS cold `.bss` (`0x64695d00..0x6469617f`) intact — which is why
+  the latched snapshot survived and stays trustworthy, while every *live* reading taken afterwards
+  is post-teardown. **Do not re-base the scan.** Run Stage 3B-1 in a single pass with **no
+  intermediate USB fetch before `Step3ADump` ON**, and confirm `s3a_timing` returns to `sig=PASS`.
+
+#### Next
+
+Stage 3B-1 (`ImolaCreateCh`-only, `H = 2304`, `ValidSize = 3456x2160`) now has both prerequisites:
+a hook mechanism proven on silicon, and the live `create_ch` geometry word observable at
+`st3cch[6]+0x38`. `[lead]` Wave 83's open question stands — a benign miss at `0x94d584` says
+nothing about whether some other site gates `H = 2304` specifically, and Stage 3A's reset is now
+attributable to write incoherence rather than to hooking, which sharpens but does not answer it.

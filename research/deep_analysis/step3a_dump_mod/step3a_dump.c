@@ -54,7 +54,7 @@ typedef struct {
 typedef struct {
     u32 pa;
     u32 len;
-    const char *tag;
+    char tag[8];
 } rawblk_t;
 
 /* Same 18 rows as open_gate_probe.c; this module only reads them. */
@@ -453,17 +453,30 @@ NOINLINE void dump_vtable(int fd, int logfd, const char *tag, u32 pa, u32 size)
 
 NOINLINE void dump_rawblk(int fd, int logfd)
 {
-    /* Build the table on the stack so tag addresses stay PC-relative; absolute-pointer
-       table relocations are forbidden by this module's PIE gate. */
-    volatile rawblk_t rawblk[3];
+    /* [Proven-from-firmware] These spans are 0x60 bytes each: table[8] at 0x64717aac,
+       table[9] at 0x64717b0c, and table[4] at 0x6471792c. [Inferred] The
+       semantic tags st3tbl/st3cch/st3vsy are labels. [Inferred] event[5] and
+       event[9] are semantic labels. [Inferred] READY and ACTIVE are semantic
+       labels, not firmware table-index facts. The three spans are not part of
+       this dump table. */
+    /* Inline tag bytes keep the static .rodata table free of absolute pointers.
+       Volatile reads at the use site preserve the descriptor access behavior. */
+    static const rawblk_t rawblk[] = {
+        {0x0433a2ecu, 0x100u, "desc"},
+        {0x04688b20u, 0x010u, "latch"},
+        {0x04356e58u, 0x120u, "pintab"},
+        {0x04696000u, 0x180u, "st3b0"},
+        {0x03de8ed8u, 0x020u, "dmm4a"},
+        {0x03de8f80u, 0x020u, "dmm4b"},
+        {0x03de9028u, 0x020u, "dmm4c"},
+    };
     /* VA 0x6433a2ec -- ImageParam descriptor. Base+0x68 = 0x6433a354 is the struct;
        W/H pair 1 at 0x6433a35e, pair 2 at 0x6433a36a (both 2-mod-4 aligned). */
-    rawblk[0].pa = 0x0433a2ecu; rawblk[0].len = 0x100u; rawblk[0].tag = "desc";
     /* VA 0x64688b20 -- 4-byte-aligned slice holding the latch predicate byte 0x64688b25. */
-    rawblk[1].pa = 0x04688b20u; rawblk[1].len = 0x010u; rawblk[1].tag = "latch";
     /* VA 0x64356e58 len 0x120 -- MERGED block (supersedes the separate 0x40 + 0x20 entries).
        Length is 0x120, not 0x118: 0x120/16 = 18 EXACT, so every rawblk line is a full 16-byte
-       read and emit_rawblk_line needs no short-tail case. The line total is unchanged (35).
+       read and emit_rawblk_line needs no short-tail case. With the 0x180 st3b0 range and
+       the three DMM blocks below, this table emits 65 lines.
        Covers all four 0x3c-byte SyncYCOut pin rows AND the adjacent SyncUtilitySpc control
        words in one contiguous read:
          0x64356e58..0x64356e93  row 0  EE     (+0x04 @0x64356e5c = the 802/811 latch source)
@@ -472,16 +485,20 @@ NOINLINE void dump_rawblk(int fd, int logfd)
          0x64356f0c..0x64356f47  row 3  4K EE
          0x64356f54..0x64356f63  0x6395830c counter + trio 0x64356f58/5c/60
        End = 0x64356e58 + 0x120 = 0x64356f78 (trio ends 0x64356f63, comfortably covered). */
-    rawblk[2].pa = 0x04356e58u; rawblk[2].len = 0x120u; rawblk[2].tag = "pintab";
     u8 words[16];
-    for (u32 block = 0; block < 3u; block++) {
-        for (u32 offset = 0; offset < rawblk[block].len; offset += sizeof(words)) {
-            u32 pa = rawblk[block].pa + offset;
+    for (u32 block = 0; block < sizeof(rawblk) / sizeof(rawblk[0]); block++) {
+        const volatile rawblk_t *spec = &rawblk[block];
+        u32 pa_start = spec->pa;
+        u32 len = spec->len;
+        char tag[sizeof(spec->tag)];
+        for (u32 i = 0; i < sizeof(tag); i++) tag[i] = spec->tag[i];
+        for (u32 offset = 0; offset < len; offset += sizeof(words)) {
+            u32 pa = pa_start + offset;
             if (pread_exact(fd, pa, words, sizeof(words)) < 0) {
-                emit_rawblk_error(logfd, rawblk[block].tag, pa + PHYS_DELTA);
+                emit_rawblk_error(logfd, tag, pa + PHYS_DELTA);
                 continue;
             }
-            emit_rawblk_line(logfd, rawblk[block].tag, pa + PHYS_DELTA, words);
+            emit_rawblk_line(logfd, tag, pa + PHYS_DELTA, words);
         }
     }
 }

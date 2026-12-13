@@ -38,10 +38,13 @@ def check_relocs(obj_path, py):
         "bad={2,24,25,26,27,21,22,38};f=open(sys.argv[1],'rb');e=ELFFile(f);"
         "viol=[r['r_info_type'] for s in e.iter_sections() if s['sh_type']=='SHT_REL' "
         "for r in s.iter_relocations() if r['r_info_type'] in bad];"
-        "sys.exit('FORBIDDEN RELOCS %r'%viol if viol else 0)"
+        "secs={s.name:s.data_size for s in e.iter_sections()};"
+        "empty={n:secs.get(n,0) for n in ('.bss','.data')};"
+        "sys.exit('FORBIDDEN RELOCS %r'%viol if viol else "
+        "('NONEMPTY .bss/.data %r'%empty if any(empty.values()) else 0))"
     )
     run([py, "-I", "-c", code, str(obj_path)])
-    print(f"  Relocs OK: {obj_path.name}")
+    print(f"  Relocs OK (0 forbidden); .bss/.data empty: {obj_path.name}")
 
 
 def main():
@@ -68,6 +71,7 @@ def main():
           "-Os", "-ffreestanding", "-fno-builtin", "-nostdlib",
           "-fno-stack-protector", "-fomit-frame-pointer",
           "-Wall", "-Wextra", "-Werror", "-fpie", "-fvisibility=hidden",
+          "-fno-vectorize", "-fno-slp-vectorize",
           f"-I{HERE}"]
 
     obj = OUT_DIR / "open_gate_probe.o"
@@ -79,6 +83,7 @@ def main():
 
     run([py, "-m", "ziglang", "ld.lld", "--build-id=none", "-T", str(mod_ld),
          str(obj), "-o", str(elf)])
+    check_relocs(elf, py)
 
     out = run([py, "-m", "tools.research.pack_mod_v2",
                "--elf", str(elf), "--name", "Open Gate Probe",

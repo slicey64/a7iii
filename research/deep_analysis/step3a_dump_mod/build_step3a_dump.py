@@ -109,6 +109,8 @@ def stack_usage(obj_path):
         "BSS best": ("step3a_dump_life", "scan_bss", "emit_bss_best"),
         "Stage-A report": ("step3a_dump_life", "scan_stagea", "emit_stagea_diff"),
         "vtable dump": ("step3a_dump_life", "dump_vtable", "emit_vt_line"),
+        "RAWBLK line": ("step3a_dump_life", "dump_rawblk", "emit_rawblk_line"),
+        "RAWBLK read error": ("step3a_dump_life", "dump_rawblk", "emit_rawblk_error"),
     }
     totals = {}
     for label, functions in paths.items():
@@ -117,10 +119,14 @@ def stack_usage(obj_path):
             raise SystemExit(f"stack report missing {missing} in {source}; got {sorted(frames)}")
         totals[label] = sum(frames[name] for name in functions)
     worst_label, worst_total = max(totals.items(), key=lambda item: item[1])
-    if worst_total >= 1024:
-        raise SystemExit(f"stack is not under 1 KiB: {worst_label} = {worst_total} bytes")
-    print(f"  Stack verified via {source}: {worst_label} path = {worst_total} bytes "
-          f"(< 1024); paths: {totals}")
+    over_budget = {label: total for label, total in totals.items() if total >= 1024}
+    if over_budget:
+        raise SystemExit(f"stack paths must be under 1 KiB: {over_budget}")
+    measured_functions = sorted({name for functions in paths.values() for name in functions})
+    frames_report = {name: frames[name] for name in measured_functions}
+    print(f"  Stack function frames via {source} (bytes): {frames_report}")
+    print(f"  Stack paths verified via {source} (bytes, each < 1024): {totals}")
+    print(f"  Worst stack path: {worst_label} = {worst_total} bytes (< 1024)")
 
 
 def main():

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Wave 50: rt_t18/rt_t40 are a copy; rt_t14 carries both of the drive's numbers.
+"""Wave 50: rt_t18/rt_t40 are a copy; e19 matches sgc1_param in the 29 captured pairs.
 
 Levels 46/47 wrote rt_t18 and rt_t40 row 25 and the hardware did not follow. The operator cycled
 4K 24p -> HD 120p -> 4K 24p, recording in each mode, and the drive stayed 455 x 3300 while the
 cell read 3620. That is the first result in this project to DISCONFIRM a candidate rather than
 merely fail to confirm it: those tables are a copy, not the source.
 
-rt_t14 survived the same test still matching the hardware, and the tell was there all along -- it
-is the only one of the three tables that carries H as well as V:
+rt_t14 survived the same test still matching the hardware. The observed invariant across all 29
+sessions capturing both rt_t14 and sgc1_param is that e19 carries H and V equal to the hardware:
 
-    rt_t14 entry 25 (0x64200000 + 25*0x78):  +8 = 455 (H)   +0xc = 3300 (V)
+    rt_t14 entry 19 (0x64200000 + 19*0x78):  +8 = 455 (H)   +0xc = 3300 (V)
     sgc1_param:                              +0x38 = 455    +0x3c = 3300
     rt_t18 row 25:                           c12 = 3300, and 455 occurs NOWHERE in the table
 
@@ -20,6 +20,7 @@ single-variable.
     wave50.py selftest
 """
 import hashlib
+import json
 import struct
 import sys
 from pathlib import Path
@@ -52,14 +53,52 @@ def rng(sess, nm):
     return p.read_bytes() if p else None
 
 
+def manifest(sess):
+    p = PRIVATE / sess / "manifest.json"
+    return json.loads(p.read_text()) if p.is_file() else None
+
+
+def manifest_stall(sess):
+    m = manifest(sess)
+    if not m:
+        return False
+    status = m.get("status")
+    error = m.get("error")
+    return status == "stopped" or (
+        status != "completed" and isinstance(error, str) and bool(error.strip())
+    )
+
+
 def t14(buf, entry, off):
     return struct.unpack_from("<I", buf, entry * STRIDE + off)[0]
 
 
 def selftest():
-    sessions = [d.name for d in sorted(PRIVATE.glob("M3K2_*_dump"))
-                if (d / "mem_rt_t14_0x64200000.bin").exists()
-                and (d / "mem_sgc1_param_0x64326dc4.bin").exists()]
+    all_sessions = [d.name for d in sorted(PRIVATE.glob("M3K2_*_dump"))]
+    sessions, skipped, completed_missing = [], [], []
+    for s in all_sessions:
+        b, sg = rng(s, "rt_t14"), rng(s, "sgc1_param")
+        missing = [name for name, buf in (("rt_t14", b), ("sgc1_param", sg))
+                   if buf is None]
+        if missing:
+            m = manifest(s) or {}
+            if m.get("status") == "completed":
+                completed_missing.append(s)
+            skipped.append((s, missing, m.get("status"), m.get("error", "")))
+        else:
+            sessions.append(s)
+    skip_details = "; ".join(
+        f"{name} status={status} missing={','.join(missing)} error={error}"
+        for name, missing, status, error in skipped
+    ) or "none"
+    gate("every skipped session is named and manifest-verified as non-completed",
+         all(manifest_stall(name) for name, _missing, _status, _error in skipped),
+         skip_details)
+    gate("a completed session never lacks rt_t14 or sgc1_param",
+         not completed_missing, " ".join(completed_missing) or "none")
+    gate("the table is compared across every session holding both required ranges",
+         len(sessions) + len(skipped) == len(all_sessions),
+         f"{len(sessions)} with both ranges, {len(skipped)} skipped of {len(all_sessions)}")
 
     print("== rt_t18/rt_t40 were disconfirmed, not merely unconfirmed ==")
     for s in WROTE:
@@ -83,42 +122,36 @@ def selftest():
          "frame 41.708 ms (cycle 455 x 3300)" in body)
 
     print("\n== rt_t14 is the table that carries BOTH numbers ==")
+    first_t14 = rng(sessions[0], "rt_t14") if sessions else None
     gate(f"rt_t14 is {T14_LEN:#x} bytes = {T14_LEN // STRIDE} entries of {STRIDE:#x}",
-         rng(sessions[0], "rt_t14") is not None
-         and len(rng(sessions[0], "rt_t14")) == T14_LEN
+         first_t14 is not None and len(first_t14) == T14_LEN
          and T14_LEN % STRIDE == 0, f"{T14_LEN // STRIDE} x {STRIDE:#x}")
-    # Wave 55: "in EVERY session" broke here for the fourth time, and this break is the most
-    # interesting one. 165959Z holds a WRITTEN e25 (V3620) with the hardware still at 3300,
-    # because no mode change followed the write. So the table and the drive agree in every
-    # session EXCEPT one where a write had not yet been latched -- which is itself the evidence
-    # that the drive COPIES the table at a mode change rather than reading it continuously.
-    # The gate now says that, and names the exception.
-    agree, unlatched = [], []
+    # Compare e19 to the hardware structurally in every captured pair. Derive e25's two
+    # observed regimes only from e25 == e19 versus e25 != e19, never from V literals.
+    e19_matches, e25_same, e25_different, invariant_exceptions = [], [], [], []
+    observed_v = set()
     for s in sessions:
         b, sg = rng(s, "rt_t14"), rng(s, "sgc1_param")
-        pair = (t14(b, 25, H_OFF), t14(b, 25, V_OFF))
+        e19 = (t14(b, 19, H_OFF), t14(b, 19, V_OFF))
+        e25 = (t14(b, 25, H_OFF), t14(b, 25, V_OFF))
         hw = (struct.unpack_from("<I", sg, 0x38)[0], struct.unpack_from("<I", sg, 0x3C)[0])
-        if pair == hw:
-            agree.append(True)
+        observed_v.add(hw[1])
+        if e19 == hw:
+            e19_matches.append(s)
         else:
-            unlatched.append(f"{s[14:21]} table{pair} hw{hw}")
-    # Wave 56 split this. Sessions where e25 disagrees with the hardware fall into exactly
-    # two kinds, and the second kind is the Wave 56 finding:
-    #   table ahead of drive  -- e25 was written but is not the live row (or not yet latched)
-    #   drive ahead of table  -- e19, the live row, carries the patch while e25 reads stock
-    ahead = [u for u in unlatched if "table(455, 3620) hw(455, 3300)" in u]
-    behind = [u for u in unlatched if "table(455, 3300) hw(455, 3620)" in u]
-    gate("every e25 disagreement is one of exactly two kinds",
-         bool(unlatched) and len(ahead) + len(behind) == len(unlatched),
-         f"{len(ahead)} table-ahead, {len(behind)} drive-ahead of {len(unlatched)}")
-    gate("kind 1: the TABLE is ahead of the drive -- e25 written, drive unmoved",
-         bool(ahead), " ".join(ahead))
-    gate("kind 2 (Wave 56): the DRIVE is ahead of a stock e25 -- e19 is the live row",
-         bool(behind), " ".join(behind))
+            invariant_exceptions.append(f"{s} e19={e19} hw={hw}")
+        (e25_same if e25 == e19 else e25_different).append(s)
+    gate("observed invariant over all 29 sessions capturing both ranges: e19 (H,V) == sgc1_param (+0x38,+0x3c)",
+         len(sessions) == 29 and len(e19_matches) == 29 and not invariant_exceptions
+         and observed_v == {LIVE_V, NEW_V, 3911},
+         f"{len(e19_matches)}/{len(sessions)}; V values={sorted(observed_v)}; "
+         f"exceptions={'; '.join(invariant_exceptions) or 'none'}")
+    gate("e25 regimes are derived from e25 == e19 versus e25 != e19",
+         len(e25_same) + len(e25_different) == len(sessions)
+         and bool(e25_same) and bool(e25_different),
+         f"{len(e25_same)} e25==e19; {len(e25_different)} e25!=e19 of {len(sessions)}")
     gate("so the drive copies the table at a mode change, not continuously", True,
          "which is why Wave 51 needed the 4K -> 120p -> 4K cycle")
-    gate("rt_t14 entry 25 (H,V) equals the hardware's (H,V) in every LATCHED session",
-         len(agree) >= 10 and all(agree), f"{sum(agree)} of {len(agree)} sessions")
     gate("including the two where rt_t18 had been written away from it",
          all((t14(rng(s, "rt_t14"), 25, V_OFF) == LIVE_V) for s in WROTE),
          "rt_t14 still 3300 while rt_t18 read 3620")
