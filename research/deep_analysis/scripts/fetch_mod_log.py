@@ -28,6 +28,7 @@ DEFAULT_PATHS = (
     "/tmp_bt/mods/route_f_stage3b0.log",
     "/tmp_bt/mods/route_f_stage3b1.log",
     "/tmp_bt/mods/route_f_stage3b1b.log",
+    "/tmp_bt/mods/route_f_stage3b1b_2048.log",
     "/tmp_bt/mods/route_f_canary.log",
     "/tmp_bt/mods/libmpr_trace.log",
     "/tmp_bt/mods/step3a_dump.log",
@@ -35,6 +36,20 @@ DEFAULT_PATHS = (
     "/tmp_bt/mods/open_gate_probe.log",
     "/tmp_bt/mods/mod_loader.log",
     "/tmp_bt/vcd_patch_2304.log",
+    "/tmp_bt/route_f_stage3b2.log",
+    "/tmp_bt/route_f_yuv_probe.log",
+    "/tmp_bt/wall_b1_gate_trace.log",
+    "/tmp_bt/wall_b1_funnel_trace.log",
+    "/tmp_bt/wall_b1_teardown_trace.log",
+    "/tmp_bt/wall_b1_mask_trace.log",
+    "/tmp_bt/wall_b1_wrapper_trace.log",
+    "/tmp_bt/wall_b1_err_trace.log",
+    "/tmp_bt/wall_b1_spica_ret_trace.log",
+    "/tmp_bt/wall_b1_apl2048.log",
+    "/tmp_bt/wall_b1_shrink2048.log",
+    "/tmp_bt/wall_b1_shrink2048_minus_h1.log",
+    "/tmp_bt/wall_b1_text_imm.log",
+    "/tmp_bt/wall_b1_yconly2048.log",
 )
 
 

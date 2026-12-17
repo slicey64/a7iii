@@ -15,20 +15,29 @@ existing `Step 3A Dump` `st3b0` snapshot range. ON writes magic
 `0x13373b1b`; a successful queue rewrite records `pre_wh`, `post_wh`,
 `rewrite_count`, and sentinel `0x1337d001` at offsets `0x50..0x5c`.
 
+> **Status:** the operator reports C0251–C0254 cleanly confirmed Wall A, with
+> matching ON/OFF/restore logs for VCD, Stage3B1b, Stage3B2, and YUV Probe. This
+> single-hook sequence is retained as historical context; current findings
+> and the next capture steps are in [WALL_B_OPERATOR_RUNBOOK.md](WALL_B_OPERATOR_RUNBOOK.md).
+
 ## Artifacts
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
 | `RouteFStage3B1b.mod` | 7,460 | `d26ae24c633f8e5eb26aab2d747419aad034da9648eb35b52290e958d5d43d3e` |
+| `RouteFStage3B2.mod` | 2,568 | `3166ed5ca9ec2643a01f68863f01c8ed87a7cffb64e66326f8cfe7804ca94cb9` |
+| `RouteFYuvProbe.mod` | 5,092 | `0007d5a0da025c974a715c6229a66d1739decb26bed5cee8c9a1e4025a70b2e5` |
 | `Step3ADump.mod` | 7,140 | `0b5ffa2ee1f1040f8717274d26a788bc985284e36779ccc33f20ca5035d876cf` |
 | `RouteFStage3B0.mod` | 14,180 | `748dcf068310142c882421960f0b80e0607e1491ec859eb61feffbce7c0b8494` |
 | `RouteFStage3B1.mod` | 14,112 | `8eb5e85191fef5592430046fda2c6900f36756e117f64167aaf0af34f0e4f4c2` |
-| `MLV2.TAR` | 358,400 | `2fad21cad3dd7f4e01285c36e37fbfd570bf96fca8d43a7ae570cde974a3c579` |
-| `libJit.so` | 17,116 | `da691b0d9b6787a189d55f08d860350bd8fa2c6ed0aed7a636d2e63d64cb8e05` |
+| `MLV2.TAR` | 378,880 | `87e1fc23b018cb458ca32a411af52b26bc748ac4d5c2b956c393b6700584c8c3` |
+| `libJit.so` | 17,116 | `402710d79de14947271720e035e7d5e88b2fb41ea7d5b1b3e2eedf817281c903` |
 
-The staged bundle was rebuilt with `build_custom_pack.py` and checked offline
-with `verify_bundle(Path("."))`. The camera runner's `--check` and `--run`
-commands are not part of offline preparation.
+The private bundle was refreshed with the `+0x180..+0x653` survey build of `RouteFYuvProbe.mod`,
+rebuilt with `build_custom_pack.py`, and checked offline with
+`verify_bundle(Path("."))`. The archive contains the byte-identical current
+probe. The camera runner's `--check` and `--run` commands are not part of
+offline preparation; no camera upload or test has been performed.
 
 ## Single-pass camera sequence
 

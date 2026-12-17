@@ -8364,3 +8364,599 @@ a hook mechanism proven on silicon, and the live `create_ch` geometry word obser
 `st3cch[6]+0x38`. `[lead]` Wave 83's open question stands — a benign miss at `0x94d584` says
 nothing about whether some other site gates `H = 2304` specifically, and Stage 3A's reset is now
 attributable to write incoherence rather than to hooking, which sharpens but does not answer it.
+
+### Wave 85 (2026-12-12): Stage 3B-1b built offline — one `st3cch[6]` hook tests `ImolaCreateCh` at 3840x2304
+
+#### [Verified-offline] One pointer, one 0x180-byte cold window, no other firmware targets
+
+`RouteFStage3B1b.mod` publishes only `st3cch[6]` at VA `0x64717b58` / PA `0x04717b58`,
+stock `0x63d56f21` to Thumb target `0x64695f01`. Its 256-byte trampoline is at
+`0x64695f00..0x64695fff`; the scratch block is at `0x64696000..0x6469605f` and remains inside
+`Step3ADump`'s existing `st3b0` read range. ON refuses unless the entire `0x180`-byte window
+`0x64695f00..0x6469607f` is zero and the pointer is stock. It writes/verifies the trampoline,
+then scratch magic `0x13373b1b`, then publishes/verifies the one pointer. Error rollback restores
+the pointer and clears the whole cold window. OFF restores the pointer before logging six
+four-word scratch lines and clearing only the code bytes; all `0x60` scratch bytes are preserved.
+
+The queue trampoline matches only `elem + 0x10 == 0x08700f00` and changes it to
+`0x09000f00` (`3840x2304`). It leaves `elem + 0x08/+0x0c` untouched and records the pre-write
+element, queue header, pre/post W/H, rewrite count, and sentinel `0x1337d001`. No rodata,
+`libmpr.so`, `vt_sfmc_timing`, other `.data` pointer, DMM idx-4, or Slot-1 target is changed.
+The strict removable-SD mount filter accepts only `vfat`/`exfat`/`msdos`, `rw`, and `/dev/mmcblk*`
+or `/dev/sd*` sources, while rejecting internal flash and blocked system mountpoints. In Movie
+Standby, `NON-DURABLE` is the expected sink because the RTOS owns the SD card; the RAM mirror log
+is `/tmp_bt/mods/route_f_stage3b1b.log`, with `O_SYNC` and fsync after each line.
+
+#### [Verified-offline] Build, Unicorn, and bundle gates pass
+
+The pinned `av-cam.bin` is 18,449,784 B, SHA-256
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`; file offset `0x1151b58`
+contains stock pointer `0x63d56f21`. The builder also checked the three earlier staged module
+hashes, zero forbidden ELF relocations, empty `.bss`/`.data`, a maximum named lifecycle call path
+of 1,636 B, and the compiled-source Capstone contract: no FP/SIMD, exactly 32 B RTOS stack depth,
+tail target `0x63d56f21`, and rewrite target `0x09000f00`.
+
+The resulting zero-hook, zero-BSS module is 7,460 B,
+SHA-256 `d26ae24c633f8e5eb26aab2d747419aad034da9648eb35b52290e958d5d43d3e`. All 9/9 Unicorn
+groups pass, including the 1920x1080/non-encode/empty-queue/null-pointer guards, dirty final byte
+refusal at `0x6469607f`, mount filtering, exact ON/OFF order, idempotence, pointer restoration,
+scratch preservation, and full-window rollback on injected failures.
+
+The private bundle was rebuilt offline. `MLV2.TAR` is 358,400 B,
+SHA-256 `2fad21cad3dd7f4e01285c36e37fbfd570bf96fca8d43a7ae570cde974a3c579`; `libJit.so` is
+17,116 B, SHA-256 `da691b0d9b6787a189d55f08d860350bd8fa2c6ed0aed7a636d2e63d64cb8e05` (60-byte
+digest-only change). `verify_bundle(Path("."))` passes. The staged `Step3ADump.mod`,
+`RouteFStage3B0.mod`, and `RouteFStage3B1.mod` remain at their pinned sizes and hashes.
+
+#### [UNTESTED ON CAMERA] Wall A remains open
+
+No camera run was performed for 3B-1b. A clean 3840x2160 clip with
+`rewrite_count=1` and `post_wh=0x09000f00` will establish Wall A (`ImolaCreateCh H=2304` at full
+3840 width). A freeze at `STBY` lasting more than 10 seconds after Record isolates failure to
+`ImolaCreateCh(3840x2304)`; the next height bisect is 3840x2176. The single-pass sequence and
+recovery conditions are in `STAGE3B1B_OPERATOR_RUNBOOK.md`; no intermediate USB fetch belongs
+between arming and enabling `Step 3A Dump`.
+
+### Wave 86 (2026-12-12): initial YUV trace — superseded by Wave 87
+
+The first probe build and bundle described in the original Wave 86 note are stale. The 2026-12-13
+11:42 log reports `picture_info_dump_skipped_invalid_base=0x71772ed8`; that address is aligned and
+belongs to the configured DMM virtual/physical window. The old module's range check rejected it.
+Do not use the Wave 86 module hash or bundle hash for a camera run. Wave 87 and
+[WALL_B_TRACE.md](WALL_B_TRACE.md) contain the corrected pointer arithmetic, bounded record
+snapshot plan, and current standalone-module preflight.
+
+### Wave 87 (2026-12-13): Wall A confirmed; corrected picture-info trace and Wall B map
+
+#### [Verified on camera] 3840x2304 encodes cleanly
+
+The supplied C0252 `ffprobe` reports H.264 High@L5.1, 3840x2304, 132 frames, 5.5055 s, and
+103,768,923 bit/s. The operator reports C0251 at 3840x2304 with 144 frames and says rows 2160–2303
+wrap into the adjacent YUV ring. The combined logs show the VCD gate patched and restored, the
+`create_ch` and start-event dimensions rewritten once to 3840x2304, and the B1b, B2, and YUV probe
+hooks restored cleanly. This is a successful encoded raster with a reported bottom-row wrap; it
+does not show that the backing Y/UV allocation has 2304 lines.
+
+#### [Proven from firmware] The effective picture-info base is `object+0x788`
+
+Command-table index 136 at `0x64718df4` points to `0x63d5f031`. Its thunk chain reaches caller
+`0x639f7dd0`, which calls `0x639f7144` (`encode_picture_loop` / `enc_a_picture`). CFG decoding shows
+that the loop forms `state = object + 0x10`. The getter at `0x63d5c0a0` adds `0x760` and `0x0c`; the
+caller then loads `[result+0x0c]`. Thus the array pointer is `[state+0x778]`, equivalently
+`[object+0x788]`. The loop indexes it at stride `0xb3c`.
+
+The separate `0x63d5c0f6` copy helper also uses a `0xb3c` stride, but copies record bytes
+`+0x654..+0x8db` and reads a 12-byte value at `+0x72c`; it is not the loop getter. The loop reads
+selected-record words `+0x174` and `+0x178`, then passes them to `0x63d61140`, which adds them and
+masks off the top byte. Their meaning is still unresolved, so they are recorded as candidate fields,
+not labeled Y/UV pointers.
+
+The 11:42 telemetry contains `object=0x64134790`, `state=0x641347a0`, and array base
+`0x71772ed8`. The latter maps through the observed DMM delta to PA `0x11772ed8`. The “invalid base”
+line is from the older module's stale range guard, not evidence that the base is wrong. The rebuilt
+probe accepts that DMM range and logs `+0x174/+0x178` alongside the first eight bounded records'
+raw payloads. The selected record index remains internal to the loop.
+
+#### [Open] The 2160-line DMM descriptor and the reported wrap
+
+The three captured 4K DMM idx-4 descriptors remain 3840x2160 with H/V stride 3840/2160 and pool
+selector 665. Extending a 3840-wide luma plane from 2160 to 2304 lines adds 552,960 samples (144
+rows); if the format is NV12, the total allocation estimate rises from 12,441,600 to 13,271,040
+bytes. The pool field is an ID, not its byte capacity. These records identify the geometry boundary,
+but the exact live Y/UV ring pointers and the writer that wraps rows are still open pending a fresh
+record dump.
+
+The YC/image-parameter BSS root at `0x6433a2ec` is loaded through GOT slot `0x64755058` (67 GOT
+loads). Its captured dump ends at `0x6433a3eb`, so only part of the requested
+`0x6433a38c..0x6433a41b` range is available; candidate slots at `0x6433a3f4` and `0x6433a414`
+are missing. `0x6433a38c` contains `1`, but it is eight bytes before the next candidate row start,
+not a proven height field. The YC table is not the pixel backing store.
+
+Mode ID `0x1f` selects sensor-side 6000x3376 records (`0x63e0d798` / `0x63e12b98`); raw record
+halfwords include `+0x12=3376` and repeated 2376 values. Their individual field names remain
+unknown without the sibling headers. The cited FE addresses `0x63e0f718` and `0x63e10198` are
+instead mode IDs `0x4c/0x4d`, with raw vertical values of 2160. The mode-1f path has geometry above
+2160, but current static evidence does not locate the hardware write responsible for the wrap.
+
+#### [Correction] Why C0247 was 68:45
+
+Stage 2B deliberately set active width to 3264 and kept height at 2160; the resulting ratio
+`3264/2160` reduces by 48 to `68/45`. The 3264 value also equals the horizontal stride of Sony's
+idx-6 row (`logical W=3240`, H=2160, Hstride=3264), but that match was not a stride copied into
+`ValidSizeX`. It was a deliberate 64-aligned width choice near 3:2 at height 2160. C0247 is a
+horizontal crop of the 3840-wide input, not additional sensor area. The earlier stride-mix-up
+explanation in `OPENGATE_HANDOFF_REPLY35.md` was explicitly withdrawn in
+`OPENGATE_HANDOFF_REPLY36.md`.
+
+#### [Historical; superseded by Wave 88] Earlier standalone-module preflight
+
+The preceding probe build was 4,660 bytes, SHA-256
+`aabb1c95b1cbca8c38f93e87b5cdcb4480bca53c6a74d098297d7a0689c0dabe`. Its builder verifies the
+firmware trace through `functions.json` CFG spans, SMOD `f34=0`, zero BSS, 135 direct branches/calls
+with zero out-of-bounds targets, and a disassembled 128-byte trampoline with balanced stack.
+
+`RouteFStage3B2.mod` is 2,568 bytes, SHA-256
+`3166ed5ca9ec2643a01f68863f01c8ed87a7cffb64e66326f8cfe7804ca94cb9`. Its builder verifies `f34=0`,
+zero BSS, 71 direct branches/calls with zero out-of-bounds targets, a balanced 112-byte trampoline
+(92 bytes of code), and scratch disjointness from Stage3B1b and VcdPatch2304.
+
+The private pack at `/home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main`
+was rebuilt offline with that earlier YUV module. `MLV2.TAR` is 378,880 bytes, SHA-256
+`6f229d4912167e8b87720201bc8df5f23bb224a580e89bb82e52557d4d843ee6`; `libJit.so` is 17,116
+bytes, SHA-256 `9034e55581b481216692e5b5d3e8535b8e6d561f54ff240aac3c190b768699a0`. The pack
+builder and `verify_bundle(Path("."))` passed, and the archive member is byte-identical to the
+preflighted standalone module. This build and bundle were superseded by the Wave 88 artifacts
+below; neither version was staged to the camera.
+
+### Wave 88 (2026-12-13): active picture-info snapshot and Wall B capture plan
+
+#### [Operator-reported] The second probe run confirms the active rows
+
+The operator reports `picture_info` base `0x71772ed8` / PA `0x11772ed8`, stride `0xb3c`, rows 0–6
+with `flag438=1`, `slot533=0`, and `+0x178=2`, plus row 7 zeroed. That newer raw
+`route_f_yuv_probe_2.log` is not present in this checkout, so its unreported words are not treated
+as locally inspected evidence. The old `+0x654..+0x8db` data repeats the `ILCE` / `-7M3` header.
+
+#### [Verified offline] The probe now dumps active rows at `+0x00..+0x17f`
+
+The rebuilt [RouteFYuvProbe source](route_f_yuv_probe_mod/route_f_yuv_probe.c) scans eight rows,
+checks the activity byte at `+0x438`, retains `slot533` and explicit `+0x174/+0x178` summaries, and
+dumps 96 words only for rows with `flag438 == 1`. Its scratch window
+`0x64696300..0x646963ff` is checked disjoint from Stage3B1b, VCD Patch 2304, and Stage3B2. The
+existing lifecycle, stack, branch, `f34=0`, zero-BSS, and observation-only gates remain active.
+
+CFG spans show `encode_picture_loop` reads row fields `+0x174/+0x178` for cursor arithmetic, but
+do not prove they are Y/UV bases. The `0x63d5c0f6` helper copies a separate `+0x654` identity/config
+block and a 12-byte value at `+0x72c`. No named Y base, UV base, plane stride, or 2160/`0x870`
+height is established in the first `0x180` bytes or linked to `m_open_param` / `m_start_param`.
+
+The upstream map has distinct 2160 reports: idx-4 DMM descriptors, REC pin geometry propagated
+through `Sequence_MovieSplit` / `SyncYCOut`, and mode 0x4c/0x4d FE records. Sensor mode 0x1f
+selects a separate 3376/2376 geometry record family. The requested YC/ImageParam BSS tail remains
+unavailable in the previous live dump; `picmap` direct references to the queried addresses are
+empty, while `gotxref` still finds 67 GOT loads to root `0x6433a2ec`. This narrows the producer
+problem, but does not yet identify a field safe to change.
+
+#### [Verified offline] Module and bundle pins
+
+`RouteFYuvProbe.mod` is 5,052 bytes, SHA-256
+`58cccca3cd237a538b6b6a731d7ac842dd312aba769b1b2b0e12498ff4510be6`. Its preflight passes with
+SMOD `f34=0`, BSS 0, 147 branches/calls and no out-of-bounds targets, a 128-byte trampoline with
+balanced stack, and compiler stack max/sum of 384/872 bytes. The private bundle contains the exact
+module. `MLV2.TAR` is 378,880 bytes, SHA-256
+`6c6a07851f32cbdd80aa6e80f84cd384b7e551854843b2e588290feda086559d`; `libJit.so` is 17,116
+bytes, SHA-256 `f2dee4bf7fbaaf93e9e17b03257461efdaf9add1e6f00250860c52f36b93e068`. The offline
+bundle verifier passed. No camera staging or capture used these artifacts.
+
+The next four-module Wall B sequence is in [WALL_B_OPERATOR_RUNBOOK.md](WALL_B_OPERATOR_RUNBOOK.md).
+
+### Wave 89 (2026-12-13): probe-3 row contents and high-offset survey
+
+#### [Operator-reported] C0251–C0254 extend verified Wall A
+
+The operator reports four clean 3840x2304 High@L5.1 captures, C0251–C0254,
+with ON/OFF/restore PASS for VcdPatch2304, RouteFStage3B1b, RouteFStage3B2,
+and RouteFYuvProbe. The supplied C0252 `ffprobe` reports 132 frames, 5.5055 s,
+and 103,768,923 bit/s. Output rows 2160–2303 reportedly wrap into the
+neighboring YUV ring slot.
+
+The operator's `route_f_yuv_probe_3.log` summary supersedes Wave 88's seven-row
+activity pattern: all eight records at base `0x71772ed8` (PA `0x11772ed8`,
+stride `0xb3c`) were active (`flag438=1`, `slot533=0`). The reported
+`0x08700f00` values at `+0x18/+0x24/+0x2c` encode 3840x2160; `+0x08` is
+`0x2d9`, `+0x14` is `2`, `+0x3c..+0x15f` is zero, and counters/loop fields
+occupy `+0x168..+0x178`. No frame-pointer-like values or Y/UV strides were
+reported in `+0x00..+0x17f`. The raw third-run log is not in this checkout.
+
+#### [CFG-traced] Picture-info does not identify the pixel planes
+
+In the complete `functions.json` CFG span for `encode_picture_loop`
+(`0x639f7144..0x639f7d3e`, 0xbfa bytes), the selected `0xb3c` row is read at
+`+0x174/+0x178` at `0x639f73b2/b6` and again at `0x639f78b2/b6`. These feed
+24-bit cursor arithmetic in `0x63d61140`, `0x63d61150`, and `0x63d61188`.
+At `0x639f73e6/0x639f78e2`, `sl` becomes `sp+0x20`; the later `sl+0x10`
+access is local scratch. No direct row reads in this span establish Y/UV
+bases or strides. Indirect callback consumers remain outside this bounded
+negative result.
+
+The separate `0x63d5c0f6` path copies row `+0x654..+0x8db` (0x288 bytes) and
+12 bytes from `+0x72c`; the operator reports the former region repeats
+`ILCE` / `-7M3` metadata. That path reads open height from
+`state+0x6ee` (`m_open_param+0x0a`, `0x0870`) and stores it at `state+0x428`
+through `0x63d60d82` / `0x63d6210c`. This reaches an encoder config field but
+does not prove a YUV allocation or upstream-writer connection.
+
+#### [CFG-traced] 2160 descriptors and FE modes do not expose ring capacity
+
+The DMM idx-4 descriptors at `0x63de8ed8`, `0x63de8f80`, and `0x63de9028`
+remain `{3840,2160,3840,2160,1,665}`; `0x299` is pool ID 665, not an address
+or byte capacity. The inspected `0x63729e60`/`0x63729a6c` path constructs a
+message object and does not resolve the pool allocation size.
+
+`Sequence_MovieSplit` reads sequence W/H at `+0x14e/+0x150` and builds an SSYC
+record. `0x63955c24` populates the pin rows at `0x64356e58`. Correction:
+`SyncYCOut` (`0x639563c0`) consumes a selected row and copies it out via
+`0x63d8cd96`; it does not write those rows. `ImageParam_Sync` uses GOT slot
+`0x64755058` to reach BSS root `0x6433a2ec`, then copies descriptor W/H pairs
+into image-object fields. The code that populates those BSS dimensions and the
+live dump tail `0x6433a3ec..0x6433a41b` remain unresolved.
+
+Mode `0x1f` returns FE records `0x63e0d798` and `0x63e12b98`, with active
+dimensions 3156x3376 and 3164x3376. Their repeated 2376 halfwords are distinct
+fields, not evidence of a 2376-line YUV allocation. Mode `0x4c/0x4d` FE
+records `0x63e0f718` / `0x63e10198` have active dimensions 2164x2160 and
+2188x2160. The private sixk header switches the HD 24p selector at
+`0x63937d84` to `0x1f` but also changes a 4K YC composite setting; v7h changes
+FE `0x0870` to `0x0438` for a 1080p59.94 path. Neither supplies a clean
+2304-line 4K route.
+
+#### [Verified offline] Updated observation build and next capture
+
+Because probe 3 only covered the first 0x180 bytes, `RouteFYuvProbe.mod` now
+surveys `+0x180..+0x653` for active rows and stops before the reported
+metadata at `+0x654`. The CFG found no direct loop reads in that interval, so
+any pointer-looking value remains a candidate until its consumer is traced.
+The module remains observation-only and keeps the existing scratch window.
+
+The rebuilt module is 5,092 bytes, SHA-256
+`0007d5a0da025c974a715c6229a66d1739decb26bed5cee8c9a1e4025a70b2e5`. Static
+preflight passed: `f34=0`, BSS 0, 146 branches/calls with no out-of-bounds
+targets, balanced 128-byte trampoline, compiler stack max/sum 392/880 bytes.
+The private bundle was rebuilt and verified; `MLV2.TAR` is 378,880 bytes,
+SHA-256 `87e1fc23b018cb458ca32a411af52b26bc748ac4d5c2b956c393b6700584c8c3`,
+and `libJit.so` is 17,116 bytes, SHA-256
+`402710d79de14947271720e035e7d5e88b2fb41ea7d5b1b3e2eedf817281c903`. The
+archive member matches the standalone module byte-for-byte. Nothing was
+staged to the camera; see [WALL_B_OPERATOR_RUNBOOK.md](WALL_B_OPERATOR_RUNBOOK.md)
+for the next capture.
+
+### Wave 90 (2026-12-13): Wall B root-cause correction
+
+The YC BSS table rooted at `0x6433a2ec` begins at `0x6433a2fc` and uses
+`0x24` row spacing; the prior `0x20` interpretation is withdrawn. The live
+4K fields are 3840x2160, DMM unit `0x02d9`, and `YcCompress=1`.
+`picture_info+0x04..+0x3f` matches `McAvcYcData`; its geometry words name
+record, canvas, valid, and target sizes, not Y/UV addresses. The typed
+`+0x3c` field is `CamFreqCharH=101`, revising Wave 89's untyped zero-range note.
+
+The `0x02d9` package leaf budget is 8,294,400 B, but live allocation capacity,
+slot count, and its link to `ImolaEncAPicture` planes remain unproven. Mode
+`0x1f` offers 3376-line source records, yet no active DMA height field is
+traced. No stock timed video mode above 3376 active lines at 24 fps or faster
+was found, so Wall C needs a changed sensor/receiver vertical timing mode.
+The operator reports clean C0251–C0255 captures for Wall A.
+Next: a read-only silicon probe of the selected handle, resolved APicture
+addresses, and live `0x02d9` extent before any geometry write. Details and
+address/persistence table: [WALL_B_TRACE.md](WALL_B_TRACE.md).
+
+### Wave 91 (2026-12-13): 3456x2304 is a conditional DMM fit; writer gate still open
+
+The `0x6433a378` active W/H value is in `.bss`, but its initializer is still
+unresolved. An alias-aware audit of the 67 GOT-load references found no
+CFG-visible store through the root into `root+0x10..+0x140`; the bounded search
+does not exclude indirect callbacks or unrecovered aliases. `ImageParam_Sync`
+uses the distinct descriptor at `0x6433a354`, so direct propagation from the
+table W/H to all `McAvcYcData` size fields has not been proven.
+
+The `0x02d9` DmmConfig leaf is 8,294,400 B per configured alternative. A
+3456x2304 luma raster is 7,962,624 pixels and its uncompressed NV12 form is
+11,943,936 B. The luma count is below the configured number, but no evidence
+shows `YcCompress=1` is exactly 1 B/pixel or that this is the live per-slot
+capacity. Width 3456 is divisible by the configured 64-pixel strip width, but
+AIC overhead/alignment has not been traced.
+
+The reviewed path now records mode `0x1f` FE source records, pin geometry,
+Sequence_Movie/VFX parameter flow, exact APL lookup rows and bank tables, DMM
+configuration loading, `McAvcYcData`, and `ImolaEncAPicture` constructor copies.
+No active pixel-writer 2160 clamp was located, APL has no 3456x2304 row, and
+the `McAvcYcData.UnitHandle` -> APicture address link remains open. Existing
+Wall-A width constants are 3840; VCD's CREATE_CH edit only changes height.
+No geometry experiment is justified yet. Recommended sequence: resolve the
+existing RouteFYuvProbe callback's relation to the APicture packet offline,
+then make the next silicon capture read-only and correlate handle, descriptor,
+packet words, resolver returns, and live DMM extent. No code was compiled and
+no camera was touched in this pass. Full gate and persistence table:
+[WALL_B_TRACE.md](WALL_B_TRACE.md).
+
+### Wave 92 (2026-12-13): APicture snapshot path verified; extended probe rebuilt
+
+This supersedes Wave 91's claim that `0x6433a354` is a distinct descriptor with
+no relation to the live 4K row. The YC array uses `0x24`-byte rows:
+`0x6433a354` is row 0, and row 1 at `0x6433a378` is exactly `+0x24`. Separate
+`ImageParam_Sync` branches pass row 0 and row 1 to `0x63d41680`; the BSS row
+initializer and propagation of a changed row into all four `McAvcYcData` size
+pairs remain unknown.
+
+The APicture owner is reached as `*(enc_obj+0xe970)`. `encode_picture_loop`
+passes its 0x20c-byte packet through `0x639e3080`, which copies it to
+`owner+0x4bc8`; four descriptor words pass through selector 1 of
+`0x63c0cddc` and are written back. Selector-1 address type and plane semantics
+remain unresolved. The slot-136 wrapper now snapshots the first 24 packet
+words immediately after the stock callback returns, so it does not rely on
+that object buffer surviving until OFF.
+
+The probe also logs each active row's `McAvcYcData` header and seven full
+`0x24`-byte YC rows (`0x6433a354..0x6433a44f`). The bank table at
+`0x63e05150` gives `0x1fe00=3840*34` and `0x22000=4096*34`; 34 equals
+`ceil(2160/64)` for those 4K rows, but other entries do not follow one universal
+formula. `Sequence_Movie` reads W/H from `+0x14e/+0x150`; VFX directly selects
+H from `+0x150/+0x154` and duplicates it into paired arguments. No active pixel-writer 2160 clamp was
+located; APL/DMA tables are configuration evidence, not proof of a height
+limit. The data-only 3456x2304 experiment remains premature.
+
+Rebuilt `RouteFYuvProbe.mod` is 5,620 B, SHA-256
+`8273f65acd4d8da20b226c2be575c91027b176325100a5c932919bf0be0c9447`.
+Preflight passed: 124-byte trampoline, balanced stack, `f34=0`, BSS 0, 164
+in-bounds branches/calls, compiler stack max/sum 168/672 B. The post-call
+guard retries the latch when the encoder or APicture owner pointer is null.
+The refreshed offline bundle passed `verify_bundle()` and the archive member
+matches the standalone module byte-for-byte. `MLV2.TAR` SHA-256 is
+`aa9661522e2dc9ce2646293f2018684ccde808ea069f660a13376ce0f00b3ff4`;
+`libJit.so` SHA-256 is
+`f044687d4f57abbc74172ccc1960d820d3bdd5e8b83a33f796c8cb9f4d2850ec`.
+The observation build is ready for the next read-only camera capture with the
+known Wall-A modules. Nothing was staged or run on the camera. See
+[WALL_B_OPERATOR_RUNBOOK.md](WALL_B_OPERATOR_RUNBOOK.md).
+
+### Wave 93 (2026-12-13): YC row source unresolved at the time; first-populated APicture probe is compact
+
+#### [Operator-reported] C0256 shows the callback precedes packet construction
+
+C0256 is reported as a clean 3840x2304 High@L5.1 capture (168 frames,
+7.007 s, 105.4 Mb/s) with all Wall-A/probe modules restored. The first
+slot-136 snapshot was all zero at owner buffer `0x64379844` on call 1. CFG
+tracing explains this: `0x639e08c8` zeroes `owner+0x4bc8..+0x4dd3` at
+construction; `0x639e3080` copies the packet there only after queue and
+validation gates. `encode_picture_loop` can skip that helper on an early state
+path. The exact C0256 early gate remains unknown.
+
+#### [CFG-traced] Wave 93 had not identified the YC initializer
+
+The seven `0x24`-byte rows at `0x6433a354..0x6433a44f` are zero in the image
+at offsets `0xd74354..0xd7444f`, hence runtime `.bss`. `gotxref` finds 67
+sites across 48 CFG functions for slot `0x64755058`. The Wave 93 store audit
+missed a call-through initializer; see Wave 94. `ImageParam_Sync` reads row 0
+or row 1 into
+`0x63d41680`. Row 1 at `0x6433a378` has first ID `0x02d7` and second ID
+`0x02d9`; its `+0x0a/+0x0c` W/H pair (3840/2160) is copied to sequence
+`+0x14e/+0x150`. ROM ID entries at `0x63e3cdb4` and `0x63e3cdcc` have no
+proven path to the BSS rows. The mapped prefix is `+0x00/+0x02` W1/H1,
+`+0x04` unit ID 0, `+0x08` flag, `+0x0a/+0x0c` W2/H2, `+0x10` unit ID 1,
+and `+0x14/+0x15` compression/scan bytes. `0x63d41680` also copies
+`+0x16/+0x18` to sequence `+0x152/+0x154`; trailing `+0x1a..+0x23` labels
+are unresolved.
+
+Pinned `DmmConfig.bin` records unit `0x02d7` as extent `0x3ef`, Rule 0 only,
+two configured records (starts `0x6670`, `0x6684`) with `0x8dd800` / 9,295,872
+B each. Unit `0x02d9` is extent `0x3f1`, Rule 0 only, six configured records
+at `0x7e9000` / 8,294,400 B each. Counts are not evidence of live allocation
+slot counts or of the `0x02d7` buffer's role. For `(kind 0x10, sub 1)`,
+`0x63c0cddc` returns its input `r0` unchanged. Thus the four APicture words
+passed through by `0x639e3080` are not converted to PAs by this selector.
+
+#### [CFG-traced] Runtime snapshot bounds and probe correction
+
+Bank state `[0x641f0974,0x641f0994)` and eight port rows
+`[0x641ef754,0x641ef914)` are mutable `.bss` inside
+`0x64045400..0x64696c00`. `apl_mov_set_dma_addr` (`0x63777a34`) writes the
+port rows. The observer bounds-checks both spans and maps each with
+`PROT_READ`; their raw pitch/address field semantics remain open. Sequence
+fields `+0x14e/+0x150` and `+0x152/+0x154` feed movie/VFX parameters, but no
+active 2160 pixel-writer clamp has been found.
+
+The updated slot-136 trampoline retries unless APicture dword 0 equals
+`0x000000ff`. Stock construction writes byte `+0=0xff` and clears the
+halfword at `+2`, so that dword is the populated sentinel. The probe atomically
+counts all slot calls, records the ordinal when the first packet is copied, saves the source
+VA at telemetry `+0x34`, and snapshots 24 words before publishing DONE. The
+old `picrec_hi` survey is removed; OFF now logs active `+0x00..+0x3f` heads,
+seven full YC rows, the packet, and bounded APL snapshots. Expected log size
+with eight active records is 4–6 KB.
+
+#### [Verified offline] Rebuilt probe and bundle
+
+`RouteFYuvProbe.mod` is 6,280 B, SHA-256
+`2aa0fe383f5eaa87b7246514e7a599df1fe98770f545130495435df2fdda7785`. Static
+preflight passes with a 128-byte balanced trampoline, atomic call counter,
+192 in-bounds branch/call sites, `f34=0`, BSS 0, and stack max/sum 280/984 B.
+The private bundle was refreshed offline; `verify_bundle()` passes and the
+archive member matches the standalone module byte-for-byte. `MLV2.TAR` is
+378,880 B, SHA-256
+`46aec88d4e557f4acd71cad73c626abec1792206bc62152bd8aa4ad29e02590a`;
+`libJit.so` is 17,116 B, SHA-256
+`ee32c9c1fc694d50e9ce9e24c4a8d1b779c9a5a416715a17409ee2680eb59297`.
+The next camera step remains a read-only capture alongside the verified
+Wall-A modules; no geometry test, staging, or camera run was done.
+
+### Wave 94 (2026-12-13): VCD, FE, YC initializer, and Wall C static pass
+
+- MIPS `CREATE_CH` subtracts `0x60` before its bounds checks: width is 96–4096;
+  height is 96–2160, raised to 2304 by the existing immediate patch at
+  `vcd_firmware.bin+0x118ae8`. Width 3456 passes; `ENC_START` additionally
+  checks 64-pixel stride rounding and 16-byte alignment. Actual ARM geometry
+  remains 3840 wide, and AIC UV-offset/strip-count derivation is unresolved.
+- `ENC_A_PICTURE` CmdNum `0x1f` reads aligned MBUS-window addresses and control
+  bytes. Packet `+0x0c` is a selector, `+0x10` is an address, `+0x14` is not
+  read as an outer command field, and `+0x18` is conditional. No Y/UV plane or
+  pitch semantics are established; ARM `ImolaEncAPicture` words are not proven
+  to be the same offsets in the MIPS command packet.
+- Mode `0x1f` FE `.rodata` rows carry 3376-line dimensions and repeated
+  1968x2376 pairs. The traced consumers copy these into runtime config but
+  show no 2160 trim or proven link to the active pixel writer.
+- `rt_t14` has 6000x3376 movie mode `0x1f` at 23.976 fps; 6000x4000 records
+  are still sentinels, while timed 4000-line rows are 2000 pixels wide and
+  below 24 fps. IMX410/FE/receiver timing coordination is required for Wall C;
+  physical line-time semantics remain unresolved.
+- **Wave 93 correction:** `.bss` YC rows are written by `.text` initializer
+  `0x6392a844` through store helper `0x63d40200`. It loads root
+  `0x6433a2ec` from GOT slot `0x64755058` after spilling the GOT base to stack.
+  The 4K row at `0x6433a378` is initialized to IDs `0x02d7/0x02d9`,
+  3840x2160 in both size pairs, compression 1. The exact initializer trigger
+  remains unknown.
+- Read-only static analysis only: no `.mod` build, bundle change, camera script
+  change, staging, or camera run was performed. Full details are in
+  [WALL_B_TRACE.md](WALL_B_TRACE.md).
+
+### Wave 95 (2026-12-13): Wall B1 `3456x2304` gate map
+
+- `apl_mov_get_table` has no `3456x2304` row. It returns status 1 and profile
+  ID `-1`; its caller does not check that status immediately. The selected APL
+  bank's `kind=2` is a two-slot bound and `0x1fe00` is a byte step in DMA
+  address calculation, not a proven frame size. A new profile also needs a
+  3456 width mapping and a verified bank step; no minimal data-only edit is
+  established.
+- StaticSetInfo's `.text` initializer `0x6392a844` writes YC row `.bss`, but
+  its invocation timing is unresolved. `ImageParam_Sync` can force `1024x684`
+  when a mode field is 2 and area exceeds `0xe1000`; `Sequence_MovieSplit`
+  conditionally clamps to `1920x1080` for selector 1/6 and width above 1920.
+  Neither branch's activity is known for the target recording path.
+- Open-time codec dimensions come from the PRM request (`3840x2160` stock),
+  while Imola start valid size comes from YC/start parameters. Builder
+  `0x639f12bc` maps valid W/H to packet `+0x14/+0x18`, CanvasSizeX/line-pitch
+  input to `+0x1c`, and `YcCompress=1` to InputFormat byte `+0x50=3`.
+- VCD nested geometry bounds accept even `3456x2304` with stride 3456 and zero
+  X offset. The existing MIPS patch raises CREATE_CH's height limit to 2304;
+  ARM-to-MIPS format-field mapping and the `+0x1c` live pitch remain unproven.
+  Both Wall-A Stage3 geometry values currently inject `3840x2304`; target value
+  is `0x09000d80`.
+- Unit `0x02d9`'s 8,294,400-B configured leaf exceeds the target's pixel count,
+  but does not prove AIC output capacity. The read-only RouteFYuvProbe capture
+  should correlate all four YC sizes, APL ID/bank values, start packet fields,
+  and Y/UV bases/strides before any geometry test.
+- Static only: no module or bundle build/edit, camera script change, staging,
+  or camera run. File offsets and unresolved joins are recorded in
+  [WALL_B_TRACE.md](WALL_B_TRACE.md).
+
+### Wave 96 (2026-12-13): VFX / APL / ARM-to-MIPS closure
+
+- ARM `ImolaEncStart` packet bytes are copied from `+0x08` to the shared MIPS
+  block: ARM `+0x14/+0x18/+0x1c/+0x50` map to nested MIPS
+  `+0x0c/+0x10/+0x14/+0x48` (width/height/stride/format). Format 3's numeric
+  checks accept `3456x2304`, stride 3456, zero X offset.
+- APL profile miss returns ID `-1`, which reaches an unchecked
+  `base+0x38*id` config read. No `3456x2304` row or safe data-only extension is
+  established. Bank step `0x1fe00` is slot-address arithmetic; its frame
+  geometry meaning remains unknown.
+- StaticSetInfo's trigger lifetime and full YC-size propagation remain open.
+  VFX forwards sequence heights through IPC, but its final hardware sink is
+  unresolved; the pool-665 descriptors are on VDF paths and are not linked to
+  the movie REC pixel writer.
+- Static analysis only. No camera artifacts were rebuilt, repacked, deployed,
+  or changed. Full addresses, file offsets, and limits are in
+  [WALL_B_TRACE.md](WALL_B_TRACE.md).
+- Added the stdlib-only probe log parser at
+  [decode_yuv_probe.py](scripts/decode_yuv_probe.py); its synthetic
+  `--selftest` passes.
+
+### Wave 97 (2026-12-14): C0260 APL port evidence and Wall B1 readiness
+
+- C0260 shows the live `0x02d9` slot step `0x7e9000`: Port 0 base
+  `0x24000000`, Port 1 right-half candidate `0x247e9780` (= next slot plus
+  `0x780`), and APicture `+0x0c` equal to slot 2 base `0x24fd2000`. The
+  `3456x2304` byte count `0x798000` is 331,776 B below the configured leaf;
+  the target right-half delta `0x6c0` remains an arithmetic inference.
+- Decoded `.rodata` APL config rows at `0x63e052a0` are 0x38-byte templates
+  copied unchanged by `0x63779004`; rows 0/1/3/`0x13` all contain `0x21c`
+  in words 11 and 13. Port writes at `0x641ef754` are produced by
+  `0x63777a34`, but the runtime right-half input and other field semantics
+  remain open.
+- VFX sends operation `0x10` through `0x63a4af18` / `0x63a4914c`; the service
+  receiver and pixel-writer sink were not identified. YC W2/H2 feeds sequence
+  `+0x14e/+0x150`; W1/H1 and the zero secondary pair feed different fields,
+  and automatic propagation to all four `McAvcYcData` sizes is unproven.
+- **Not ready to build the first Wall B1 test module:** APL lookup miss still
+  indexes ID `-1`, width selection is a `.text` immediate `0xf00`, secondary
+  YC/VFX geometry and StaticSetInfo lifetime are unresolved, and Stage3 target
+  words plus CanvasSizeX need separate verified updates. Static analysis only;
+  no module, bundle, camera script, or camera state was changed. Full gate
+  table and raw row values are in [WALL_B_TRACE.md](WALL_B_TRACE.md).
+
+### Wave 98 (2026-12-14): route comparison and remaining writer blocker
+
+- C0260 runtime blocks at `0x641ef7c4` and `0x641ef7fc` exactly copy APL
+  `.rodata` profile IDs 0 and `0x13`. The `0x21c` words equal 540, but no
+  consumer proves `4*540` is the hardware write height. `0x641ef83c..8a0`
+  writer/source and the `+0x780` input calculation remain unresolved.
+- VFX op `0x10`/route `0x01300000` has no identified receiver. A single stored
+  Thumb pointer to the StaticSetInfo veneer exists at `0x646c7654`, but its
+  registration consumer and boot-versus-mode/REC lifetime remain unknown.
+- `0x63955c24` pin rows source Record/Canvas/Valid/Target from per-pin object
+  offsets `+0x96/+0x98`, `+0x92/+0x94`, `+0x96/+0x98`, `+0x96/+0x98`; the
+  fallback uses `r4+0x20`, `+0x24`, `+0x2c`, `+0x34`. YC Row 1 is not proven
+  to supply these fields. CanvasSizeX-to-`start_event+0x2c` also remains open.
+- DMM census found no compatible larger registered unit: `0x02d7` has two
+  `0x8dd800` records, while `0x02d9` has six `0x7e9000` records. Larger units
+  `0x50504` and `0x369` have enough configured records/bytes but no bounded
+  registry hit or verified parent compatibility.
+- Route 1 (`3840x2304`) avoids width-specific edits but lacks a verified
+  larger DMM ring and height-field mapping. Route 2 (`3456x2304`) fits the
+  live `0x02d9` leaf numerically, but needs the `0xf00->0xd80` width path,
+  Stage3 target retuning, and verified `+0x6c0` offset. Neither route is fully
+  mapped; the shared blocker is the missing APL/VFX-to-pixel-writer geometry
+  chain. No module or camera action was performed. Details in
+  [WALL_B_TRACE.md](WALL_B_TRACE.md).
+
+### Wave 99 (2026-12-14): test A/B go-no-go
+
+- `apl_mov_set_dma_addr` maps `[seq+0x24]` through the resolver into Port 1's
+  `+0x30`; this is the input for C0260's `+0x780`, but its producer is unknown.
+  Profile row words `+0x2c/+0x34` reach MMIO at `0xf3851c00`,
+  `0xf3951c38`, and `0xf3951c40`; their height/line-count semantics are not
+  established. The repeated BSS config block has no writer in the audited APL
+  range.
+- The StaticSetInfo pointer at `0x646c7654` is in an untyped linked record;
+  its consumer and invocation lifetime remain unresolved. The YC pin writer
+  sources Record/Valid/Target from object `+0x96/+0x98` and Canvas from
+  `+0x92/+0x94`; YC Row 1 is not proven to feed those object fields. The
+  `sp+0x50` CanvasSize copy is not connected to state `+0x798` / event `+0x2c`.
+- VFX op `0x10` is sent through an RTOS vtable slot `+0x1d4`; the receiver is
+  unknown and no 2160 ceiling was found in the bounded sender path. Both test
+  sizes miss the current exact-size APL lookup and would reach unchecked
+  profile index `-1` without lookup/profile handling.
+- **Test A (`3840x2048`): NO-GO.** It preserves width and `0x02d9` capacity;
+  candidate height inputs are row-1 W/H pairs, exact-size lookup rows,
+  geometry rows (`2160->2048`, `540->512`), profile words (`0x21c->0x200`),
+  and Stage3 targets `0x08000f00`. These fields are not proven to control
+  active write height.
+- **Test B (`3456x2304`): NO-GO.** Keep `0x02d9`; candidate gates are YC and
+  APL size/profile rows, `.text` width mapping `0xf00->0xd80`, Stage3 targets
+  `0x09000d80`, the right-half `+0x780->+0x6c0`, and CanvasSizeX/YC pin sizes.
+  The remaining shared gate is the missing end-to-end APL/VFX-to-pixel-writer
+  geometry map; B also has unresolved width/pitch propagation. No artifacts
+  were rebuilt and no camera test was run.
+
+### Wave 100 (2026-12-14): APL 2048 shrink-only diagnostic prepared
+
+- Built `WallB1Apl2048.mod` to patch four 32-bit `0x21c` profile words to
+  `0x200`, two 16-bit `0x870` geometry heights to `0x800`, and two 16-bit
+  `0x21c` fields to `0x200`. Firmware bytes and offsets are pinned in
+  `WALL_B_TRACE.md`; all eight prechecks/readbacks are guarded in the module.
+- The `0x641ef83c..0x641ef8a0` BSS writer remains unresolved. Candidate
+  templates at `0x63e08c7c` / `0x63e09058` are not proven initializer sources.
+- Static build gates passed: zero hooks/BSS, `f34=0`, 80-byte lifecycle frame
+  (112-byte maximum frame), and no out-of-bounds direct branch/call. The
+  refreshed `MLV2.TAR` SHA-256 is
+  `3c6e6ede6216a0b5a97fbf4f131ae9df7850da66c308af789222baa93e8b4ed0` and
+  `libJit.so` is `b54d75ca6707f06cb28eed21ea4479f67027d122170bacd955bee90ec4e01bb5`;
+  the four existing modules remained unchanged. `verify_bundle()` passed; no
+  camera action occurred.

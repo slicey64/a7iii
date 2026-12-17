@@ -309,8 +309,6 @@ NOINLINE void route_f_stage3b2_on(void)
     u32 hook_after = *hook;
     __sync_synchronize();
     if (hook_after != TRAMP_HOOK) {
-        if (hook_after == TRAMP_HOOK) *hook = STOCK_HOOK;
-        __sync_synchronize();
         if (*hook == STOCK_HOOK) zero_window(window_words);
         log_value("route_f_stage3b2_on armed_hook_readback", hook_after);
         log_text("route_f_stage3b2_on armed=FAIL hook_readback");
