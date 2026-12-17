@@ -37,6 +37,7 @@ rea_evidence/
 *.mod
 
 k1*.sh
+k2*.sh
 HANDOFF_*.md
 AUDIT_*.md
 codex-*.md
@@ -48,4 +49,13 @@ codex-runs/
 handoffs/
 camera_logs/
 camera_proc/
+WAVE*.md
+wave*.log
+STAGE*.md
+STEP0_COVERAGE.md
+SGC1*.md
+SENSOR_REGLIST_TRACE.md
+SELECTOR_TRACE.md
+k4*.md
+HANDOFF*.md
 
