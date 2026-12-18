@@ -50,6 +50,9 @@ handoffs/
 camera_logs/
 camera_proc/
 WAVE*.md
+!WAVE131B_REPORT.md
+!WAVE132B_REPORT.md
+!WAVE133B_REPORT.md
 wave*.log
 STAGE*.md
 STEP0_COVERAGE.md

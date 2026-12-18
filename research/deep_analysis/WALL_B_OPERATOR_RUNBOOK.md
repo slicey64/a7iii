@@ -695,3 +695,236 @@ Private bundle directory: `/home/brennan/Downloads/a7iii-mods-private-main/a7iii
    3. **Wall B1 Spica Ret Trace** OFF third. It restores `0x4c0eb57f`, polls every 50 ms until three equal reads or 30 polls, verifies the 312-byte trampoline and trailing zero slack, logs the header and both tuple banks, and clears the window only after a successful drain.
 5. Fetch Clip 2 logs before power-cycling with the same `fetch_mod_log.py` command.
 6. Retain `wall_b1_spica_ret_trace.log`, `route_f_yuv_probe.log`, and `wall_b1_shrink2048_minus_h1.log` from both fetches for review.
+
+## Wave 131b — Two-clip Spica 2048 fallback fix + error/YUV traces
+
+The Path 1A module patches five aligned words on firmware page PA
+`0x03a45000` / VA `0x63a45000`. It leaves the stock `(0x7c0, 0x870)`
+1984x2160 case unchanged and routes `(0x7c0, 0x800)` 1984x2048 through the
+special-case writes. This is an operator procedure only; Wave 131b built and
+emulated the artifacts offline and did not arm a module or run a camera.
+
+### Verified offline artifacts
+
+Private bundle directory:
+`/home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main`
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `MLV2.TAR` | 450,560 B | `e9c9488d08c7cda920c1616f556aa9c56f8a6b28799e95348df1777a242fef14` |
+| `libJit.so` | 17,116 B | `8102152edcc6ecf398e808f48f308adf4891f58dca9bf0ca0136271c3dec77b9` |
+| `WallB1Spica2048Fix.mod` | 2,600 B | `4663e302853e7e7ff5cce2a98a3c21955bd38d38727771d8dde4ea1fa6aa50f5` |
+
+### Preconditions (one cold boot)
+
+1. Cold-boot into settled **Movie / Full Frame / XAVC S 4K 24p 100M**.
+2. Keep the other Wall B trace modules (**Wall B1 Gate Trace**, **Funnel
+   Trace**, **Teardown Trace**, **Mask Trace**, **Wrapper Trace**, and **Spica
+   Ret Trace**) OFF. Keep Wall-A modules (**Route F Stage 3B-1b**, **VCD Patch
+   2304**, and **Route F Stage 3B-2**) OFF.
+3. Stage the refreshed pack to RAM using the normal operator workflow:
+
+   ```sh
+   cd /home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main
+   sudo .venv/bin/python run_a7m3_ram_test.py --run
+   ```
+
+### Clip 1 — stock 1984x2160 baseline
+
+1. Turn ON in order: **Wall B1 Spica 2048 Fix**, **Wall B1 Err Trace**, then
+   **Route F YUV Trace**. Require the Spica fix log to show
+   `precheck=PASS all_stock` and `armed=PASS`; require the other modules' usual
+   stock-hook and scratch prechecks to pass.
+2. Record about 5 seconds, then STOP. The Spica fix should leave the stock
+   1984x2160 dimensions on the existing branch.
+3. Turn OFF in reverse order: **Route F YUV Trace**, **Wall B1 Err Trace**,
+   then **Wall B1 Spica 2048 Fix**. Require the Spica log to report
+   `status=PASS stock_restored`; require the error tracer to report
+   `drain_ok=PASS` before continuing. If its drain fails, cold-boot before
+   re-arming it.
+4. Fetch the logs before Clip 2 with `fetch_mod_log.py` and keep this fetch
+   with the Clip 1 file.
+
+### Clip 2 — 1984x2048 shrink and fallback fix
+
+1. Stay in the same cold boot and settled recording mode. Turn ON in this
+   order: **Wall B1 Spica 2048 Fix**, **Wall B1 Err Trace**, **Wall B1 Shrink
+   2048 Minus H1**, then **Route F YUV Trace**. The shrink module must sit
+   between Err Trace and the YUV probe in this sequence.
+2. Record about 5 seconds, then STOP.
+3. Turn OFF in strict reverse order: **Route F YUV Trace** → **Wall B1 Shrink
+   2048 Minus H1** → **Wall B1 Err Trace** → **Wall B1 Spica 2048 Fix**.
+   Require the shrink and Spica logs to report `status=PASS stock_restored`,
+   and Err Trace to report `drain_ok=PASS`. If the drain fails, cold-boot
+   before another arm.
+4. Fetch the logs before power-cycling. Preserve both clips and the Clip 2
+   logs (`wall_b1_spica_2048_fix.log`, `wall_b1_err_trace.log`,
+   `wall_b1_shrink2048_minus_h1.log`, and `route_f_yuv_probe.log`) for review.
+
+The operator log path for the new module is
+`/tmp_bt/wall_b1_spica_2048_fix.log`. Fetching this path is included in
+`scripts/fetch_mod_log.py`'s default list.
+
+## Wave 132b — Archived procedure: Spica ISR trace with 2048 fix and YUV probe
+
+**Historical build only.** `WallB1SpicaIsrTrace.mod` has been moved unchanged
+to the sibling `components_archive/` directory and is not in the current
+16-module pack. Wave 133b below replaces this trace in the current procedure.
+
+`WallB1SpicaIsrTrace.mod` hooks the Spica epilogue at `0x63a45340`. It records
+the already-computed `r5` status and guarded fields from the RAM object in
+`r4`; it does not read a Spica MMIO register. The `0x280` scratch window at
+`0x64695f00..0x6469617f` is shared with the earlier Wall B trace modules.
+`WallB1Spica2048Fix` uses no scratch, and `RouteFYuvProbe` uses a disjoint
+window, so those modules can be co-armed in the order below.
+At the time of the Wave 132b build, the pack kept exactly 16 modules to fit
+the loader's `cmp r3, #0xf` slot cap; older modules are stored under the
+sibling `components_archive/` directory and are not packaged.
+
+### Verified offline artifacts
+
+Private bundle directory:
+`/home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main`
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `MLV2.TAR` | 337,920 B | `639a3d1fef0c165f0bb0730ff93fa770e60a4f95ecfb245701db9eeb758abe32` |
+| `libJit.so` | 17,116 B | `511aa607369b8900faa4fefa0bbdee04594e8f54df353f16d510eee207e4976f` |
+| `WallB1SpicaIsrTrace.mod` | 5,400 B | `a426073bad2fdce699de4cd5bbc370a0692559dec4a9bf4b87245a59157fbaac` |
+| `WallB1Spica2048Fix.mod` | 2,600 B | `4663e302853e7e7ff5cce2a98a3c21955bd38d38727771d8dde4ea1fa6aa50f5` |
+| `WallB1Shrink2048MinusH1.mod` | 2,460 B | `f8122c3ee6eaa6f6f2712559ea32c56a709c42ef41caf8a2ca35875f640d742d` |
+| `RouteFYuvProbe.mod` | 9,388 B | `2eeb59c4124dd279eefa1827f7221ca98b69172f91f6a9109950ee9dace026d6` |
+
+The rebuilt TAR contains 16 `.mod` files (19 members including the 3 core
+files). The 17 archived modules are outside `components/` and are not
+loaded or displayed by this pack.
+
+### Preconditions (one settled Movie 4K 24p 100M session)
+
+1. Cold-boot into **Movie / Full Frame / XAVC S 4K 24p 100M** and wait for
+   the camera to settle. Keep **Wall B1 Gate Trace**, **Funnel Trace**,
+   **Teardown Trace**, **Mask Trace**, **Wrapper Trace**, **Err Trace**,
+   **Spica Ret Trace**, and every other module using
+   `0x64695f00..0x6469617f` OFF for both clips.
+2. Keep Wall-A modules **Route F Stage 3B-1b**, **VCD Patch 2304**, and
+   **Route F Stage 3B-2** OFF. **Route F YUV Trace** is safe to co-arm because
+   its scratch range is disjoint.
+3. Stage the refreshed pack to RAM with the normal operator workflow.
+
+### Clip 1 — stock Spica geometry
+
+1. Turn ON in this order:
+   1. **Wall B1 Spica ISR Trace**. Require
+      `precheck_hook_raw=0xbd384628`,
+      `precheck=PASS stock_hook zero_0x280`,
+      `armed_hook_raw=0x966ef050`, and `armed=PASS telemetry_only`.
+   2. **Wall B1 Spica 2048 Fix**. Require its all-stock precheck and armed
+      status to pass.
+   3. **Route F YUV Trace**. Require its stock-hook and zero-scratch prechecks
+      to pass.
+2. Record about five seconds, then STOP.
+3. Turn OFF in strict reverse order:
+   1. **Route F YUV Trace**.
+   2. **Wall B1 Spica 2048 Fix**; require `status=PASS stock_restored`.
+   3. **Wall B1 Spica ISR Trace**; require
+      `off_hook_after=0xbd384628`, `drain_ok=PASS`,
+      `trampoline_readback=PASS`, `unused_slack=PASS`, and
+      `status=PASS stock_restored`.
+4. Fetch Clip 1 logs before Clip 2. If the ISR trace reports
+   `drain_ok=FAIL` and `zero_window=SKIPPED_DRAIN_FAIL`, the scratch is kept
+   for safety; cold-boot before another arm.
+
+### Clip 2 — shrink plus Spica 2048 fix
+
+1. If Clip 1 drained cleanly, remain in the same cold boot and settled mode.
+2. Turn ON in this order:
+   1. **Wall B1 Spica ISR Trace**.
+   2. **Wall B1 Spica 2048 Fix**.
+   3. **Wall B1 Shrink 2048 Minus H1** (leave H1 stock).
+   4. **Route F YUV Trace**.
+3. Record about five seconds, then STOP.
+4. Turn OFF in strict reverse order:
+   1. **Route F YUV Trace**.
+   2. **Wall B1 Shrink 2048 Minus H1**; require stock restoration.
+   3. **Wall B1 Spica 2048 Fix**; require `status=PASS stock_restored`.
+   4. **Wall B1 Spica ISR Trace**; require the live hook restore, clean drain,
+      trampoline/slack readbacks, and `status=PASS stock_restored`.
+5. Fetch logs before power-cycling. Retain
+   `wall_b1_spica_isr_trace.log`, `wall_b1_spica_2048_fix.log`,
+   `wall_b1_shrink2048_minus_h1.log`, and `route_f_yuv_probe.log` for both
+   clips.
+
+The ISR log reports `total_calls`, per-channel success/error counts, four
+write-once tuples, and a four-entry rolling ring. `r5_status=0xffffffff`
+marks the error return. A zero `total_calls` means this epilogue was not
+observed during the clip and points to an earlier completion-path stall; it
+does not by itself identify which upstream stage stopped progress. The fetcher
+includes `/tmp_bt/wall_b1_spica_isr_trace.log` in its default paths.
+
+## Wave 133b — Current RCV ISR trace, Spica 2048 fix, and YUV probe procedure
+
+`WallB1RcvIsrTrace.mod` replaces the archived `WallB1SpicaIsrTrace.mod` in the
+current 16-module pack. It hooks `0x63a374d8`, reads no MMIO registers, and
+uses the shared scratch window `0x64695f00..0x6469617f`. This window is
+mutually exclusive with the Wall-B1 diagnostic traces listed in the Wave 132b
+preconditions and with the three Wall-A modules. `WallB1Spica2048Fix`,
+`WallB1Shrink2048MinusH1`, and `RouteFYuvProbe` are co-armable with this trace;
+the YUV probe uses a disjoint scratch range.
+
+### Current offline bundle pins
+
+Private bundle directory:
+`/home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main`
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `MLV2.TAR` | 337,920 B | `f0a478c0faf06558c2e1b2a105b97d5e6bf95aecc1f39a5e2d1f42dcf3195307` |
+| `libJit.so` | 17,116 B | `30e2d36f3831a916cb6b9a37a75d8b8ec258972972bf50095dd82ad4efce85ad` |
+| `WallB1RcvIsrTrace.mod` | 5,280 B | `0fb83b362485b907a0a2df9a1df2622881e9a61114056defe540578a7d675266` |
+| archived `WallB1SpicaIsrTrace.mod` | 5,400 B | `a426073bad2fdce699de4cd5bbc370a0692559dec4a9bf4b87245a59157fbaac` |
+
+The current TAR has exactly 16 `.mod` members. All 19 TAR files match their
+same-named `components/` inputs byte-for-byte. The previous Spica trace hash
+is unchanged in `components_archive/` and is not packed.
+
+### Preconditions
+
+1. Use one settled Movie / Full Frame / XAVC-S 4K 24p 100M session.
+2. Keep `WallB1ErrTrace`, `WallB1SpicaRetTrace`, `WallB1MaskTrace`,
+   `WallB1WrapperTrace`, `WallB1TeardownTrace`, `WallB1FunnelTrace`,
+   `WallB1GateTrace`, the archived `WallB1SpicaIsrTrace`, and Wall-A modules
+   OFF because they share or conflict with this scratch range.
+3. `WallB1Spica2048Fix`, `WallB1Shrink2048MinusH1`, and `RouteFYuvProbe`
+   can be co-armed in the order below. Stage the current pack through the
+   normal operator workflow.
+
+### Clip 1 — stock geometry
+
+1. Turn ON in order: `WallB1RcvIsrTrace`, `WallB1Spica2048Fix`, then
+   `RouteFYuvProbe`. For the RCV trace require
+   `precheck=PASS stock_hook zero_0x280`, `armed_hook_raw=0x95a2f05e`, and
+   `armed=PASS telemetry_only`.
+2. Record about five seconds, then STOP.
+3. Turn OFF in strict reverse order: `RouteFYuvProbe`,
+   `WallB1Spica2048Fix`, then `WallB1RcvIsrTrace`. For the RCV trace require
+   `off_hook_after=0x815df000`, `drain_ok=PASS`,
+   `trampoline_readback=PASS`, `unused_slack=PASS`, and
+   `status=PASS stock_restored`.
+4. Fetch logs before Clip 2. If the trace reports
+   `zero_window=SKIPPED_DRAIN_FAIL`, leave the retained scratch untouched and
+   cold-boot before another arm.
+
+### Clip 2 — shrink plus Spica 2048 fix
+
+1. If Clip 1 drained cleanly, remain in the same settled session.
+2. Turn ON in order: `WallB1RcvIsrTrace`, `WallB1Spica2048Fix`,
+   `WallB1Shrink2048MinusH1`, then `RouteFYuvProbe`.
+3. Record about five seconds, then STOP.
+4. Turn OFF in strict reverse order: `RouteFYuvProbe`,
+   `WallB1Shrink2048MinusH1`, `WallB1Spica2048Fix`, then
+   `WallB1RcvIsrTrace`. Require each hook to restore stock and require the
+   trace's clean drain, trampoline/slack readbacks, and
+   `status=PASS stock_restored`.
+5. Fetch `wall_b1_rcv_isr_trace.log`, `wall_b1_spica_2048_fix.log`,
+   `wall_b1_shrink2048_minus_h1.log`, and `route_f_yuv_probe.log` for both
+   clips. The fetcher includes `/tmp_bt/wall_b1_rcv_isr_trace.log` by default.
