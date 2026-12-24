@@ -2,7 +2,7 @@
 
 This is my repository containing work outlining:
 - reverse-engineered documentation of av-cam.bin, vcd-firmware.bin and numerous other .cpp locations in the 4.04 firmware binary
-- scripts to create .mod files to add to the a7iii mod-loader (not included, see [prism-research](https://github.com/AlphaPrism-dev/prism-research)
+- scripts to create .mod files to add to the a7iii mod-loader (see [prism-research](https://github.com/AlphaPrism-dev/prism-research) for better info on the mod stuff)
 
 I didn't include any of my actual decompilation work in the repo; I don't want a copyright strike. This is solely documentation found utilizing firmware downloaded from Sony themselves (particularly the macOS version)
 
@@ -15,7 +15,7 @@ The MLV2.TAR script is in another folder in my ssd and I'll probably remember to
 - `/macos` older macos scripts, you can run any scripts in /linux on a mac anyways
 - `/windows` older windows based scripts as well as the original camera_private folder output, and tools the scripts all run on. even if you aren't running it on windows, you need this folder
 - `/research` this is the rest of my research. i've been writing basically everything over the last 2 weeks probably longer into `/research/deep_analysis`. in there you'll find the .c files for mod scripts to build, more decompilation work and in the FINDINGS.md file it shows basically everything i've done since moving to that folder.
-
+- `/pack` custom wip version of [pogi's](https://github.com/abetllacer/a7iii-mods-private) and [prism's](https://github.com/AlphaPrism-dev/prism-research) modpack. the built mlv2.tar i honestly wouldn't recommend flashing, it just has a ton of my own work in progress mods and basically nothing actually usable. no open-gate, old 4:2:2 mod, if you want actual functionality check out [pogi's repo](https://github.com/abetllacer/a7iii-mods-private), he's the goat
 
 ### Python .venv quicksetup
 
