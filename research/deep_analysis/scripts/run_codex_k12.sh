@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # run_codex_k12.sh -- launch K12 (RouteFStage3B0.mod, read-only observation) via codex_task.sh.
 #
-# Build brief: deliverables are route_f_stage3b0_mod/ plus the built .mod; the tail checks
+# Build brief: deliverables are mods/archive/route_f_stage3b0_mod/ plus the built .mod; the tail checks
 # that the source contains no geometry-write constant and that the Unicorn selftest passes.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEF="$DOCS/briefs/k12_route_f_stage3b0.md"
-MOD="$DOCS/route_f_stage3b0_mod/build/RouteFStage3B0.mod"
+BRIEF="$DOCS/docs/history/briefs/k12_route_f_stage3b0.md"
+MOD="$DOCS/mods/archive/route_f_stage3b0_mod/build/RouteFStage3B0.mod"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNLOG="$LOGDIR/$STAMP-k12-route-f-stage3b0.log"
 
@@ -76,7 +76,7 @@ rc="$(printf '%s\n' "$sentinel" | awk '{print $2}')"
 say "K12: built $(basename "$MOD") ($(stat -c %s "$MOD") B, sha256 $(sha256sum "$MOD" | awk '{print $1}'))"
 
 # The whole point of 3B-0 is that it writes no geometry. Fail loudly if the source says otherwise.
-SRC="$DOCS/route_f_stage3b0_mod/route_f_stage3b0.c"
+SRC="$DOCS/mods/archive/route_f_stage3b0_mod/route_f_stage3b0.c"
 if [[ -f "$SRC" ]]; then
     bad=0
     for pat in 0x09000d80 0x08700cc0 0x08700d80 0x85d7d4 libmpr; do
@@ -86,10 +86,10 @@ if [[ -f "$SRC" ]]; then
 else
     say "K12: WARNING missing $SRC"
 fi
-TEST="$DOCS/route_f_stage3b0_mod/test_route_f_stage3b0_unicorn.py"
+TEST="$DOCS/mods/archive/route_f_stage3b0_mod/test_route_f_stage3b0_unicorn.py"
 if [[ -f "$TEST" ]]; then
     say "K12: running Unicorn selftest"
-    if "$DOCS/open_gate_mod/.venv/bin/python" -I "$TEST" 2>&1 | tee -a "$RUNLOG" | tail -12; then
+    if "/home/brennan/.venv-a7iii/bin/python" -I "$TEST" 2>&1 | tee -a "$RUNLOG" | tail -12; then
         say "K12: selftest PASSED"
     else
         say "K12: selftest FAILED"; exit 1

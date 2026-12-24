@@ -1,0 +1,22 @@
+# local-only
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+backup_*/
+camera_clips/
+camera_logs/
+a7m3_ram_test_log.json
+# old working copies (git history replaces them)
+*.pre_*
+HANDOFF.md.pre_*
+*.orig
+*.upstream_*
+# build intermediates (the built .mod files live in components/)
+src/*/build/
+src/*/build_liro/
+share/*.zip
+# never commit
+*.MP4
+*.mp4
+*.XML

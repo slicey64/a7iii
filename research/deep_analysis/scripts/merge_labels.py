@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Fold labels/*.jsonl back into functions.json (Codex runs this in phase 3).
 
-Usage: python3 merge_labels.py [functions.json] [labels_dir]   (defaults: functions.json, labels/)
+Usage: python3 merge_labels.py [functions.json] [labels_dir]   (defaults: workspace functions.json, datasets/labels/)
 Confidence gate: >=0.6 becomes 'name'; below becomes 'name_candidate' for review (never hardens a
 cheap guess into a fact). Prints a coverage summary for the docs/10 scorecard."""
 import sys, json, glob, os
+from pathlib import Path
 from collections import Counter
 
 GATE = float(os.environ.get("MERGE_GATE", "0.6"))  # 0.5 suits this binary (RTTI-inferred names cap ~0.6)
-funcs_path = sys.argv[1] if len(sys.argv) > 1 else "functions.json"
-labels_dir = sys.argv[2] if len(sys.argv) > 2 else "labels"
+ROOT = Path(__file__).resolve().parent.parent
+funcs_path = sys.argv[1] if len(sys.argv) > 1 else ROOT / "functions.json"
+labels_dir = sys.argv[2] if len(sys.argv) > 2 else ROOT / "datasets" / "labels"
 
 data = json.load(open(funcs_path))
 by_va = {str(f["va"]): f for f in data} if isinstance(data, list) else \

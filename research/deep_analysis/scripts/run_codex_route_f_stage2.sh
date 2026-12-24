@@ -4,9 +4,9 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEF="$DOCS/briefs/k8_route_f_stage2.md"
+BRIEF="$DOCS/docs/history/briefs/k8_route_f_stage2.md"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNLOG="$LOGDIR/$STAMP-k8-route-f-stage2.log"
 
@@ -55,6 +55,6 @@ say "K8: sentinel says $sentinel"
 rc="$(printf '%s\n' "$sentinel" | awk '{print $2}')"
 [[ "$rc" == "0" ]] || { say "K8: FAILED (rc=$rc)"; exit 1; }
 
-mod="$DOCS/route_f_stage2_mod/build/RouteFStage2.mod"
+mod="$DOCS/mods/archive/route_f_stage2_mod/build/RouteFStage2.mod"
 [[ -f "$mod" ]] || { say "K8: missing built $mod"; exit 1; }
 say "K8: built $(basename "$mod") ($(stat -c %s "$mod") B, sha256 $(sha256sum "$mod" | awk '{print $1}'))"

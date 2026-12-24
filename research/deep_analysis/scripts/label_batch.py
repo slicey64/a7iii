@@ -2,7 +2,7 @@
 """Bulk-label a batch of functions with the DeepSeek API (flash). Direct API, no agent loop.
 
 Usage:
-  DEEPSEEK_API_KEY=sk-...  python3 label_batch.py batches/<subsys>.jsonl [labels/<subsys>.jsonl]
+  DEEPSEEK_API_KEY=sk-...  python3 label_batch.py datasets/batches/<subsys>.jsonl [datasets/labels/<subsys>.jsonl]
 Env:
   DEEPSEEK_API_KEY   (required)
   DEEPSEEK_MODEL     (default 'deepseek-chat'; set to your flash model id, e.g. the '4.1 flash' one)

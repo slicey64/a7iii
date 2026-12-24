@@ -2,8 +2,8 @@
 # run1_build.sh -- build the two Run-1 mods via codex, wait for both, then print
 # the exact camera commands for the operator.
 #
-#   stage K4  briefs/k4_step3a_dump_targets.md   -> step3a_dump_mod/   (3 RAWBLK ranges)
-#   stage K5  briefs/k5_libmpr_trace_run1.md     -> libmpr_trace_mod/  (2 entry hooks)
+#   stage K4  docs/history/briefs/k4_step3a_dump_targets.md   -> mods/archive/step3a_dump_mod/   (3 RAWBLK ranges)
+#   stage K5  docs/history/briefs/k5_libmpr_trace_run1.md     -> mods/archive/libmpr_trace_mod/  (2 entry hooks)
 #
 # The stages are independent (different mod trees), so order does not matter and
 # a K4 failure does not invalidate K5. Unlike codex_chain.sh there is no hard
@@ -26,19 +26,19 @@
 #
 # Takes a while. Run it detached and come back:
 #   setsid nohup ./research/deep_analysis/scripts/run1_build.sh \
-#     > research/deep_analysis/codex-runs/run1-build.out 2>&1 &
+#     > research/deep_analysis/runs/codex/run1-build.out 2>&1 &
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEFS="$DOCS/briefs"
-LOGDIR="$DOCS/codex-runs"
+BRIEFS="$DOCS/docs/history/briefs"
+LOGDIR="$DOCS/runs/codex"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
 
 # stage | brief | the source file the stage must have modified
 STAGES=(
-    "K4|$BRIEFS/k4_step3a_dump_targets.md|$DOCS/step3a_dump_mod/step3a_dump.c"
-    "K5|$BRIEFS/k5_libmpr_trace_run1.md|$DOCS/libmpr_trace_mod/libmpr_trace.c"
+    "K4|$BRIEFS/k4_step3a_dump_targets.md|$DOCS/mods/archive/step3a_dump_mod/step3a_dump.c"
+    "K5|$BRIEFS/k5_libmpr_trace_run1.md|$DOCS/mods/archive/libmpr_trace_mod/libmpr_trace.c"
 )
 
 DRY=0 ONLY="" TIMEOUT=10800 POLL=30 ONLY_COMMANDS=0
@@ -70,7 +70,7 @@ print_operator() {
  OPERATOR -- run these yourself. Nothing above touched the camera.
 ================================================================================
 
-Full procedure and the read-out guide: research/deep_analysis/RUN1_OPERATOR_RUNBOOK.md
+Full procedure and the read-out guide: research/deep_analysis/docs/RUN1_OPERATOR_RUNBOOK.md
 Read §6 of it BEFORE judging the logs. Two readings are counter-intuitive:
   * s3a_stagea patched=12/18 stock=6   is SUCCESS, not a partial write.
   * the 0x35ea08/0x35e5ec entry hooks log r2=00000005 r3=00000000 even when the
@@ -78,7 +78,7 @@ Read §6 of it BEFORE judging the logs. Two readings are counter-intuitive:
     by  s3a_timing ... ff=00000006 f1f8=50 f200=50  in step3a_dump.log.
 
 --- 1. pre-flight, no camera needed -------------------------------------------
-cd /home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main
+cd "$(git rev-parse --show-toplevel)/pack"
 python3 run_a7m3_ram_test.py --check
 
 --- 2. arm Run 1 (camera connected, service mode) -----------------------------
@@ -104,8 +104,8 @@ path). Nothing else.
     sudo python3 scripts/fetch_mod_log.py
 
 --- 5. hand back -------------------------------------------------------------
-  camera_logs/<stamp>/step3a_dump.log
-  camera_logs/<stamp>/libmpr_trace.log
+  runs/camera_logs/<stamp>/step3a_dump.log
+  runs/camera_logs/<stamp>/libmpr_trace.log
   ffprobe -hide_banner -show_streams <the clip>
 OPS
     printf '\n'

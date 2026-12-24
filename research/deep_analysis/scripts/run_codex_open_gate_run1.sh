@@ -9,10 +9,10 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEF="$DOCS/briefs/k6_open_gate_run1.md"
-DELIV="$DOCS/open_gate_mod/open_gate_probe.c"
+BRIEF="$DOCS/docs/history/briefs/k6_open_gate_run1.md"
+DELIV="$DOCS/mods/archive/open_gate_mod/open_gate_probe.c"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNLOG="$LOGDIR/$STAMP-k6-open-gate-run1.log"
 
@@ -68,7 +68,7 @@ if [[ "$before" != "absent" && "$(stat -c %Y "$DELIV")" == "$before" ]]; then
     exit 1
 fi
 
-mod="$DOCS/open_gate_mod/build/OpenGateProbe.mod"
+mod="$DOCS/mods/archive/open_gate_mod/build/OpenGateProbe.mod"
 if [[ -f "$mod" ]]; then
     say "K6: built OpenGateProbe.mod ($(stat -c %s "$mod") B, sha256 $(sha256sum "$mod" | awk '{print $1}'))"
 else
@@ -82,11 +82,11 @@ cat <<'NEXT'
  NEXT STEPS AFTER REVIEWING K6 DIFF
 ================================================================================
 1. Copy the updated OpenGateProbe.mod into the pack and rebuild MLV2.TAR:
-   cp /home/brennan/a7iii-deep-analysis/research/deep_analysis/open_gate_mod/build/OpenGateProbe.mod \
-      /home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main/components/OpenGateProbe.mod
-   cd /home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main
+   cp /home/brennan/a7iii-deep-analysis/research/deep_analysis/mods/archive/open_gate_mod/build/OpenGateProbe.mod \
+      "$(git rev-parse --show-toplevel)/pack/components/OpenGateProbe.mod"
+   cd "$(git rev-parse --show-toplevel)/pack"
    python3 build_custom_pack.py
    .venv/bin/python run_a7m3_ram_test.py --check
 
-2. Follow research/deep_analysis/RUN1_OPERATOR_RUNBOOK.md §2-5 on the camera.
+2. Follow research/deep_analysis/docs/RUN1_OPERATOR_RUNBOOK.md §2-5 on the camera.
 NEXT

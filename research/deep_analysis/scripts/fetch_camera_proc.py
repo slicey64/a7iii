@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0 of briefs/k_libmpr_process_enum.md — read the camera's /proc over USB. READ-ONLY.
+"""Phase 0 of docs/history/briefs/k_libmpr_process_enum.md — read the camera's /proc over USB. READ-ONLY.
 
 Answers: which Linux processes map libmpr.so, and what is yama's ptrace_scope. It needs NO
 camera-side code: run_a7m3_ram_test.py's log fetch is a generic arbitrary-path file reader
@@ -15,8 +15,8 @@ present. Finding only one does NOT disprove it -- that needs Phase 1 (LibmprEnum
 samples during normal operation and can also read /proc/<pid>/mem at the patch sites.
 
 Usage (operator runs this; agents do not touch camera/USB/sudo):
-    sudo /path/to/.venv/bin/python fetch_camera_proc.py --probe-only      # 5 s gate, do this first
-    sudo /path/to/.venv/bin/python fetch_camera_proc.py                   # full scan + report
+    sudo /home/brennan/.venv-a7iii/bin/python /home/brennan/a7iii-deep-analysis/research/deep_analysis/scripts/fetch_camera_proc.py --probe-only      # 5 s gate, do this first
+    sudo /home/brennan/.venv-a7iii/bin/python /home/brennan/a7iii-deep-analysis/research/deep_analysis/scripts/fetch_camera_proc.py  # full scan + report
 """
 from __future__ import annotations
 
@@ -24,13 +24,14 @@ import argparse
 import datetime
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import time
 import traceback
 
-DEFAULT_REPO = Path("/home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main")
-DEFAULT_OUT = Path("/home/brennan/a7iii-deep-analysis/research/deep_analysis/camera_proc")
+DEFAULT_REPO = Path(os.environ.get("A7III_PACK_DIR", Path(__file__).resolve().parents[3] / "pack"))
+DEFAULT_OUT = Path("/home/brennan/a7iii-deep-analysis/research/deep_analysis/runs/camera_proc")
 
 # libmpr patch sites (file offset == VA; single R E PT_LOAD at p_offset 0 / p_vaddr 0).
 SITES = {

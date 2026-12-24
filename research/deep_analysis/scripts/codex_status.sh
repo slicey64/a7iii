@@ -13,7 +13,7 @@
 #   3. the log's mtime going quiet
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-LOG="${1:-$(ls -t "$REPO"/research/deep_analysis/codex-runs/*.log 2>/dev/null | head -1)}"
+LOG="${1:-$(ls -t "$REPO"/research/deep_analysis/runs/codex/*.log 2>/dev/null | head -1)}"
 [[ -n "${LOG:-}" && -f "$LOG" ]] || { echo "no codex log found"; exit 1; }
 
 AGE=$(( $(date +%s) - $(stat -c %Y "$LOG") ))

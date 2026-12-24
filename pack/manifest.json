@@ -1,0 +1,60 @@
+{
+  "target": "ILCE-7M3",
+  "firmware": "4.04",
+  "version": "v3-usb-ram-custom",
+  "files": {
+    "MLV2.TAR": {
+      "bytes": 194560,
+      "sha256": "e2b56fe8c139e611ad3ea6733dd0627c523b8e435c1acf4560816ccc47d204d0"
+    },
+    "libJit.so": {
+      "bytes": 17116,
+      "sha256": "ff14fc98c0a83541eb8d61315ae71e9aec443b632d3a6f9ddc24418f57b5ddfd"
+    },
+    "RouteFStage3B1b.mod": {
+      "display_name": "Route F Stage 3B-1b",
+      "bytes": 7460,
+      "sha256": "d26ae24c633f8e5eb26aab2d747419aad034da9648eb35b52290e958d5d43d3e"
+    },
+    "RouteFStage3B2.mod": {
+      "display_name": "Route F Stage 3B-2",
+      "bytes": 2568,
+      "sha256": "3166ed5ca9ec2643a01f68863f01c8ed87a7cffb64e66326f8cfe7804ca94cb9"
+    },
+    "RouteFYuvProbe.mod": {
+      "display_name": "Route F YUV Trace",
+      "bytes": 9388,
+      "sha256": "2eeb59c4124dd279eefa1827f7221ca98b69172f91f6a9109950ee9dace026d6"
+    },
+    "WallB1ErrTrace.mod": {
+      "display_name": "Wall B1 Err Trace",
+      "bytes": 4920,
+      "sha256": "dbb862d82e404171a24eaf0db2660104e5e555d05d27a46b03c406adc6136c42"
+    },
+    "WallB1RcvVTableProbe.mod": {
+      "display_name": "Wall B1 RCV VTable Probe",
+      "bytes": 4564,
+      "sha256": "5291592a12073d39448f094983a0fb00a998b96c3fc29e9e498710461948ac7e"
+    },
+    "WallB1Port6StatusProbe.mod": {
+      "display_name": "Wall B1 Port6 Status Probe",
+      "bytes": 5548,
+      "sha256": "d8c0dcdff5227a3301adab6db30238ce33002c0619c7c37ad783012a5263b04f"
+    },
+    "WallB1Shrink2048MinusH1.mod": {
+      "display_name": "Wall B1 Shrink 2048 Minus H1",
+      "bytes": 2460,
+      "sha256": "f8122c3ee6eaa6f6f2712559ea32c56a709c42ef41caf8a2ca35875f640d742d"
+    },
+    "QuickMenu.mod": {
+      "display_name": "Quick Menu",
+      "bytes": 8692,
+      "sha256": "63d93332e36ec86f3cf5dceff273c546343880f2c01fada79f2aae3ff6acd62f"
+    },
+    "ModsUIGpu.mod": {
+      "display_name": "Mods UI GPU",
+      "bytes": 39928,
+      "sha256": "fffe1934ac001124b8cffbbf894f23f02b0e9eaea279131990d00ab743f49a60"
+    }
+  }
+}

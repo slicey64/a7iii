@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # run_codex_k13.sh -- launch K13 (Stage 3B-0 cleanup, stack gate, wave 49/50, runbook) via codex_task.sh.
 #
-# Build brief: deliverables are route_f_stage3b0_mod/ plus the built .mod; the tail checks
+# Build brief: deliverables are mods/archive/route_f_stage3b0_mod/ plus the built .mod; the tail checks
 # that the source contains no geometry-write constant and that the Unicorn selftest passes.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEF="$DOCS/briefs/k14_route_f_stage3b1.md"
-MOD="$DOCS/route_f_stage3b1_mod/build/RouteFStage3B1.mod"
+BRIEF="$DOCS/docs/history/briefs/k14_route_f_stage3b1.md"
+MOD="$DOCS/mods/archive/route_f_stage3b1_mod/build/RouteFStage3B1.mod"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNLOG="$LOGDIR/$STAMP-k14-route-f-stage3b1.log"
 
@@ -76,15 +76,15 @@ rc="$(printf '%s\n' "$sentinel" | awk '{print $2}')"
 # K14 tail checks. 3B-1 is the first build that WRITES geometry, so these
 # check the blast radius: what must change, and what must NOT.
 # ---------------------------------------------------------------------------
-PY="$DOCS/open_gate_mod/.venv/bin/python"
-SRC="$DOCS/route_f_stage3b1_mod/route_f_stage3b1.c"
-BUILD="$DOCS/route_f_stage3b1_mod/build_route_f_stage3b1.py"
-TEST="$DOCS/route_f_stage3b1_mod/test_route_f_stage3b1_unicorn.py"
+PY="/home/brennan/.venv-a7iii/bin/python"
+SRC="$DOCS/mods/archive/route_f_stage3b1_mod/route_f_stage3b1.c"
+BUILD="$DOCS/mods/archive/route_f_stage3b1_mod/build_route_f_stage3b1.py"
+TEST="$DOCS/mods/archive/route_f_stage3b1_mod/test_route_f_stage3b1_unicorn.py"
 FETCH="$DOCS/scripts/fetch_mod_log.py"
-RUNBOOK="$DOCS/STAGE3B1_OPERATOR_RUNBOOK.md"
-REPLY="$DOCS/OPENGATE_HANDOFF_REPLY42.md"
-S3A_MOD="$DOCS/step3a_dump_mod/build/Step3ADump.mod"
-B0_MOD="$DOCS/route_f_stage3b0_mod/build/RouteFStage3B0.mod"
+RUNBOOK="$DOCS/docs/STAGE3B1_OPERATOR_RUNBOOK.md"
+REPLY="$DOCS/docs/history/handoffs/OPENGATE_HANDOFF_REPLY42.md"
+S3A_MOD="$DOCS/mods/archive/step3a_dump_mod/build/Step3ADump.mod"
+B0_MOD="$DOCS/mods/archive/route_f_stage3b0_mod/build/RouteFStage3B0.mod"
 fail=0
 note() { say "K14: $*"; }
 bad()  { say "K14: FAIL  $*"; fail=1; }

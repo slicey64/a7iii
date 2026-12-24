@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # run_codex_k13.sh -- launch K13 (Stage 3B-0 cleanup, stack gate, wave 49/50, runbook) via codex_task.sh.
 #
-# Build brief: deliverables are route_f_stage3b0_mod/ plus the built .mod; the tail checks
+# Build brief: deliverables are mods/archive/route_f_stage3b0_mod/ plus the built .mod; the tail checks
 # that the source contains no geometry-write constant and that the Unicorn selftest passes.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEF="$DOCS/briefs/k13_stage3b0_cleanup.md"
-MOD="$DOCS/route_f_stage3b0_mod/build/RouteFStage3B0.mod"
+BRIEF="$DOCS/docs/history/briefs/k13_stage3b0_cleanup.md"
+MOD="$DOCS/mods/archive/route_f_stage3b0_mod/build/RouteFStage3B0.mod"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNLOG="$LOGDIR/$STAMP-k13-stage3b0-cleanup.log"
 
@@ -76,13 +76,13 @@ rc="$(printf '%s\n' "$sentinel" | awk '{print $2}')"
 # K13 tail checks. The brief's whole point is that K12's digests and selftest
 # passed while three defects stood, so check the DEFECTS, not just the build.
 # ---------------------------------------------------------------------------
-PY="$DOCS/open_gate_mod/.venv/bin/python"     # the only env with pyelftools AND capstone
-S3A_MOD="$DOCS/step3a_dump_mod/build/Step3ADump.mod"
-S3A_SRC="$DOCS/step3a_dump_mod/step3a_dump.c"
-S3A_BUILD="$DOCS/step3a_dump_mod/build_step3a_dump.py"
-S3A_README="$DOCS/step3a_dump_mod/README.md"
-REPLY="$DOCS/OPENGATE_HANDOFF_REPLY40.md"
-RUNBOOK="$DOCS/STAGE3B0_OPERATOR_RUNBOOK.md"
+PY="/home/brennan/.venv-a7iii/bin/python"     # the only env with pyelftools AND capstone
+S3A_MOD="$DOCS/mods/archive/step3a_dump_mod/build/Step3ADump.mod"
+S3A_SRC="$DOCS/mods/archive/step3a_dump_mod/step3a_dump.c"
+S3A_BUILD="$DOCS/mods/archive/step3a_dump_mod/build_step3a_dump.py"
+S3A_README="$DOCS/mods/archive/step3a_dump_mod/README.md"
+REPLY="$DOCS/docs/history/handoffs/OPENGATE_HANDOFF_REPLY40.md"
+RUNBOOK="$DOCS/docs/STAGE3B0_OPERATOR_RUNBOOK.md"
 fail=0
 note() { say "K13: $*"; }
 bad()  { say "K13: FAIL  $*"; fail=1; }
@@ -140,7 +140,7 @@ else
 fi
 
 # Task B: 3B-0 must stay write-free of geometry, and its Unicorn suite must pass.
-SRC="$DOCS/route_f_stage3b0_mod/route_f_stage3b0.c"
+SRC="$DOCS/mods/archive/route_f_stage3b0_mod/route_f_stage3b0.c"
 if [[ -f "$SRC" ]]; then
     bad3b0=0
     for pat in 0x09000d80 0x08700cc0 0x08700d80 0x85d7d4 libmpr; do
@@ -150,8 +150,8 @@ if [[ -f "$SRC" ]]; then
 else
     bad "missing $SRC"
 fi
-for t in "$DOCS/route_f_stage3b0_mod/test_route_f_stage3b0_unicorn.py" \
-         "$DOCS/step3a_dump_mod/test_step3a_dump_unicorn.py"; do
+for t in "$DOCS/mods/archive/route_f_stage3b0_mod/test_route_f_stage3b0_unicorn.py" \
+         "$DOCS/mods/archive/step3a_dump_mod/test_step3a_dump_unicorn.py"; do
     if [[ -f "$t" ]]; then
         note "running $(basename "$t")"
         if "$PY" -I "$t" 2>&1 | tee -a "$RUNLOG" | tail -6; then

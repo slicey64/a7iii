@@ -353,7 +353,7 @@ def choose_batches(args) -> None:
             )
             assigned.add(va)
 
-    out_dir = ROOT / "batches"
+    out_dir = ROOT / "datasets" / "batches"
     out_dir.mkdir(parents=True, exist_ok=True)
     required = {"va", "subsystem_hint", "disasm", "strings", "calls_named", "callers", "callees"}
     for shard in SHARDS:

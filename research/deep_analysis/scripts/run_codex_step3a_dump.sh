@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Launch Codex on briefs/k2_step3a_dump_mod.md (Step3ADump.mod).
+# Launch Codex on docs/history/briefs/k2_step3a_dump_mod.md (Step3ADump.mod).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-BRIEF="$REPO/research/deep_analysis/briefs/k2_step3a_dump_mod.md"
-LOGDIR="$REPO/research/deep_analysis/codex-runs"
+BRIEF="$REPO/research/deep_analysis/docs/history/briefs/k2_step3a_dump_mod.md"
+LOGDIR="$REPO/research/deep_analysis/runs/codex"
 mkdir -p "$LOGDIR"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -21,7 +21,7 @@ build, and Unicorn selftest.
 STANDING CONSTRAINTS:
 - DO NOT touch the camera, service mode, USB, or sudo.
 - Do not commit.
-- Do not modify FINDINGS.md, open_gate_mod/, or libmpr_enum_mod/.
+- Do not modify FINDINGS.md, mods/archive/open_gate_mod/, or mods/archive/libmpr_enum_mod/.
 - Read-only on firmware and ~/bionz-x-research.
 
 Repo: $REPO at HEAD $HEAD_SHA.

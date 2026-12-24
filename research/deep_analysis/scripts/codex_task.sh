@@ -29,7 +29,7 @@ fi
 
 command -v codex >/dev/null || { echo "codex not on PATH" >&2; exit 2; }
 
-LOGDIR="$REPO/research/deep_analysis/codex-runs"
+LOGDIR="$REPO/research/deep_analysis/runs/codex"
 mkdir -p "$LOGDIR"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 LOG="$LOGDIR/$STAMP-$(basename "${BRIEF%.*}").log"

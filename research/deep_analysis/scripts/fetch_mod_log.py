@@ -6,20 +6,21 @@ and times out on >32 KiB files such as multi-toggle libmpr_enum.log) with
 ct1_common.read_service_answer, and preserves partial bytes if a transfer stalls.
 
 Usage (operator runs; read-only MOUNT + SET_FILE_PATH + GET_FILE2 + UNMOUNT only):
-    sudo .venv/bin/python ~/a7iii-deep-analysis/research/deep_analysis/scripts/fetch_mod_log.py
+    sudo /home/brennan/.venv-a7iii/bin/python /home/brennan/a7iii-deep-analysis/research/deep_analysis/scripts/fetch_mod_log.py
 """
 from __future__ import annotations
 
 import argparse
 import datetime
 import importlib.util
+import os
 from pathlib import Path
 import struct
 import sys
 import traceback
 
-DEFAULT_REPO = Path("/home/brennan/Downloads/a7iii-mods-private-main/a7iii-mods-private-main")
-DEFAULT_OUT = Path("/home/brennan/a7iii-deep-analysis/research/deep_analysis/camera_logs")
+DEFAULT_REPO = Path(os.environ.get("A7III_PACK_DIR", Path(__file__).resolve().parents[3] / "pack"))
+DEFAULT_OUT = Path("/home/brennan/a7iii-deep-analysis/research/deep_analysis/runs/camera_logs")
 DEFAULT_PATHS = (
     "/tmp_bt/mods/route_f_stage2.log",
     "/tmp_bt/mods/route_f_stage2a.log",
@@ -46,13 +47,26 @@ DEFAULT_PATHS = (
     "/tmp_bt/wall_b1_err_trace.log",
     "/tmp_bt/wall_b1_spica_ret_trace.log",
     "/tmp_bt/wall_b1_spica_isr_trace.log",
+    "/tmp_bt/wall_b1_spica_param_dump.log",
+    "/tmp_bt/wall_b1_spica_expand_dump.log",
+    "/tmp_bt/wall_b1_rcv_vtable_probe.log",
+    # Entry/early-exit counters from the hook at 0x63a374d8.
+    "/tmp_bt/wall_b1_port6_status_probe.log",
     "/tmp_bt/wall_b1_rcv_isr_trace.log",
+    "/tmp_bt/wall_b1_apl_dma_isr_trace.log",
     "/tmp_bt/wall_b1_spica_2048_fix.log",
+    "/tmp_bt/wall_b1_spica_2048_fix_3e00.log",
     "/tmp_bt/wall_b1_apl2048.log",
     "/tmp_bt/wall_b1_shrink2048.log",
     "/tmp_bt/wall_b1_shrink2048_minus_h1.log",
     "/tmp_bt/wall_b1_text_imm.log",
     "/tmp_bt/wall_b1_yconly2048.log",
+    "/tmp_bt/quickmenu_events.log",
+    "/tmp_bt/quickmenu_osd.log",
+    "/tmp_bt/native_hud_test.log",
+    "/tmp_bt/mods/modsui.log",
+    "/tmp_bt/mods/gpu_blit_test.log",
+    "/tmp_bt/mods/modsui_gpu.log",
 )
 
 

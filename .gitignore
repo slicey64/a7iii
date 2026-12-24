@@ -32,3 +32,21 @@ research/deep_analysis/codex-runs/
 **/*Handoff*
 research/handoffs/
 research/deep_analysis/handoffs/
+# Reorganized deep-analysis generated outputs and runtime data.
+research/deep_analysis/mods/**/build/
+research/deep_analysis/runs/codex/
+research/deep_analysis/runs/camera_logs/
+research/deep_analysis/runs/camera_proc/
+research/deep_analysis/datasets/batches/
+research/deep_analysis/datasets/labels/
+# Pack-local runtime and generated release artifacts.
+pack/.venv/
+pack/releases/*.tar.gz
+**/__pycache__/
+*.pyc
+pack/archive/a7m3_ram_test_log.json
+pack/archive/run_err.txt
+ref_repos/
+# Local firmware caches and external reference checkouts (never commit).
+cache/
+external/

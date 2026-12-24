@@ -1,31 +1,28 @@
 #!/usr/bin/env python3
-import struct
-FW = "/Users/brennanprice/a7iii/fw_unpacked/firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin"
-BASE=0x635C6000
-data=open(FW,"rb").read()
-def off(va): return va-BASE
-def u32(va): return struct.unpack_from("<I",data,off(va))[0]
-STRIDE=0x64; LO=0x63e34054; N=66
-OFF_RES,OFF_MODE,OFF_FPS,OFF_TGT,OFF_PEAK,OFF_CPB=0x04,0x14,0x20,0x38,0x40,0x48
-def tgt(v): return v/15625.0
-def peak(v): return v*8192/1e6
-print(f"{'i':>2} {'va':>10} {'res':>10} {'fps':>4} {'mode':>4} | {'tgt_raw':>9} {'tgtMbps':>7} | {'peak_raw':>8} {'pkMbps':>6}")
-rows=[]
-for i in range(N):
-    b=LO+i*STRIDE
-    res=u32(b+OFF_RES); w=res&0xffff; h=(res>>16)&0xffff
-    fps=u32(b+OFF_FPS)&0xff
-    mode=u32(b+OFF_MODE)
-    t=u32(b+OFF_TGT); p=u32(b+OFF_PEAK)
-    rlabel=f"{w}x{h}"
-    rows.append((i,b,w,h,fps,mode,t,p))
-    print(f"{i:>2} {b:#010x} {rlabel:>10} {fps:>4} {mode:>4} | {t:>9} {tgt(t):>7.1f} | {p:>8} {peak(p):>6.1f}")
-# group counts by resolution
-from collections import Counter
-byres=Counter(f"{w}x{h}" for (_,_,w,h,_,_,_,_) in rows)
-print("\nrecords by resolution:", dict(byres))
-# distinct (res, tgtMbps, peakMbps) combos
-combos=Counter((f"{w}x{h}",round(tgt(t)),round(peak(p))) for (_,_,w,h,_,_,t,p) in rows)
-print("\ndistinct (res, tgtMbps, peakMbps) -> count:")
-for k,v in sorted(combos.items(), key=lambda x:(x[0][0],-x[0][1])):
-    print(f"  {k[0]:>10}  tgt~{k[1]:>3} peak~{k[2]:>3}  x{v}")
+"""Print all pinned FW 4.04 bitrate rows with raw words and decoded values."""
+
+import argparse
+from pathlib import Path
+
+from map_bitrate_table import DEFAULT_FIRMWARE, load_rows
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--firmware", type=Path, default=DEFAULT_FIRMWARE)
+    args = parser.parse_args()
+    rows, digest = load_rows(args.firmware)
+    print(f"binary SHA-256: {digest}")
+    print("idx VA         res_raw   profile level mode     GOP M/N/2N class target_raw target_Mbps cpb1 peak_raw peak_Mbps +0x48")
+    for row in rows:
+        print(
+            f"{row['index']:02d} {row['va']} {row['resolution_raw']} "
+            f"{row['profile_idc']} {row['level_idc']} {row['mode_raw']} "
+            f"{row['gop_m']:>2}/{row['gop_n']:>2}/{str(row['gop_2n']):>3} {row['class_raw']} "
+            f"{row['target_raw']} {row['target_mbps']:9.3f} {row['cpb1_exponent']} "
+            f"{row['peak_raw']} {row['peak_mbps']:9.3f} {row['field_48_raw']}"
+        )
+
+
+if __name__ == "__main__":
+    main()

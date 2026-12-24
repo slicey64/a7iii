@@ -909,7 +909,7 @@ def make_batch_record(f: dict, hint: str, data: bytes, by_va: dict[int, dict], m
 
 
 def write_batch(shard: str, selected: list[tuple[dict, str]], data: bytes, by_va: dict[int, dict], md: Cs) -> None:
-    out_dir = ROOT / "batches"
+    out_dir = ROOT / "datasets" / "batches"
     out_dir.mkdir(parents=True, exist_ok=True)
     records = [make_batch_record(f, hint, data, by_va, md) for f, hint in sorted(selected, key=lambda x: parse_va(x[0]["va"]))]
     if any(set(record) != REQUIRED_BATCH_KEYS or len(record["disasm"]) > 40 for record in records):
@@ -1155,7 +1155,7 @@ def mmio_annotations(args) -> None:
 
 
 def replace_findings_section(job: str, body: str) -> None:
-    path = ROOT / "FINDINGS.md"
+    path = ROOT / "docs" / "FINDINGS.md"
     content = path.read_text()
     heading = f"## Wave 3 — {job}"
     section = heading + "\n\n" + body.strip() + "\n"

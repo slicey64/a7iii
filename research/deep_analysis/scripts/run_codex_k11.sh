@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # run_codex_k11.sh -- launch K11 (pre-3B-0 offline disassembly batch) via codex_task.sh.
 #
-# Analysis-only brief: the deliverable is briefs/k11_offline_batch_report.md, not a .mod.
+# Analysis-only brief: the deliverable is docs/history/briefs/k11_offline_batch_report.md, not a .mod.
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEF="$DOCS/briefs/k11_offline_batch.md"
-REPORT="$DOCS/briefs/k11_offline_batch_report.md"
+BRIEF="$DOCS/docs/history/briefs/k11_offline_batch.md"
+REPORT="$DOCS/docs/history/briefs/k11_offline_batch_report.md"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNLOG="$LOGDIR/$STAMP-k11-offline-batch.log"
 

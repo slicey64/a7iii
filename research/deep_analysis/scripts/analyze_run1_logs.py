@@ -3,7 +3,7 @@
 
 Usage:
     python3 -I -B research/deep_analysis/scripts/analyze_run1_logs.py --selftest
-    python3 -I -B research/deep_analysis/scripts/analyze_run1_logs.py --dir <camera_logs_dir>
+    python3 -I -B research/deep_analysis/scripts/analyze_run1_logs.py --dir research/deep_analysis/runs/camera_logs/<stamp>
     python3 -I -B research/deep_analysis/scripts/analyze_run1_logs.py \
         --step3a <step3a_dump.log> --trace <libmpr_trace.log> [--ffprobe <ffprobe.txt>]
 """

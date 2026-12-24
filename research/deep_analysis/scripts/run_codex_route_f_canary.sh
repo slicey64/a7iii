@@ -9,9 +9,9 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 DOCS="$REPO/research/deep_analysis"
-BRIEF="$DOCS/briefs/k7_route_f_canary.md"
+BRIEF="$DOCS/docs/history/briefs/k7_route_f_canary.md"
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUNLOG="$LOGDIR/$STAMP-k7-route-f-canary.log"
 
@@ -60,7 +60,7 @@ say "K7: sentinel says $sentinel"
 rc="$(printf '%s\n' "$sentinel" | awk '{print $2}')"
 [[ "$rc" == "0" ]] || { say "K7: FAILED (rc=$rc)"; exit 1; }
 
-for mod in "$DOCS/route_f_canary_mod/build/RouteFCanary.mod" "$DOCS/step3a_dump_mod/build/Step3ADump.mod"; do
+for mod in "$DOCS/mods/archive/route_f_canary_mod/build/RouteFCanary.mod" "$DOCS/mods/archive/step3a_dump_mod/build/Step3ADump.mod"; do
     [[ -f "$mod" ]] || { say "K7: missing built $mod"; exit 1; }
     say "K7: built $(basename "$mod") ($(stat -c %s "$mod") B, sha256 $(sha256sum "$mod" | awk '{print $1}'))"
 done

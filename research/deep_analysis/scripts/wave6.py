@@ -113,7 +113,7 @@ def main():
     missing = [va for va in targets if va not in by_va]
     confidence_excluded = [va for va in targets if va in by_va and by_va[va].get("confidence") is not None]
     chosen = [va for va in targets if va in by_va and by_va[va].get("confidence") is None]
-    outdir = ROOT / "batches"
+    outdir = ROOT / "datasets" / "batches"
     outdir.mkdir(exist_ok=True)
     shards = [chosen[i:i + 300] for i in range(0, len(chosen), 300)] or [[]]
     for si, shard in enumerate(shards, 1):

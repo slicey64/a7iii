@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # codex_chain.sh -- run the A -> B -> C codex stages in order, per HANDOFF.md §7a.
 #
-#   A  briefs/a_row19_direct_callers.md       who reads rt_t14[19] for the drive?
-#   B  briefs/b_sgc1_copy_call_trampoline.md  spec 0x638e482e to install-grade
-#   C  briefs/c_logging_hook_step2.md         HOOK_PLAN Steps 1+2, the logging hook
+#   A  docs/history/briefs/a_row19_direct_callers.md       who reads rt_t14[19] for the drive?
+#   B  docs/history/briefs/b_sgc1_copy_call_trampoline.md  spec 0x638e482e to install-grade
+#   C  docs/history/briefs/c_logging_hook_step2.md         HOOK_PLAN Steps 1+2, the logging hook
 #
 # The order was A -> C -> B until 2026-12-08; it was swapped to put the spec
 # before the build, for three reasons worth keeping:
@@ -48,7 +48,7 @@
 #
 # Run it detached, because the whole chain takes hours:
 #   setsid nohup ./research/deep_analysis/scripts/codex_chain.sh \
-#     > research/deep_analysis/codex-runs/chain.out 2>&1 &
+#     > research/deep_analysis/runs/codex/chain.out 2>&1 &
 #
 # Completion detection is the .done sentinel codex_task.sh writes, and ONLY
 # that. Do not add process polling: `codex exec` runs inside the long-lived
@@ -58,18 +58,18 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-BRIEFS="$REPO/research/deep_analysis/briefs"
+BRIEFS="$REPO/research/deep_analysis/docs/history/briefs"
 DOCS="$REPO/research/deep_analysis"
-LOGDIR="$DOCS/codex-runs"
+LOGDIR="$DOCS/runs/codex"
 # CODEX_TASK exists so this script's own plumbing can be smoke-tested with a
 # stub; leave it unset for real runs.
 TASK="${CODEX_TASK:-$DOCS/scripts/codex_task.sh}"
 
 # stage | brief | deliverable the stage must produce
 STAGES=(
-    "A|$BRIEFS/a_row19_direct_callers.md|$DOCS/ROW19_CALLER_TRACE.md"
-    "B|$BRIEFS/b_sgc1_copy_call_trampoline.md|$DOCS/SGC1_TRAMPOLINE_TRACE.md"
-    "C|$BRIEFS/c_logging_hook_step2.md|$DOCS/LOGGING_HOOK_DESIGN.md"
+    "A|$BRIEFS/a_row19_direct_callers.md|$DOCS/docs/ROW19_CALLER_TRACE.md"
+    "B|$BRIEFS/b_sgc1_copy_call_trampoline.md|$DOCS/docs/SGC1_TRAMPOLINE_TRACE.md"
+    "C|$BRIEFS/c_logging_hook_step2.md|$DOCS/docs/LOGGING_HOOK_DESIGN.md"
 )
 
 PAUSE=0 DRY=0 ONLY="" FROM="" TIMEOUT=10800 POLL=30
@@ -247,5 +247,5 @@ say "chain : nothing is a finding yet. Next, by §7a:"
 say "chain :   1. verify each report against av-cam.bin -- do not relay"
 say "chain :   2. check the gate counts yourself; codex has twice reported them wrong"
 say "chain :   3. only then commit, and only what verification survived"
-say "chain : reports: $DOCS/ROW19_CALLER_TRACE.md, SGC1_TRAMPOLINE_TRACE.md, LOGGING_HOOK_DESIGN.md"
+say "chain : reports: $DOCS/docs/ROW19_CALLER_TRACE.md, SGC1_TRAMPOLINE_TRACE.md, LOGGING_HOOK_DESIGN.md"
 say "chain : no camera action is authorised by any of this. The operator decides that."

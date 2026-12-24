@@ -1,0 +1,3434 @@
+{
+  "schema_version": 1,
+  "address_convention": {
+    "offset": "Code address with Thumb bit cleared; data/layout rows use the field offset when one exists.",
+    "thumb_addr": "Callable address with Thumb bit set; null for data/layout rows.",
+    "ref_base": "Runtime reference base only when explicitly stated by a source; null means the source reports ELF VMA/file offset or body-relative offset without a runtime base."
+  },
+  "symbols": [
+    {
+      "name": "ux::wgtsys::WidgetSystem::sys_getInstance",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e5dc0",
+      "thumb_addr": "0x005e5dc1",
+      "signature": "void *WidgetSystem_sys_getInstance(void)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:43"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::WidgetSystem::getLayer",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e7ae0",
+      "thumb_addr": "0x005e7ae1",
+      "signature": "void *WidgetSystem_getLayer(void *this_, const void *id_ref)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:44"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::WidgetSystem::createLayer",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e5fd8",
+      "thumb_addr": "0x005e5fd9",
+      "signature": "void *WidgetSystem_createLayer(void *this_, const void *id_ref)",
+      "fingerprint_16b": "b0 b5 3c 20 00 af 0d 46 1b f7 a0 e7 04 46 10 b1",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:45,151-165"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::Layer::setActive",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e41be",
+      "thumb_addr": "0x005e41bf",
+      "signature": "void Layer_setActive(void *this_, uint32_t active)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:46"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::Widget::Widget",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e263c",
+      "thumb_addr": "0x005e263d",
+      "signature": "void Widget_ctor(void *this_)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:47"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::Widget::setLayerID",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e259c",
+      "thumb_addr": "0x005e259d",
+      "signature": "void Widget_setLayerID(void *this_, const void *id_ref)",
+      "fingerprint_16b": "2d e9 f0 41 05 46 12 4c 00 af 12 4b 88 46 7c 44",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:48,69-107"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::Widget::setLocalPos",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e24ec",
+      "thumb_addr": "0x005e24ed",
+      "signature": "void Widget_setLocalPos(void *this_, const void *vector2_ref)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:49"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::Widget::setSize",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e2ab8",
+      "thumb_addr": "0x005e2ab9",
+      "signature": "void Widget_setSize(void *this_, float width, float height)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:50"
+      ]
+    },
+    {
+      "name": "GEN_CacheInsImg::GEN_CacheInsImg",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x00145f8c",
+      "thumb_addr": "0x00145f8d",
+      "signature": "void GEN_CacheInsImg_ctor(void *this_)",
+      "fingerprint_16b": "f8 b5 00 af 20 4d 04 46 19 f0 90 ff 1f 4b 7d 44",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:51,62,109-149"
+      ]
+    },
+    {
+      "name": "GEN_CacheInsImg::setSize",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x00145adc",
+      "thumb_addr": "0x00145add",
+      "signature": "void GEN_CacheInsImg_setSize(void *this_, float width, float height)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:52"
+      ]
+    },
+    {
+      "name": "libra::CreateImageParam::CreateImageParam",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x0082071a",
+      "thumb_addr": "0x0082071b",
+      "signature": "void CreateImageParam_ctor(void *this_, uint16_t width, uint16_t height, int32_t format)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:53,130-144"
+      ]
+    },
+    {
+      "name": "ux::resmgr::ResourceManager::createImage",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005df608",
+      "thumb_addr": "0x005df609",
+      "signature": "void *ResourceManager_createImage(void *this_, const void *param_ref, void *image_data)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:54"
+      ]
+    },
+    {
+      "name": "GRM_bitmapWriteLockBits",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x0064f9f8",
+      "thumb_addr": "0x0064f9f9",
+      "signature": "int32_t GRM_bitmapWriteLockBits(void *bitmap, int32_t plane, void **out_bits) (ZV-E10 parameter types; A7 mapping unresolved)",
+      "fingerprint_16b": "80 b5 00 af 1a f0 06 f9 bd e8 80 40 ff f7 74 be",
+      "target_model": "A7III-4.04",
+      "status": "UNCONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:55,126-128",
+        "pack/src/native_hud_test/verify_a7_grm_api.py:11-17,20-46",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:34-36"
+      ]
+    },
+    {
+      "name": "GRM_bitmapWriteUnlockBits",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x0064fa08",
+      "thumb_addr": "0x0064fa09",
+      "signature": "uintptr_t GRM_bitmapWriteUnlockBits(void *bitmap) (raw return; status meaning unresolved)",
+      "fingerprint_16b": "80 b5 00 af 1a f0 16 f9 bd e8 80 40 ff f7 6c be",
+      "target_model": "A7III-4.04",
+      "status": "UNCONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:56,124-128",
+        "pack/src/native_hud_test/verify_a7_grm_api.py:11-17,20-46",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:34-36"
+      ]
+    },
+    {
+      "name": "GRM_bitmapGetRowPixelCount",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x0064fb22",
+      "thumb_addr": "0x0064fb23",
+      "signature": "int32_t GRM_bitmapGetRowPixelCount(void *bitmap, uint16_t *out_px) (ZV-E10 parameter types; A7 mapping unresolved)",
+      "fingerprint_16b": "80 b5 00 af 1a f0 85 fa bd e8 80 40 ff f7 df bd",
+      "target_model": "A7III-4.04",
+      "status": "UNCONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:57,126-128",
+        "pack/src/native_hud_test/verify_a7_grm_api.py:11-17,20-46",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:34-36"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::WidgetBase::onAnimate",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005fb682",
+      "thumb_addr": "0x005fb683",
+      "signature": "void WidgetBase_onAnimate(void *this_)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:64"
+      ]
+    },
+    {
+      "name": "ux::wgtsys::WidgetSystem::sys_getFrameStep",
+      "binary": "libObj.so",
+      "ref_base": null,
+      "offset": "0x005e5dfe",
+      "thumb_addr": "0x005e5dff",
+      "signature": "uint8_t WidgetSystem_sys_getFrameStep(void *this_)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:65"
+      ]
+    },
+    {
+      "name": "CmnViewModelWrpCameraExposureMode::getExposureModeActVal",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x003af960",
+      "thumb_addr": "0x003af961",
+      "signature": "uintptr_t getExposureModeActVal(void *this_)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:75"
+      ]
+    },
+    {
+      "name": "WrapperSettingUtil::getExposureMode",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x002ee16c",
+      "thumb_addr": "0x002ee16d",
+      "signature": "uintptr_t getExposureMode(void *product)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:76"
+      ]
+    },
+    {
+      "name": "WrapperSettingUtil::isMovieRecording",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x002eddb2",
+      "thumb_addr": "0x002eddb3",
+      "signature": "uint32_t isMovieRecording(void *product)",
+      "fingerprint_16b": "80 b5 16 22 00 af 03 23 bd e8 80 40 71 f6 0d bb",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:77",
+        "ref_repos/a7iii-mods-private/src/cinema_hud/cinema_hud.c:86-89"
+      ]
+    },
+    {
+      "name": "WrapperIso::getIsoNew",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x00396e58",
+      "thumb_addr": "0x00396e59",
+      "signature": "uintptr_t getIsoNew(void *this_, void *product, void *out0, void *out1, void *out2, uint32_t mode)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:78"
+      ]
+    },
+    {
+      "name": "CmnFnWrapper::GetShutterspeedValue",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x002d32b0",
+      "thumb_addr": "0x002d32b1",
+      "signature": "uintptr_t GetShutterspeedValue(void *r0, void *product)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:79"
+      ]
+    },
+    {
+      "name": "CmnViewModelWrpCameraShutter::getShutterSpeed",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x002e603c",
+      "thumb_addr": "0x002e603d",
+      "signature": "uintptr_t getShutterSpeed(void *this_)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:80"
+      ]
+    },
+    {
+      "name": "CmnFnWrapper::GetApertureValue",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x002d3ac8",
+      "thumb_addr": "0x002d3ac9",
+      "signature": "uintptr_t GetApertureValue(void *r0, void *product)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:81"
+      ]
+    },
+    {
+      "name": "WrapperWhiteBalance::getWhiteBalance",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x00406148",
+      "thumb_addr": "0x00406149",
+      "signature": "uintptr_t getWhiteBalance(void *this_, void *product, void *out_enum, int32_t *out0, int32_t *out1, uint32_t mode)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:82"
+      ]
+    },
+    {
+      "name": "CmnViewModelWrpCameraFocus::getFocusMode",
+      "binary": "viewUnified2.so",
+      "ref_base": null,
+      "offset": "0x003e09a4",
+      "thumb_addr": "0x003e09a5",
+      "signature": "uintptr_t getFocusMode(void *this_)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:83"
+      ]
+    },
+    {
+      "name": "MprIf::GetStillRemain",
+      "binary": "libmpr.so",
+      "ref_base": null,
+      "offset": "0x00864318",
+      "thumb_addr": "0x00864319",
+      "signature": "uintptr_t GetStillRemain(void *this_, uint32_t arg0)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:91"
+      ]
+    },
+    {
+      "name": "MprIf::GetMovieRemain",
+      "binary": "libmpr.so",
+      "ref_base": null,
+      "offset": "0x008668f4",
+      "thumb_addr": "0x008668f5",
+      "signature": "uintptr_t GetMovieRemain(void *this_, uint32_t arg0, uint32_t content_type)",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:92"
+      ]
+    },
+    {
+      "name": "ux::gfxeng::GraphicsEngine::sys_getInstance",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x005e1078",
+      "thumb_addr": "0x005e1079",
+      "signature": "void *GraphicsEngine_sys_getInstance(void)",
+      "fingerprint_16b": "03 4b 04 4a 7b 44 80 b5 00 af 9b 58 18 68 80 bd",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:15-17,39-51",
+        "pack/src/gpu_blit_test/build_gpu_blit_test.py:31-35"
+      ]
+    },
+    {
+      "name": "ux::gfxeng::GraphicsEngine::postRender",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x005e1426",
+      "thumb_addr": "0x005e1427",
+      "signature": "void postRender(void *this_)",
+      "fingerprint_16b": "90 f8 31 32 b0 b5 05 46 00 af 9b b1 d0 f8 2c 32",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:18-19,82-91",
+        "pack/src/gpu_blit_test/gpu_blit_test.c:28-35"
+      ]
+    },
+    {
+      "name": "ux_get_canvas",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x0060dfb0",
+      "thumb_addr": "0x0060dfb1",
+      "signature": "void *ux_get_canvas(void)",
+      "fingerprint_16b": "02 48 80 b5 78 44 00 68 00 af 80 bd dc 53 ce 00",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/a7iii-mods-private/src/cinema_hud/cinema_hud_trampoline.S:17",
+        "ref_repos/a7iii-mods-private/src/false_color/test_false_color_unicorn.py:53-56"
+      ]
+    },
+    {
+      "name": "ux_set_scissor",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x00611fb4",
+      "thumb_addr": "0x00611fb5",
+      "signature": "void ux_set_scissor(int16_t x, int16_t y, uint16_t width, uint16_t height)",
+      "fingerprint_16b": "2d e9 f0 47 86 b0 04 af 99 46 04 46 0d 46 90 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/a7iii-mods-private/src/cinema_hud/cinema_hud_trampoline.S:18",
+        "ref_repos/a7iii-mods-private/src/false_color/test_false_color_unicorn.py:53-56"
+      ]
+    },
+    {
+      "name": "ux_begin_scene",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x006120e8",
+      "thumb_addr": "0x006120e9",
+      "signature": "void ux_begin_scene(const void *clear_color_or_null)",
+      "fingerprint_16b": "90 b5 83 b0 04 46 00 af fb f7 5e ff 5c b1 22 78",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/a7iii-mods-private/src/cinema_hud/cinema_hud_trampoline.S:19",
+        "ref_repos/a7iii-mods-private/src/false_color/test_false_color_unicorn.py:53-57"
+      ]
+    },
+    {
+      "name": "ux_end_scene",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x0061211e",
+      "thumb_addr": "0x0061211f",
+      "signature": "void ux_end_scene(void)",
+      "fingerprint_16b": "80 b5 00 af fb f7 45 ff 03 68 5b 69 98 47 80 bd",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/a7iii-mods-private/src/cinema_hud/cinema_hud_trampoline.S:20",
+        "ref_repos/a7iii-mods-private/src/false_color/test_false_color_unicorn.py:53-58"
+      ]
+    },
+    {
+      "name": "sub_00748bb0 (checked dlsym wrapper)",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x00748bb0",
+      "thumb_addr": "0x00748bb1",
+      "signature": "void *checked_dlsym(void *handle, const char *name); calls dlerror, then dlsym, and returns the resolved pointer only if the second dlerror result is null",
+      "fingerprint_16b": "b0 b5 04 46 00 af 0d 46 90 b1 bd f5 7e e6 20 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL::fillRect",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x00812344",
+      "thumb_addr": "0x00812345",
+      "signature": "void fillRect(void *canvas, const CColor *color, const Rect16 *rect)",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0d 46 02 af 04 46 90 f8 04 14",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:28-29,93-126",
+        "pack/src/gpu_blit_test/gpu_blit_test.c:52-63"
+      ]
+    },
+    {
+      "name": "Sprite::setImage",
+      "binary": "libObj.so (ZV-E10 body-relative)",
+      "ref_base": null,
+      "offset": "0x00624dd4",
+      "thumb_addr": "0x00624dd5",
+      "signature": "void Sprite_setImage(void *sprite, uint32_t resource_id, uint32_t flags)",
+      "fingerprint_16b": null,
+      "target_model": "ZV-E10",
+      "status": "ZVE10_ONLY",
+      "sources": [
+        "ref_repos/ZVE10-Plugin/include/zvp_abi.h:58-60",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:38"
+      ]
+    },
+    {
+      "name": "ImageSprite::reloadFromResource",
+      "binary": "libObj.so (ZV-E10 body-relative)",
+      "ref_base": null,
+      "offset": "0x00624eb4",
+      "thumb_addr": "0x00624eb5",
+      "signature": "void ImageSprite_reloadFromResource(void *sprite)",
+      "fingerprint_16b": null,
+      "target_model": "ZV-E10",
+      "status": "ZVE10_ONLY",
+      "sources": [
+        "ref_repos/ZVE10-Plugin/include/zvp_abi.h:58-61",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:39"
+      ]
+    },
+    {
+      "name": "Element::invalidate",
+      "binary": "libObj.so (ZV-E10 body-relative)",
+      "ref_base": null,
+      "offset": "0x0062798a",
+      "thumb_addr": "0x0062798b",
+      "signature": "void Element_invalidate(void *element, int32_t check_rect)",
+      "fingerprint_16b": null,
+      "target_model": "ZV-E10",
+      "status": "ZVE10_ONLY",
+      "sources": [
+        "ref_repos/ZVE10-Plugin/include/zvp_abi.h:58-62",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:40"
+      ]
+    },
+    {
+      "name": "Element::markDirty",
+      "binary": "libObj.so (ZV-E10 body-relative)",
+      "ref_base": null,
+      "offset": "0x008646f0",
+      "thumb_addr": "0x008646f1",
+      "signature": "void Element_markDirty(void *element)",
+      "fingerprint_16b": null,
+      "target_model": "ZV-E10",
+      "status": "ZVE10_ONLY",
+      "sources": [
+        "ref_repos/ZVE10-Plugin/include/zvp_abi.h:58-63",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:41"
+      ]
+    },
+    {
+      "name": "GraphicsImage::setDirty",
+      "binary": "libObj.so (ZV-E10 body-relative)",
+      "ref_base": null,
+      "offset": "0x006427c8",
+      "thumb_addr": "0x006427c9",
+      "signature": "void GraphicsImage_setDirty(void *image)",
+      "fingerprint_16b": null,
+      "target_model": "ZV-E10",
+      "status": "ZVE10_ONLY",
+      "sources": [
+        "ref_repos/ZVE10-Plugin/include/zvp_abi.h:55-63",
+        "ref_repos/ZVE10-Plugin/src/hal/hal_canvas.c:42"
+      ]
+    },
+    {
+      "name": "FUN_6366e158",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x000a8158",
+      "thumb_addr": "0x000a8159",
+      "signature": "void FUN_6366e158(undefined4 *param_1,undefined4 *param_2)",
+      "fingerprint_16b": "2d e9 f0 4f 8d b0 0f 46 06 46 8e f3 bf ff df f8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_depth.txt:162,166",
+        "research/deep_analysis/functions.json:106603",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x000c38d0",
+      "thumb_addr": "0x000c38d1",
+      "signature": "void sfmc_enc_codec_video(undefined4 *param_1,int param_2,undefined4 param_3,undefined2 *param_4,undefined4 param_5)",
+      "fingerprint_16b": "2d e9 f0 43 1c 46 0b 8b 89 b0 06 46 90 46 23 80",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/syms.txt:1",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63689fa8",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x000c3fa8",
+      "thumb_addr": "0x000c3fa9",
+      "signature": "void FUN_63689fa8(undefined4 *param_1,undefined4 *param_2)",
+      "fingerprint_16b": "2d e9 f0 47 88 b0 0c 46 05 46 73 f3 97 f8 df f8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_depth.txt:1,5",
+        "research/deep_analysis/functions.json:119235",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6368b7f4",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x000c57f4",
+      "thumb_addr": "0x000c57f5",
+      "signature": "void FUN_6368b7f4(undefined4 *param_1,int param_2,undefined4 param_3,undefined4 param_4, undefined4 param_5)",
+      "fingerprint_16b": "2d e9 f0 47 0f 46 4d 68 aa b0 04 46 90 46 29 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_pin.txt:1,5",
+        "research/deep_analysis/functions.json:119595",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6368bda8",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x000c5da8",
+      "thumb_addr": "0x000c5da9",
+      "signature": "void FUN_6368bda8(undefined4 *param_1,int param_2,undefined4 param_3,undefined4 param_4, undefined4 param_5,undefined4 param_6)",
+      "fingerprint_16b": "2d e9 f0 43 a9 b0 04 46 4d 68 99 46 0e 46 90 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_pin.txt:109,113",
+        "research/deep_analysis/functions.json:119769",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_636a92e0",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x000e32e0",
+      "thumb_addr": "0x000e32e1",
+      "signature": "int FUN_636a92e0(undefined4 param_1,uint param_2)",
+      "fingerprint_16b": "37 29 00 f0 fb 80 56 d8 13 29 00 f0 cd 80 29 d8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_depth.txt:367,371",
+        "research/deep_analysis/functions.json:134504",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6391ce2c",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00356e2c",
+      "thumb_addr": "0x00356e2d",
+      "signature": "void FUN_6391ce2c(int param_1,int param_2)",
+      "fingerprint_16b": "2d e9 f0 47 04 46 d2 4d 86 b0 0e 46 7d 44 08 e0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_build.txt:1109,1113",
+        "research/deep_analysis/functions.json:468312",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63926f28",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00360f28",
+      "thumb_addr": "0x00360f29",
+      "signature": "void FUN_63926f28(int param_1,int *param_2)",
+      "fingerprint_16b": "f0 b5 0d 46 85 b0 04 46 09 68 17 f0 20 f7 20 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_build.txt:1,4",
+        "research/deep_analysis/functions.json:473639",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6392798c",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0036198c",
+      "thumb_addr": "0x0036198d",
+      "signature": "undefined4 FUN_6392798c(int param_1,int param_2)",
+      "fingerprint_16b": "2d e9 f0 41 04 46 79 4e 0d 46 c0 68 7e 44 17 f0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_build.txt:422,426",
+        "research/deep_analysis/functions.json:473906",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_639336dc",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0036d6dc",
+      "thumb_addr": "0x0036d6dd",
+      "signature": "void FUN_639336dc(int *param_1,int param_2,undefined4 param_3,undefined4 param_4,undefined1 param_5, undefined1 param_6,byte param_7,undefined4 param_8,uint param_9,undefined4 param_10 )",
+      "fingerprint_16b": "2d e9 f0 4f 89 b0 88 46 04 46 16 99 93 46 9d f8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_build.txt:544,548",
+        "research/deep_analysis/functions.json:479498",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6394c0d0",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x003860d0",
+      "thumb_addr": "0x003860d1",
+      "signature": "void FUN_6394c0d0(int *param_1,undefined1 *param_2,int param_3)",
+      "fingerprint_16b": "2d e9 f0 4f 05 46 d0 f8 08 90 db b0 df f8 dc 84",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp1.txt:33,37",
+        "research/deep_analysis/functions.json:484911",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63959620",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00393620",
+      "thumb_addr": "0x00393621",
+      "signature": "int FUN_63959620(void)",
+      "fingerprint_16b": "01 48 78 44 70 47 00 bf 4a d9 9f 00 2d e9 f0 41",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_movinfo.txt:1,98",
+        "research/deep_analysis/functions.json:488294",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6395a644",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00394644",
+      "thumb_addr": "0x00394645",
+      "signature": "byte FUN_6395a644(int param_1,int param_2,int param_3)",
+      "fingerprint_16b": "d5 4b 2d e9 f0 47 16 46 d4 4a 7b 44 05 46 a0 b0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_pinbuild.txt:1,5",
+        "research/deep_analysis/functions.json:488628",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6395ab3c",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00394b3c",
+      "thumb_addr": "0x00394b3d",
+      "signature": "void FUN_6395ab3c(int param_1,undefined4 param_2,int param_3,undefined4 param_4,int param_5)",
+      "fingerprint_16b": "2d e9 f0 4f 2d ed 02 8b 99 b0 04 46 89 46 90 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_setmov.txt:1,5",
+        "research/deep_analysis/functions.json:488677",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6396c9e0",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x003a69e0",
+      "thumb_addr": "0x003a69e1",
+      "signature": "char FUN_6396c9e0(byte *param_1,char *param_2,undefined4 param_3,undefined4 param_4)",
+      "fingerprint_16b": "42 68 38 b5 01 2a 0c 46 04 d0 02 2a 1b d0 00 2a",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_sel.txt:1,580",
+        "research/deep_analysis/functions.json:497953",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_6396ce38",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x003a6e38",
+      "thumb_addr": "0x003a6e39",
+      "signature": "void FUN_6396ce38(undefined4 *param_1,int param_2)",
+      "fingerprint_16b": "bd 4b be 4a 7b 44 2d e9 f0 47 80 46 9a 58 92 b0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_pinbuild.txt:185,189",
+        "research/deep_analysis/functions.json:498167",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_639e09b0",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0041a9b0",
+      "thumb_addr": "0x0041a9b1",
+      "signature": "undefined4 FUN_639e09b0(int param_1,byte *param_2)",
+      "fingerprint_16b": "2d e9 f0 4f 00 f5 96 47 07 f1 bc 05 ad b0 04 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_enclog.txt:1,5",
+        "research/deep_analysis/functions.json:522855",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_639f12bc",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0042b2bc",
+      "thumb_addr": "0x0042b2bd",
+      "signature": "undefined4 FUN_639f12bc(int param_1,undefined1 *param_2)",
+      "fingerprint_16b": "2d e9 f0 41 05 46 90 f8 04 38 88 b0 0c 46 0b 70",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_enclog.txt:779,783",
+        "research/deep_analysis/functions.json:528222",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_639f1e78",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0042be78",
+      "thumb_addr": "0x0042be79",
+      "signature": "void FUN_639f1e78(int param_1,int param_2)",
+      "fingerprint_16b": "2d e9 f0 43 04 46 00 f5 dc 60 89 b0 88 22 04 30",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_aic.txt:1,5",
+        "research/deep_analysis/functions.json:528258",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_639fd4d0",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x004374d0",
+      "thumb_addr": "0x004374d1",
+      "signature": "int FUN_639fd4d0(undefined4 param_1)",
+      "fingerprint_16b": "2a 28 00 f2 ab 80 df e8 10 f0 2b 00 ac 00 2e 00",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_depth.txt:267,271",
+        "research/deep_analysis/functions.json:534412",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63c4724c",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0068124c",
+      "thumb_addr": "0x0068124d",
+      "signature": "void FUN_63c4724c(int param_1,int param_2,undefined4 param_3,undefined4 param_4,undefined4 param_5, undefined4 param_6)",
+      "fingerprint_16b": "73 b5 00 f5 ce 42 04 46 08 7d 04 f1 08 05 0e 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_c4724c.txt:1,5",
+        "research/deep_analysis/functions.json:1000564",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63d41680",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0077b680",
+      "thumb_addr": "0x0077b681",
+      "signature": "void FUN_63d41680(int param_1,undefined4 *param_2)",
+      "fingerprint_16b": "4b 68 70 b5 04 26 c0 f8 34 31 04 46 0b 7a 0d 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp1.txt:1,15",
+        "research/deep_analysis/functions.json:1522301",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63d44c74",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x0077ec74",
+      "thumb_addr": "0x0077ec75",
+      "signature": "void FUN_63d44c74(int param_1,undefined1 *param_2)",
+      "fingerprint_16b": "43 68 70 b5 0b 70 43 6a 4b 70 83 6a 8b 70 00 23",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_d44c74.txt:1,5",
+        "research/deep_analysis/functions.json:1526581",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63d46ac0",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00780ac0",
+      "thumb_addr": "0x00780ac1",
+      "signature": "void FUN_63d46ac0(undefined1 *param_1,undefined1 param_2)",
+      "fingerprint_16b": "00 22 01 70 42 60 01 21 02 74 81 60 c1 60 70 47",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_sel.txt:627,930",
+        "research/deep_analysis/functions.json:1528758",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63d46ad0",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00780ad0",
+      "thumb_addr": "0x00780ad1",
+      "signature": "void FUN_63d46ad0(byte *param_1,ushort *param_2,uint param_3)",
+      "fingerprint_16b": "30 b5 00 23 04 78 03 74 63 1e 0d 88 31 f8 13 30",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_sel.txt:942,1310",
+        "research/deep_analysis/functions.json:1528845",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "FUN_63d48764",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x00782764",
+      "thumb_addr": "0x00782765",
+      "signature": "void FUN_63d48764(int param_1,undefined4 *param_2)",
+      "fingerprint_16b": "70 b5 05 46 0c 46 4b f4 49 fc 28 46 21 46 bd e8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_d44c74.txt:98,102",
+        "research/deep_analysis/functions.json:1530692",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "InfraInput::SendAttachEvent",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x00883c7c",
+      "thumb_addr": "0x00883c7d",
+      "signature": "void SendAttachEvent(void *self, void *node, void *event)",
+      "fingerprint_16b": "b0b584b00d4604af1446096a002907dd",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/mods_ui/build_mods_ui.py:21-27,57-60",
+        "pack/src/mods_ui/build/build_report.json:9-16",
+        "pack/src/mods_ui/mods_ui.c:1249-1255"
+      ]
+    },
+    {
+      "name": "KeyEventMap[local=0x66, event=0x150102e0]",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a289e8",
+      "thumb_addr": null,
+      "signature": "const struct { uint32_t local_code, event_base, sentinel; } data row",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/quick_menu/verify_a7_key_table.py:17-18,37-48"
+      ]
+    },
+    {
+      "name": "KeyEventMap[local=0x66, event=0x150103a0]",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a289f4",
+      "thumb_addr": null,
+      "signature": "const struct { uint32_t local_code, event_base, sentinel; } data row",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/quick_menu/verify_a7_key_table.py:18-19,37-48"
+      ]
+    },
+    {
+      "name": "KeyEventMap[local=0x70e7, event=0x150103b0]",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28a00",
+      "thumb_addr": null,
+      "signature": "const struct { uint32_t local_code, event_base, sentinel; } data row",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/quick_menu/verify_a7_key_table.py:19-20,37-48"
+      ]
+    },
+    {
+      "name": "KeyEventMap[local=0x70ec, event=0x150103e0]",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28a0c",
+      "thumb_addr": null,
+      "signature": "const struct { uint32_t local_code, event_base, sentinel; } data row",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/quick_menu/verify_a7_key_table.py:20-21,37-48"
+      ]
+    },
+    {
+      "name": "KeyEventMap[local=0x1f8, event=0x15010100]",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28a3c",
+      "thumb_addr": null,
+      "signature": "const struct { uint32_t local_code, event_base, sentinel; } data row",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/quick_menu/verify_a7_key_table.py:21-22,37-48"
+      ]
+    },
+    {
+      "name": "KeyEventMap[local=0xa000018, event=0x15010100]",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28ab4",
+      "thumb_addr": null,
+      "signature": "const struct { uint32_t local_code, event_base, sentinel; } data row",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/quick_menu/verify_a7_key_table.py:22-23,37-48"
+      ]
+    },
+    {
+      "name": "KeyEventMap[local=0xa000014, event=0x15010140]",
+      "binary": "viewUnified2.so",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28ad8",
+      "thumb_addr": null,
+      "signature": "const struct { uint32_t local_code, event_base, sentinel; } data row",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/quick_menu/verify_a7_key_table.py:23-24,37-48"
+      ]
+    },
+    {
+      "name": "sub_005f3bac",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x005f3bac",
+      "thumb_addr": "0x005f3bad",
+      "signature": "unresolved C prototype; internal Sprite image-set path, register argument types not recovered",
+      "fingerprint_16b": "b1 f1 ff 3f 2d e9 f0 43 85 b0 04 46 04 af 0d 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:111,116",
+        "pack/src/native_hud_test/verify_a7_dirty_chain.py:12-14"
+      ]
+    },
+    {
+      "name": "sub_005f3c8c",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x005f3c8c",
+      "thumb_addr": "0x005f3c8d",
+      "signature": "unresolved C prototype; internal Sprite resource-refresh path",
+      "fingerprint_16b": "f0 b5 00 f1 48 04 85 b0 06 46 20 46 00 af 0b f7",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:111,117",
+        "pack/src/native_hud_test/verify_a7_dirty_chain.py:12-14"
+      ]
+    },
+    {
+      "name": "sub_005f3ea6",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x005f3ea6",
+      "thumb_addr": "0x005f3ea7",
+      "signature": "unresolved C prototype; Sprite vtable slot 23 target, rectangle-change check before dispatch",
+      "fingerprint_16b": "b0 b5 0a 46 00 af 00 f1 7c 01 04 46 ef f7 af fa",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:109,115",
+        "pack/src/native_hud_test/verify_a7_dirty_chain.py:15"
+      ]
+    },
+    {
+      "name": "sub_005f6762",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x005f6762",
+      "thumb_addr": "0x005f6763",
+      "signature": "unresolved C prototype; entry uses r0 and a control value in r1",
+      "fingerprint_16b": "b0 b5 04 46 00 af 09 b1 ff f7 05 ff 20 46 0e f7",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:111,118-119",
+        "pack/src/native_hud_test/verify_a7_dirty_chain.py:16"
+      ]
+    },
+    {
+      "name": "sub_005e1340",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x005e1340",
+      "thumb_addr": "0x005e1341",
+      "signature": "unresolved C return/type; entry pointer in r0; observed object access at +0x224",
+      "fingerprint_16b": "80 b5 00 af 1e f7 1c e5 10 b1 00 23 80 f8 24 32",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:111,120",
+        "pack/src/native_hud_test/verify_a7_dirty_chain.py:17"
+      ]
+    },
+    {
+      "name": "sub_00611c32",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x00611c32",
+      "thumb_addr": "0x00611c33",
+      "signature": "unresolved C prototype; short wrapper takes the image path in r0 and tail-branches to sub_006132bc",
+      "fingerprint_16b": "80 b5 00 af bd e8 80 40 01 f0 3f bb 00 00 90 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:111,122",
+        "pack/src/native_hud_test/verify_a7_dirty_chain.py:18"
+      ]
+    },
+    {
+      "name": "sub_006132bc",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x006132bc",
+      "thumb_addr": "0x006132bd",
+      "signature": "unresolved C return/type; image pointer in r0; stores halfword 1 at [r0+0x22]",
+      "fingerprint_16b": "80 b5 01 23 00 af 43 84 80 bd c0 69 80 b5 00 af",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:111,121",
+        "pack/src/native_hud_test/verify_a7_dirty_chain.py:19"
+      ]
+    },
+    {
+      "name": "sub_00829b4a (addFullScreen candidate)",
+      "binary": "libObj.so",
+      "ref_base": "0x062c0000",
+      "offset": "0x00829b4a",
+      "thumb_addr": "0x00829b4b",
+      "signature": "unresolved candidate entry; do not call; safe static-screen redraw behavior is unproven",
+      "fingerprint_16b": "b0 b5 84 b0 02 af 05 46 ff f7 ee fd 00 21 b5 f9",
+      "target_model": "A7III-4.04",
+      "status": "UNCONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/codex_handoff_2026-12-23_gc3dogl_prh1_modsui.md:46-56",
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:30-31,128-136,193-194"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.typeinfo",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125363c",
+      "thumb_addr": null,
+      "signature": "RTTI object; R_ARM_ABS32 vptr relocation to _ZTVN10__cxxabiv120__si_class_type_infoE with raw addend 8; name pointer at +4 resolves to N6gemini20GraphicsContext3DOGLE at VMA 0x00ef4e62",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:141-166"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable_address_point",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253650",
+      "thumb_addr": null,
+      "signature": "const void *const vtable[]; address point after the two-word offset-to-top/typeinfo header",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:168-180"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable_extent",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253650",
+      "thumb_addr": null,
+      "signature": "88 R_ARM_RELATIVE function-pointer entries in slots 0\u201387; next object at +0x160 is separate VertexShader RTTI",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[0]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253650",
+      "thumb_addr": "0x008128e1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "f8 b5 05 46 20 4b 04 46 20 4a 00 f5 80 66 7b 44",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[1]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253654",
+      "thumb_addr": "0x00812971",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "98 b5 04 46 00 af ff f7 b3 ff 20 46 02 f0 64 fc",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[2]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253658",
+      "thumb_addr": "0x00811649",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "03 68 b0 b5 00 af c5 68 04 46 5b 68 98 47 25 b1",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[3]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125365c",
+      "thumb_addr": "0x00811d2d",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 0d 46 02 af 04 46 01 69 49 b9 40 f2",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[4]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253660",
+      "thumb_addr": "0x00811665",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 04 46 02 af 31 b1 0e 48 04 22 78 44",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[5]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253664",
+      "thumb_addr": "0x00812781",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 40 f2 7a 23",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[6]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253668",
+      "thumb_addr": "0x00811b99",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 4f f4 32 73",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[7]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125366c",
+      "thumb_addr": "0x00811b61",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 4f f4 34 73",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[8]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253670",
+      "thumb_addr": "0x008127f9",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 05 46 02 af 81 b1 08 46 01 f0 78 f9",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[9]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253674",
+      "thumb_addr": "0x00812475",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "f0 b5 83 b0 0e 46 02 af 04 46 01 69 15 46 49 b9",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[10]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253678",
+      "thumb_addr": "0x00811b25",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 0d 46 02 af 04 46 01 69 49 b9 40 f2",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[11]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125367c",
+      "thumb_addr": "0x00811aed",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 40 f2 6b 33",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[12]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253680",
+      "thumb_addr": "0x00811ab5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 40 f2 73 33",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[13]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253684",
+      "thumb_addr": "0x00811a71",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0e 46 02 af 04 46 01 69 15 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[14]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253688",
+      "thumb_addr": "0x00811a31",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "f0 b5 83 b0 0e 46 02 af 04 46 01 69 15 46 49 b9",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[15]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125368c",
+      "thumb_addr": "0x00812405",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 0d 46 02 af 04 46 01 69 49 b9 40 f2",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[16]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253690",
+      "thumb_addr": "0x008118f5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 4f f4 71 73",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[17]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253694",
+      "thumb_addr": "0x008119e5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 02 af 90 f8 04 24 12 f0 01 0f 0b d0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[18]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253698",
+      "thumb_addr": "0x00811965",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 83 b0 99 46 02 af 04 46 90 f8 04 34",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[19]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125369c",
+      "thumb_addr": "0x0081192d",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 40 f2 af 33",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[20]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536a0",
+      "thumb_addr": "0x00814bc9",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 01 20 00 af 80 bd 2d e9 f0 43 91 b0 0c 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[21]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536a4",
+      "thumb_addr": "0x008152a1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 01 20 00 af 80 bd 80 b5 00 af 80 bd 00 00",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[22]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536a8",
+      "thumb_addr": "0x00814edb",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 20 00 af 80 bd 80 b5 00 af 81 60 80 bd",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[23]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536ac",
+      "thumb_addr": "0x008118bd",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 40 f2 f7 33",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[24]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536b0",
+      "thumb_addr": "0x00811841",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "f0 b5 83 b0 0e 46 02 af 04 46 01 69 15 46 49 b9",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[25]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536b4",
+      "thumb_addr": "0x00811809",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 40 f2 12 43",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[26]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536b8",
+      "thumb_addr": "0x00814ee3",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 af 81 60 80 bd 80 b5 00 af 80 68 80 bd",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[27]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536bc",
+      "thumb_addr": "0x00814eeb",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 af 80 68 80 bd 00 00 b0 b5 00 af 06 4c",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[28]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536c0",
+      "thumb_addr": "0x008120c1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 86 b0 04 af 07 f1 08 05 01 24 45 f8 04 1d",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[29]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536c4",
+      "thumb_addr": "0x00811e49",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0e 46 02 af 04 46 01 69 15 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[30]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536c8",
+      "thumb_addr": "0x008123a1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 af 19 b1 bd e8 80 40 02 f0 d7 bf 80 bd",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[31]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536cc",
+      "thumb_addr": "0x00812345",
+      "signature": "verified vtable slot +0x7c; stored Thumb pointer 0x00812345; implementation is GraphicsContext3DOGL::fillRect with ABI void(this, const CColor *, const Rect16 *)",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0d 46 02 af 04 46 90 f8 04 14",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:28-29,93-126,168-180",
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[32]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536d0",
+      "thumb_addr": "0x00811771",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 98 46 02 af 04 46 90 f8 04 34",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[33]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536d4",
+      "thumb_addr": "0x008130f1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved; textured-image/rect candidate; scene guard, two Rect16-shaped inputs, clip/scale and textured-vertex helper; exact name/return/full ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 4f 89 b0 0e 46 02 af 04 46 90 f8 04 14",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[34]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536d8",
+      "thumb_addr": "0x00812a2d",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved; textured-quad candidate; forwards pointers and eight coordinate-like values to textured-vertex helper; exact ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 8b b0 0d 46 02 af 04 46 90 f8 04 14",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[35]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536dc",
+      "thumb_addr": "0x00812295",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved; textured-image candidate; forwards two pointers to textured-vertex helper; layouts and exact ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0e 46 02 af 04 46 90 f8 04 14",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[36]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536e0",
+      "thumb_addr": "0x008129a5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 87 b0 0e 46 02 af 04 46 90 f8 04 14",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[37]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536e4",
+      "thumb_addr": "0x00812211",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved; color/geometry candidate; scene/context guarded; texture semantics unresolved",
+      "fingerprint_16b": "2d e9 f0 43 83 b0 88 46 02 af 04 46 90 f8 04 14",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[38]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536e8",
+      "thumb_addr": "0x008121f5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 90 b5 5c 24 00 af 04 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[39]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536ec",
+      "thumb_addr": "0x008121db",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 5c 25 d0 f8 48 43 00 af 05 fb 04 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[40]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536f0",
+      "thumb_addr": "0x0081217b",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 0a 1d",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[41]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536f4",
+      "thumb_addr": "0x008116e9",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "02 68 98 b5 0b 46 d2 f8 2c 41 00 af 5a 68 00 23",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[42]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536f8",
+      "thumb_addr": "0x008121b1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 5c 24 00 af d0 f8 48 33 04 fb 03 04",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[43]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012536fc",
+      "thumb_addr": "0x00812197",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[44]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253700",
+      "thumb_addr": "0x00812b77",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 47 84 b0 04 46 5c 26 02 f1 04 08 d0 f8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[45]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253704",
+      "thumb_addr": "0x00812b0d",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 83 b0 04 46 5c 26 02 f1 04 08 d0 f8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[46]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253708",
+      "thumb_addr": "0x008116ff",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 88 46 15 46 02 af 03 68 04 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[47]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125370c",
+      "thumb_addr": "0x00812161",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 90 b5 5c 24 00 af 04 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[48]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253710",
+      "thumb_addr": "0x00811759",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "98 b5 00 af 03 68 d3 f8 34 41 00 23 a0 47 98 bd",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[49]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253714",
+      "thumb_addr": "0x00812111",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 03 46 02 af 0a 46 90 f8 04 44 14 f0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[50]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253718",
+      "thumb_addr": "0x0081264d",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[51]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125371c",
+      "thumb_addr": "0x00812633",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[52]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253720",
+      "thumb_addr": "0x008116d5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 af c0 f8 48 13 80 bd 80 b5 00 af d0 f8",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[53]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253724",
+      "thumb_addr": "0x0081528b",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "03 68 80 b5 00 af d3 f8 20 31 98 47 80 bd 80 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[54]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253728",
+      "thumb_addr": "0x008116df",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 af d0 f8 48 03 80 bd 02 68 98 b5 0b 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[55]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125372c",
+      "thumb_addr": "0x00812045",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 85 b0 0d 46 04 af 04 46 01 69 90 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[56]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253730",
+      "thumb_addr": "0x00811fed",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 85 b0 0d 46 04 af 04 46 01 69 90 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[57]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253734",
+      "thumb_addr": "0x00811f81",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0e 46 02 af 04 46 01 69 15 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[58]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253738",
+      "thumb_addr": "0x00811f15",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0e 46 02 af 04 46 01 69 15 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[59]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125373c",
+      "thumb_addr": "0x00811eb5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 0d 46 02 af 04 46 01 69 49 b9 40 f2",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[60]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253740",
+      "thumb_addr": "0x00812841",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 88 46 02 af 04 46 01 69 15 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[61]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253744",
+      "thumb_addr": "0x00811e01",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 04 46 02 af 0d 46 90 f8 04 34 13 f0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[62]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253748",
+      "thumb_addr": "0x00811db9",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 04 46 02 af 0d 46 90 f8 04 34 13 f0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[63]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125374c",
+      "thumb_addr": "0x00811d71",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 04 46 02 af 0d 46 90 f8 04 34 13 f0",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[64]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253750",
+      "thumb_addr": "0x00811ce1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 41 82 b0 0e 46 02 af 04 46 01 69 15 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[65]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253754",
+      "thumb_addr": "0x00811c89",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 85 b0 0d 46 04 af 04 46 01 69 90 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[66]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253758",
+      "thumb_addr": "0x00811bd1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "f0 b5 83 b0 04 46 02 af 90 f8 04 54 15 f0 01 05",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[67]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125375c",
+      "thumb_addr": "0x008124f9",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 82 b0 05 46 02 af 90 f8 04 44 14 f0 01 04",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[68]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253760",
+      "thumb_addr": "0x008116b1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "98 b5 00 22 03 68 00 af d3 f8 14 41 13 46 a0 47",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[69]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253764",
+      "thumb_addr": "0x008126f5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 83 b0 99 46 02 af 04 46 90 f8 04 34",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[70]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253768",
+      "thumb_addr": "0x008116c3",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "98 b5 00 22 03 68 00 af d3 f8 1c 41 13 46 a0 47",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[71]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125376c",
+      "thumb_addr": "0x00812669",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "2d e9 f0 43 83 b0 99 46 02 af 04 46 90 f8 04 34",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[72]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253770",
+      "thumb_addr": "0x00812619",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[73]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253774",
+      "thumb_addr": "0x008125ff",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[74]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253778",
+      "thumb_addr": "0x008125e5",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[75]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125377c",
+      "thumb_addr": "0x008125cb",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 5c 25 d0 f8 48 43 00 af 05 fb 04 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[76]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253780",
+      "thumb_addr": "0x008125b1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 5c 25 d0 f8 48 43 00 af 05 fb 04 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[77]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253784",
+      "thumb_addr": "0x00812597",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "b0 b5 5c 25 d0 f8 48 43 00 af 05 fb 04 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[78]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253788",
+      "thumb_addr": "0x0081257d",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "d0 f8 48 33 5c 22 80 b5 00 af 02 fb 03 00 00 f5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[79]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125378c",
+      "thumb_addr": "0x008123f7",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 14 30 00 af bd e8 80 40 fc f7 2a b8 b0 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[80]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253790",
+      "thumb_addr": "0x008123e9",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 14 30 00 af bd e8 80 40 fc f7 9f b8 80 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[81]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253794",
+      "thumb_addr": "0x008123db",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 14 30 00 af bd e8 80 40 fc f7 64 b8 80 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[82]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x01253798",
+      "thumb_addr": "0x008123cd",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 14 30 00 af bd e8 80 40 fc f7 87 b8 80 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[83]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x0125379c",
+      "thumb_addr": "0x008123bf",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 14 30 00 af bd e8 80 40 fc f7 92 b8 80 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[84]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012537a0",
+      "thumb_addr": "0x008123b1",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 14 30 00 af bd e8 80 40 fc f7 b7 b8 80 b5",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[85]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012537a4",
+      "thumb_addr": "0x00811881",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "90 b5 83 b0 04 46 02 af 01 69 49 b9 40 f2 fe 33",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[86]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012537a8",
+      "thumb_addr": "0x00811769",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 af 00 69 80 bd 2d e9 f0 41 82 b0 98 46",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "GraphicsContext3DOGL.vtable[87]",
+      "binary": "libObj.so .data.rel.ro",
+      "ref_base": "0x062c0000",
+      "offset": "0x012537ac",
+      "thumb_addr": "0x008152a9",
+      "signature": "verified R_ARM_RELATIVE vtable slot target; virtual method name and callable ABI unresolved",
+      "fingerprint_16b": "80 b5 00 af 80 bd 00 00 04 4a 08 20 80 b5 00 21",
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/GC3DOGL_VTABLE_DUMP_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glActiveTexture.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286390",
+      "thumb_addr": null,
+      "signature": "const char glActiveTexture_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glBindBuffer.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286420",
+      "thumb_addr": null,
+      "signature": "const char glBindBuffer_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glBindFramebuffer.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286450",
+      "thumb_addr": null,
+      "signature": "const char glBindFramebuffer_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glBindTexture.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x012864b0",
+      "thumb_addr": null,
+      "signature": "const char glBindTexture_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glBlendFunc.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286570",
+      "thumb_addr": null,
+      "signature": "const char glBlendFunc_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glDeleteTextures.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x012869c0",
+      "thumb_addr": null,
+      "signature": "const char glDeleteTextures_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glDisable.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286ab0",
+      "thumb_addr": null,
+      "signature": "const char glDisable_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glDisableVertexAttribArray.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286ae0",
+      "thumb_addr": null,
+      "signature": "const char glDisableVertexAttribArray_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glEnable.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286b70",
+      "thumb_addr": null,
+      "signature": "const char glEnable_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glEnableVertexAttribArray.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286ba0",
+      "thumb_addr": null,
+      "signature": "const char glEnableVertexAttribArray_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glGetIntegerv.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286f60",
+      "thumb_addr": null,
+      "signature": "const char glGetIntegerv_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glPixelStorei.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01287470",
+      "thumb_addr": null,
+      "signature": "const char glPixelStorei_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glScissor.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01287590",
+      "thumb_addr": null,
+      "signature": "const char glScissor_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glTexParameteri.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x012877d0",
+      "thumb_addr": null,
+      "signature": "const char glTexParameteri_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glUseProgram.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01287bf0",
+      "thumb_addr": null,
+      "signature": "const char glUseProgram_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glVertexAttribPointer.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01287dd0",
+      "thumb_addr": null,
+      "signature": "const char glVertexAttribPointer_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glViewport.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01287e00",
+      "thumb_addr": null,
+      "signature": "const char glViewport_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "eglGetProcAddress.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01288670",
+      "thumb_addr": null,
+      "signature": "const char eglGetProcAddress_name[]; embedded API-name string only, no callable function pointer or ABI established",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glTexImage2D.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01287740",
+      "thumb_addr": null,
+      "signature": "const char glTexImage2D_name[]; file offset 0x0127f740; embedded API-name string only; callable pointer/ABI and resolver relation are unproven",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:182-194",
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glTexSubImage2D.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01287830",
+      "thumb_addr": null,
+      "signature": "const char glTexSubImage2D_name[]; file offset 0x0127f830; embedded API-name string only; callable pointer/ABI and resolver relation are unproven",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:182-194",
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glDrawArrays.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286b10",
+      "thumb_addr": null,
+      "signature": "const char glDrawArrays_name[]; file offset 0x0127eb10; embedded API-name string only; callable pointer/ABI and resolver relation are unproven",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:182-194",
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "glDrawElements.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01286b40",
+      "thumb_addr": null,
+      "signature": "const char glDrawElements_name[]; file offset 0x0127eb40; embedded API-name string only; callable pointer/ABI and resolver relation are unproven",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:182-194",
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    },
+    {
+      "name": "eglSwapBuffers.name",
+      "binary": "libObj.so data",
+      "ref_base": "0x062c0000",
+      "offset": "0x01288490",
+      "thumb_addr": null,
+      "signature": "const char eglSwapBuffers_name[]; file offset 0x01280490; embedded API-name string only; callable pointer/ABI and resolver relation are unproven",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:182-194",
+        "research/handoffs/BLOCKER_gc3dogl_texquad_2026-12-23.md"
+      ]
+    }
+  ],
+  "struct_layouts": [
+    {
+      "name": "GraphicsEngine.post_render_cb",
+      "binary": "libObj.so object layout",
+      "ref_base": null,
+      "offset": "0x22c",
+      "thumb_addr": null,
+      "signature": "uint32_t post_render_cb_thumb; // object +0x22c",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/a7iii-mods-private/src/cinema_hud/cinema_hud.c:91-94",
+        "ref_repos/a7iii-mods-private/HANDOFF_OSD_BLINK.md:145-159"
+      ]
+    },
+    {
+      "name": "GraphicsEngine.post_render_enabled",
+      "binary": "libObj.so object layout",
+      "ref_base": null,
+      "offset": "0x231",
+      "thumb_addr": null,
+      "signature": "uint8_t post_render_enabled; // object +0x231",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/a7iii-mods-private/src/cinema_hud/cinema_hud.c:91-94",
+        "ref_repos/a7iii-mods-private/HANDOFF_OSD_BLINK.md:154-159"
+      ]
+    },
+    {
+      "name": "Canvas.in_scene",
+      "binary": "libObj.so object layout",
+      "ref_base": null,
+      "offset": "0x404",
+      "thumb_addr": null,
+      "signature": "uint8_t in_scene_bitfield; // bit 0 read at canvas +0x404",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:93-107",
+        "pack/src/gpu_blit_test/gpu_blit_test.c:75-84"
+      ]
+    },
+    {
+      "name": "CColor",
+      "binary": "libObj.so type layout",
+      "ref_base": null,
+      "offset": null,
+      "thumb_addr": null,
+      "signature": "struct CColor { uint8_t r, g, b, a; }; // size 4; evidence range +0x80add2..+0x80ae22",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:109-126",
+        "pack/src/gpu_blit_test/gpu_blit_test.c:15,52-63"
+      ]
+    },
+    {
+      "name": "Rect16",
+      "binary": "libObj.so type layout",
+      "ref_base": null,
+      "offset": null,
+      "thumb_addr": null,
+      "signature": "struct Rect16 { int16_t x, y, w, h; }; // size 8; evidence range +0x80ae42..+0x80ae98",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/verify_gpu_abi.py:109-126",
+        "pack/src/gpu_blit_test/gpu_blit_test.c:16,52-63"
+      ]
+    },
+    {
+      "name": "pr_hub",
+      "binary": "PRH1 mod-owned allocation",
+      "ref_base": null,
+      "offset": "0x0",
+      "thumb_addr": null,
+      "signature": "struct pr_hub { uint32_t magic; uint32_t prev_cb; uint32_t slots[8]; }; magic=0x31485250; dispatcher code begins page+0x40",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/common/a7_pr_hub.h:11-19,22-31,34-47",
+        "pack/src/gpu_blit_test/gpu_dispatch.S:17-44"
+      ]
+    },
+    {
+      "name": "pr_hub.slot_ownership",
+      "binary": "PRH1 mod-owned allocation",
+      "ref_base": null,
+      "offset": "0x8",
+      "thumb_addr": null,
+      "signature": "uint32_t slots[8]; slot 0 HUD, 1 Recipe Lab, 2 Film Sims 3D, 3 Arrivederci, 4 LV Probe, 5 False Color, 6 GpuBlitTest probe, 7 free in current staged code; ModsUI remains /dev/stream",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "pack/src/gpu_blit_test/gpu_blit_test.c:6,125-139",
+        "pack/src/mods_ui/mods_ui.c:1105-1232",
+        "pack/build_custom_pack.py:34-45"
+      ]
+    },
+    {
+      "name": "GEN_CacheInsImg.embedded_objects",
+      "binary": "libObj.so object layout",
+      "ref_base": null,
+      "offset": null,
+      "thumb_addr": null,
+      "signature": "ImageData at this+0x15c; Sprite at this+0x164; constructor initializes through +0x20e",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:10,62"
+      ]
+    },
+    {
+      "name": "WidgetSystem.frame_step",
+      "binary": "libObj.so object layout",
+      "ref_base": null,
+      "offset": "0x480",
+      "thumb_addr": null,
+      "signature": "uint32_t frame_step; // read at WidgetSystem +0x480",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:65"
+      ]
+    },
+    {
+      "name": "WidgetSystem.interval_candidate",
+      "binary": "libObj.so object layout",
+      "ref_base": null,
+      "offset": "0x10",
+      "thumb_addr": null,
+      "signature": "unverified field; ZV-E10 reference assumes 64-bit interval at WidgetSystem +0x10",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "UNCONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:65"
+      ]
+    },
+    {
+      "name": "WidgetBase.onAnimate_vtable_slot",
+      "binary": "libObj.so vtable layout",
+      "ref_base": null,
+      "offset": "0x80",
+      "thumb_addr": null,
+      "signature": "function pointer slot 32 at address-point +0x80",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "A7M3_404_HUD_SYMBOLS.md:64"
+      ]
+    },
+    {
+      "name": "McAvcYcData",
+      "binary": "av_cam.bin / runtime A7 DRAM layout",
+      "ref_base": "0x635c6000",
+      "offset": null,
+      "thumb_addr": null,
+      "signature": "struct McAvcYcData { uint8_t opaque_00_17[0x18]; uint16_t canvas_w; uint16_t canvas_h; uint8_t opaque_1c_2e[0x13]; uint8_t comp; uint8_t opaque_30_35[6]; uint8_t depth; uint8_t opaque_37_3b[5]; }; size=0x3c; row-4 address=0x64356e58+4*0x3c",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "research/aic_uncompressed_1080p/port_dump_test/m3port_dump.c:9-15",
+        "research/aic_uncompressed_1080p/port_dump_test/decode_ports.py:4-8,114-118"
+      ]
+    },
+    {
+      "name": "ZVE10.WidgetBase.onAnimate_fallback",
+      "binary": "libObj.so (ZV-E10)",
+      "ref_base": null,
+      "offset": "0x80",
+      "thumb_addr": null,
+      "signature": "vtable slot 32; ZV-E10 fallback only",
+      "fingerprint_16b": null,
+      "target_model": "ZV-E10",
+      "status": "ZVE10_ONLY",
+      "sources": [
+        "ref_repos/ZVE10-Plugin/include/zvp_abi.h:64"
+      ]
+    },
+    {
+      "name": "ModsUI content boundary",
+      "binary": "viewUnified2.so tab rectangles / ModsUI",
+      "ref_base": "0x1436c000",
+      "offset": "0x00790db4",
+      "thumb_addr": null,
+      "signature": "tab rectangle prefix has y=0 and height=0x42; CONTENT_Y0=66",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/prism-loader/tools/native_camera/mlv2/ilce7m3_layout.py:85-90,134-140",
+        "pack/src/mods_ui/mods_ui.c:22-28"
+      ]
+    },
+    {
+      "name": "OSD A buffer PA",
+      "binary": "A7 III /dev/stream OSD buffers",
+      "ref_base": null,
+      "offset": "0x22a80000",
+      "thumb_addr": null,
+      "signature": "physical OSD A buffer address",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/prism-research/docs/evidence/0869-ilce-7m3-404-color-mods-movie-osd-picture-profile-preset-key.md:15-17,82-84",
+        "pack/src/mods_ui/mods_ui.c:25-27"
+      ]
+    },
+    {
+      "name": "OSD B buffer PA",
+      "binary": "A7 III /dev/stream OSD buffers",
+      "ref_base": null,
+      "offset": "0x22b16000",
+      "thumb_addr": null,
+      "signature": "physical OSD B buffer address",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/prism-research/docs/evidence/0869-ilce-7m3-404-color-mods-movie-osd-picture-profile-preset-key.md:15-17,82-84",
+        "pack/src/mods_ui/mods_ui.c:25-27"
+      ]
+    },
+    {
+      "name": "libtestcmd.so ModsUI shim cave",
+      "binary": "libtestcmd.so",
+      "ref_base": null,
+      "offset": "0x00002800",
+      "thumb_addr": null,
+      "signature": "2048-byte RX-page cave beginning at file/layout offset 0x2800",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "ref_repos/prism-loader/tools/native_camera/mlv2/ilce7m3_layout.py:91,144-149",
+        "pack/src/mods_ui/mods_ui.c:25-28"
+      ]
+    }
+  ],
+  "coverage": {
+    "canonical_symbol_table_exhaustive": false,
+    "unmirrored_primary_address_indexes": [
+      {
+        "path": "research/deep_analysis/functions.json",
+        "kind": "whole-image function-start and call-graph index",
+        "record_count": 112059,
+        "source": "research/deep_analysis/docs/FINDINGS.md:1800-1804"
+      },
+      {
+        "path": "research/deep_analysis/litmap.json",
+        "kind": "literal-load and pool-slot index",
+        "reported_cfg_loads": 168452,
+        "distinct_values": 129108,
+        "pool_slots": 160672,
+        "source": "research/deep_analysis/docs/FINDINGS.md:4258-4260"
+      },
+      {
+        "path": "research/deep_analysis/picmap.json",
+        "kind": "PIC-resolved target map",
+        "reported_resolutions": 111335,
+        "distinct_targets": 36034,
+        "source": "research/deep_analysis/docs/FINDINGS.md:1840"
+      },
+      {
+        "path": "research/deep_analysis/dispatch.json",
+        "kind": "dispatch and pointer-table index",
+        "table_count": 1478,
+        "source": "research/deep_analysis/docs/FINDINGS.md:2518"
+      },
+      {
+        "path": "research/deep_analysis/mmio.json",
+        "kind": "MMIO page candidates",
+        "reported_pages": 448,
+        "candidate_pages": 539,
+        "source": "research/deep_analysis/docs/FINDINGS.md:2519"
+      }
+    ],
+    "note": "These broad indexes are not expanded into symbols records. Their rows may lack semantic names, recovered C signatures, or runtime evidence. Promote an address only with binary-specific provenance and exact-byte verification."
+  },
+  "field_observations": [
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x18 observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x18",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x18; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:16",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x1a observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x1a",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x1a; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:17",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x20 observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x20",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x20; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:18",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x22 observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x22",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x22; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:19",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x1c observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x1c",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x1c; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:20",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x1e observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x1e",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x1e; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:21",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x28 observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x28",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x28; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:22",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x2a observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x2a",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x2a; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:23",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x24 observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x24",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x24; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:24",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x26 observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x26",
+      "thumb_addr": null,
+      "signature": "Ghidra reports undefined2 halfword read at param_2 +0x26; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:25",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x2f observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x2f",
+      "thumb_addr": null,
+      "signature": "Ghidra reports byte read at param_2 +0x2f; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:26",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "sfmc_enc_codec_video.param_2+0x36 observed access",
+      "binary": "av_cam.bin",
+      "ref_base": "0x635c6000",
+      "offset": "0x36",
+      "thumb_addr": null,
+      "signature": "Ghidra reports char read and nonzero test at param_2 +0x36; structure identity and semantic are unknown.",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFIRMED_A7III",
+      "sources": [
+        "a7iii/ghidra_work/decomp_encinfo.txt:31",
+        "a7iii/ghidra_work/decomp_encinfo.txt:1,6-8",
+        "research/deep_analysis/functions.json:119065",
+        "a7iii/ghidra_work/appdata/ghidra/ghidra_12.2_PUBLIC/application.log:3867-3871"
+      ]
+    },
+    {
+      "name": "C1 physical-key label binding",
+      "binary": "viewUnified2.so key-event table / key consumers",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a289e8",
+      "thumb_addr": null,
+      "signature": "candidate C1 label for local 0x66 \u2192 event bases 0x150102e0 and 0x150103a0; physical binding requires body key log",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFLICT",
+      "sources": [
+        "ref_repos/prism-research/mods/ilce_7m3/color/banner/a7_picker_common.h:19-31",
+        "pack/src/quick_menu/verify_a7_key_table.py:17-18,37-48"
+      ]
+    },
+    {
+      "name": "C2 physical-key label and base",
+      "binary": "viewUnified2.so key-event table / key consumers",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28a00",
+      "thumb_addr": null,
+      "signature": "C2 label conflicts: picker/E0869 use base 0x150103b0; QuickMenu uses 0x150103a0; physical binding requires body key log",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFLICT",
+      "sources": [
+        "pack/src/quick_menu/quick_menu.c:8-9",
+        "ref_repos/prism-research/docs/evidence/0869-ilce-7m3-404-color-mods-movie-osd-picture-profile-preset-key.md:69-73",
+        "ref_repos/prism-research/mods/ilce_7m3/color/banner/a7_picker_common.h:19-24,53-59",
+        "pack/src/quick_menu/verify_a7_key_table.py:19-20,37-48"
+      ]
+    },
+    {
+      "name": "C3 physical-key label and base",
+      "binary": "viewUnified2.so key-event table / key consumers",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28a00",
+      "thumb_addr": null,
+      "signature": "C3 label conflicts: QuickMenu uses base 0x150103b0; picker uses base 0x150103e0; physical binding requires body key log",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFLICT",
+      "sources": [
+        "pack/src/quick_menu/quick_menu.c:8-9",
+        "ref_repos/prism-research/mods/ilce_7m3/color/banner/a7_picker_common.h:19-24,53-59",
+        "pack/src/quick_menu/verify_a7_key_table.py:19-21,37-48"
+      ]
+    },
+    {
+      "name": "AEL local-code / physical-key label",
+      "binary": "viewUnified2.so key-event table / key consumers",
+      "ref_base": "0x1436c000",
+      "offset": "0x00a28ad8",
+      "thumb_addr": null,
+      "signature": "picker says local code 0x7090; pinned table pairs event base 0x15010140 with local code 0x0a000014",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFLICT",
+      "sources": [
+        "ref_repos/prism-research/mods/ilce_7m3/color/banner/a7_picker_common.h:19-25",
+        "pack/src/quick_menu/verify_a7_key_table.py:23-24,37-48"
+      ]
+    },
+    {
+      "name": "A7 key press/release suffix polarity",
+      "binary": "viewUnified2.so key-event table / Event consumers",
+      "ref_base": null,
+      "offset": null,
+      "thumb_addr": null,
+      "signature": "event-base suffix +1/+2 press-vs-release interpretation is contradictory and not present in the base table",
+      "fingerprint_16b": null,
+      "target_model": "A7III-4.04",
+      "status": "CONFLICT",
+      "sources": [
+        "ref_repos/prism-research/docs/evidence/0869-ilce-7m3-404-color-mods-movie-osd-picture-profile-preset-key.md:69-73",
+        "ref_repos/prism-research/mods/ilce_7m3/color/banner/a7_picker_common.h:53-72",
+        "ref_repos/prism-mods/mods/ilce_7m3/color/film_sims_3d/film_sims_3d.c:31-36"
+      ]
+    }
+  ]
+}

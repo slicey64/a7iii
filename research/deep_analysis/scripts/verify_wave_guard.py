@@ -53,8 +53,8 @@ FORBIDDEN_EXACT = {
 }
 FORBIDDEN_EXTS = {".bin", ".so", ".img", ".tar", ".elf", ".mod", ".gpr", ".dat"}
 FORBIDDEN_PREFIXES = (
-    "research/deep_analysis/batches/",
-    "research/deep_analysis/labels/",
+    "research/deep_analysis/datasets/batches/",
+    "research/deep_analysis/datasets/labels/",
     "research/deep_analysis/rea_evidence/",
 )
 MAX_TRACKED_JSON_BYTES = 200 * 1024
@@ -288,7 +288,7 @@ def cmd_post(args, da_dir, repo_root):
                 print(f"[FAIL] tracked JSON {p} is {sz} bytes (> {MAX_TRACKED_JSON_BYTES})")
                 ok = False
 
-    findings_rel = "research/deep_analysis/FINDINGS.md"
+    findings_rel = "research/deep_analysis/docs/FINDINGS.md"
     if findings_rel in committed_files:
         old_sz_r = run_cmd(["git", "cat-file", "-s", f"{args.base_rev}:{findings_rel}"], cwd=repo_root)
         cur_p = os.path.join(repo_root, findings_rel)

@@ -17,7 +17,7 @@
 #
 # Usage:
 #   ./research/deep_analysis/scripts/run_codex_wave.sh \
-#     --kickoff research/deep_analysis/handoffs/codex-kickoff-wave25-vdispatch.txt \
+#     --kickoff research/deep_analysis/docs/history/handoffs/codex-kickoff-wave25-vdispatch.txt \
 #     --auto-rollback
 set -euo pipefail
 
@@ -266,15 +266,15 @@ fi
 # 6) Optional DeepSeek batch labeling + merge (skips 0-byte empty batches)
 if [[ "$RUN_DEEPSEEK" -eq 1 ]]; then
   pushd "$DA_DIR" >/dev/null
-  mkdir -p labels
+  mkdir -p datasets/labels
   export DEEPSEEK_MODEL="${DEEPSEEK_MODEL:-deepseek-chat}"
-  for batch in batches/*.jsonl; do
+  for batch in datasets/batches/*.jsonl; do
     [[ -e "$batch" ]] || continue
     [[ -s "$batch" ]] || { log "skipping empty batch $batch"; continue; }
     name="$(basename "$batch" .jsonl)"
-    ready="batches/$name.ready"
-    out="labels/$name.jsonl"
-    donef="labels/$name.done"
+    ready="datasets/batches/$name.ready"
+    out="datasets/labels/$name.jsonl"
+    donef="datasets/labels/$name.done"
     if [[ -f "$ready" ]] && { [[ ! -s "$out" ]] || [[ ! -f "$donef" ]] || [[ "$ready" -nt "$out" ]]; }; then
       log "labeling $name ..."
       if "$PY" scripts/label_batch.py "$batch" "$out" >>"$LOG" 2>&1; then
@@ -286,7 +286,7 @@ if [[ "$RUN_DEEPSEEK" -eq 1 ]]; then
     fi
   done
   log "merging at gate 0.5 ..."
-  MERGE_GATE=0.5 "$PY" scripts/merge_labels.py functions.json labels >>"$LOG" 2>&1
+  MERGE_GATE=0.5 "$PY" scripts/merge_labels.py functions.json datasets/labels >>"$LOG" 2>&1
   popd >/dev/null
 fi
 

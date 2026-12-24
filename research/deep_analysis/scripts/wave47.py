@@ -106,7 +106,7 @@ def selftest():
         # the quotes here would make the gate unable to look for anything.
         hit = [h for h in hit if "FINDINGS.md" not in h and "wave47.py" not in h]
         gate(f"no live copy of {phrase.split(chr(10))[0][:44]!r}", not hit, " ".join(hit))
-    corr = (REPO / "research/deep_analysis/FINDINGS.md").read_text()
+    corr = (REPO / "research/deep_analysis/docs/FINDINGS.md").read_text()
     gate("and the old Wave 38 sentence carries the correction beside it",
          "Wave 47 correction" in corr and "is WRONG" in corr)
 

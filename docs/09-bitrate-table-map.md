@@ -1,97 +1,120 @@
-# The `config_start_param_avc` bitrate table — complete map (2026-12-01)
+# `config_start_param_avc` bitrate table — A7 III FW 4.04
 
-Reverse-engineered the full AVC movie-mode parameter table in `av-cam` (FW 4.04). This is the
-table the 4K-100M→200M boost (`bitrate4k_test`, clip **C0171 = 193 Mbps clean**) patched; this
-doc maps **every** record so future bitrate/profile work is a lookup, not a re-hunt.
+This maps the 66 AVC mode records in the pinned `av-cam.bin` image. The table spans
+VA `0x63e34054..0x63e35a1b`, has stride `0x64`, and is decoded by
+`research/bitrate_table/map_bitrate_table.py`. The source image SHA-256 is
+`e1b0f84e8323005a34b43de6dd0083fca712d2c654f0d9716512e0a54631bbe7`.
 
-Tooling note: xt-forge's native RE runtime (disasm/xrefs) is gated behind its hub MCP, which was
-offline this session, so all of this was done with the capstone venv + a struct reader (same path
-that produced the earlier results). Scripts: `research/bitrate_table/{map_bitrate_table,full_map,decode_record}.py`
-(each takes the firmware path hardcoded at the top; run with the capstone venv's python).
+Run the decoder and generate the full raw/decoded record list with:
 
-## Table location & layout
-
-- **Extent:** `0x63e34054 .. 0x63e35a1b` — **66 records**, fixed stride **`0x64`** (100 bytes).
-- Reached via a computed base pointer (no clean PC-relative literal to `0x63e34054`), indexed by
-  the resolution/fps/profile the UI selects.
-
-Decoded record fields (little-endian; `*` = verified against known modes, others inferred):
-
-| off  | meaning | notes |
-|------|---------|-------|
-| +0x00 | record type tag | always `4` |
-| +0x04\* | **resolution** `(height<<16)\|width` | `0x08700f00`=3840×2160, `0x04380780`=1920×1080, `0x02d00500`=1280×720, `0x021c0780`=1920×540 |
-| +0x14 | mode id | 2,4,5,6,11,12,13,14,15,17 |
-| +0x20\* | frame-rate code | low byte = fps (0x1e=30, 0x18=24, 0x3c=60, 0x78=120, 0xf0=240…); upper bytes carry S&Q/region flags |
-| +0x24\* | **H.264 profile/level** | byte1 = `profile_idc` (`0x64`=100 High, `0x7a`=122 **High 4:2:2**); byte2 = `level_idc` (`0x33`=5.1, `0x2a`=4.2, `0x29`=4.1, `0x28`=4.0) |
-| +0x38\* | **target bitrate** (avg) | `Mbps = raw / 15625` |
-| +0x3c | target RC/scale word | 6 or 7 |
-| +0x40\* | **peak bitrate** (max) | `Mbps = raw * 8192 / 1e6` |
-| +0x44 | peak scale word | 4 or 5 |
-| +0x48 | CPB / HRD buffer | unit not pinned down; scales with peak |
-
-Anchor that fixes the scales: the 4K-100M row reads target `0x00172068`→**97.0**, peak
-`0x00002fae`→**100.0**. (`bitrate4k_test` raised these to `0x002E40D1`/`0x00005F5D` = 194/200.)
-
-## Complete mode map (grouped; 66 records)
-
-| resolution | profile | level | target Mbps | peak Mbps | # records |
-|-----------|---------|------:|------------:|----------:|----------:|
-| 3840×2160 | High | 5.1 | 97 | 100 | 6 |
-| 3840×2160 | High | 5.1 | 57 | 120 | 6 |
-| 1920×1080 | High | 5.1 | 97 | 100 | 2 |
-| 1920×1080 | High | 5.1 | 57 | 120 | 2 |
-| 1920×1080 | High | 4.2/4.1 | 50 | 120 | 7 |
-| 1920×1080 | **High 4:2:2** | 4.2/4.1 | 47 | 100 | 7 |
-| 1920×1080 | High | 4.1 | 39 | 80 | 1 |
-| 1920×1080 | **High 4:2:2** | 4.2/4.1 | 33 | 70 | 5 |
-| 1920×1080 | High | 4.2/4.1 | 24.5 | 104 | 7 |
-| 1920×1080 | High | 4.1 | 20.5 | 104 | 1 |
-| 1920×1080 | High | 4.0 | 15.5 | 128 | 4 |
-| 1920×1080 | High | 4.0 | 12 | 102 | 1 |
-| 1920×1080 | **High 4:2:2** | 4.1 | 3 | 100 | 3 |
-| 1920×540  | **High 4:2:2** | 4.1 | 47 / 33 / 3 | 100/70/100 | 6 |
-| 1280×720  | High | 5.1 | 97 / 57 / 50 | 100/120/120 | 6 |
-| 1280×720  | **High 4:2:2** | 4.1 | 47 | 100 | 2 |
-
-(The `1920×540` and `3` Mbps rows are the interlaced / proxy sub-modes. The repeated 4K rows are
-the 29.97/25/23.98 fps + region variants the `bitrate4k_test` kit patches as six addresses.)
-
-## Findings that matter for future work
-
-1. **4K tops out at 100M natively** (97/100, High@L5.1). There is **no stock 4K row above 100M**
-   — a higher-bitrate 4K is a *value edit* of the existing 97/100 rows (what C0171 did), not a new
-   mode. L5.1 High has ~300 Mbps VCL headroom, so ~200 Mbps is safe; that matches C0171.
-
-2. **The level_idc does NOT clamp bitrate.** Stock 1080p High@**L4.2** rows already ship
-   **peak = 120 Mbps**, far above L4.2's nominal ~62 Mbps MaxBR. The encoder writes whatever the
-   table says. This is the firmware-side confirmation of the "no range check on the record path"
-   we saw empirically with C0171 — bitrate is table-driven, bounded by **hardware throughput**, not
-   by a software level/MaxBR check. → **HD bitrate boost is reachable** the same way as 4K: edit the
-   target/peak words of the chosen 1080p rows (e.g. the 50M rows at idx 10–14/22–23). This is the
-   `HD bitrate 50→100M` "quick port" flagged in [08-mod-portability-triage](08-mod-portability-triage.md).
-
-3. **Stock firmware already carries High 4:2:2 (profile_idc 122) encoder records** (the 47/33/3
-   Mbps rows). Independent corroboration that IMOLA supports 4:2:2 natively — the capability our
-   `hd_comp0` 4:2:2 chroma patch relies on is present in Sony's own tables, not something we forced
-   the encoder to do. (The stock 4:2:2 rows are low-bitrate/proxy; our mod is about routing the
-   *high-bitrate 4K/1080p* paths through 4:2:2, not inventing 4:2:2.)
-
-## Does NOT change the 10-bit verdict
-
-Profile 122 = High **4:2:2 8-bit**. Still no 10-bit source anywhere (see
-[06-real-10bit](06-real-10bit.md)); profile_idc 122 is 8-bit 4:2:2, profile 110/244 (High 10 /
-High 4:2:2 Intra 10) do **not** appear in this table. Consistent with the 8-bit producer.
-
-## Practical next patch (if desired): HD 50M → 100M
-
-Mirror `bitrate4k_test` on the 1080p-50M rows. Row bases (target@+0x38, peak@+0x40, cpb@+0x48):
-
-```
-idx10 0x63e3443c  idx11 0x63e344a0  idx12 0x63e34504  idx13 0x63e34568  idx14 0x63e345cc
-idx22 0x63e348ec  idx23 0x63e34950
+```sh
+python3 research/bitrate_table/map_bitrate_table.py \
+  --json-out research/bitrate_table/config_start_param_avc_fw404.json
 ```
 
-Stock: target `0x000bebc1` (50.0), peak `0x00003937` (120.0). Peak headroom already exists (120);
-raising just the **target** toward ~100 is the conservative edit. Same RAM-only `/dev/mem`
-transport, same verify/putback scaffold as the 4K kit.
+`full_map.py` prints all fields; `decode_record.py INDEX...` prints selected records.
+All scripts reject a firmware image whose SHA-256 does not match the pin. The JSON
+artifact stores each record address, resolution, mode, GOP bytes, profile/level,
+target and peak raw values, `cpb1`, raw `+0x44/+0x48`, and decoded values.
+
+## Field map
+
+| Offset | Observed field | Decode / limit |
+|---|---|---|
+| `+0x00` | record type | observed value `4` |
+| `+0x04` | packed resolution | `(height << 16) | width` |
+| `+0x14` | mode word | raw mode id |
+| `+0x1c` | GOP M | 16-bit little-endian; observed 2 or 3 |
+| `+0x1e` | GOP N | 16-bit little-endian |
+| `+0x20` | candidate GOP word | equals `2*N` for records 0–36; fails that relation for 37–65, whose meaning is unresolved |
+| `+0x23` | class byte | observed values `4` and `8` |
+| `+0x24` | header byte | raw value retained; semantic meaning not assigned |
+| `+0x25` | H.264 `profile_idc` | `0x64` = High; `0x7a` = High 4:2:2 |
+| `+0x26` | H.264 `level_idc` | examples: `0x33`=5.1, `0x2a`=4.2, `0x29`=4.1, `0x28`=4.0 |
+| `+0x38` | target bitrate raw word | `target_Mbps = raw / 15625` |
+| `+0x3c` | `cpb1` exponent byte | observed values 4, 5, 6, 7 |
+| `+0x40` | peak raw word | `peak_Mbps = raw * 2^(cpb1+6) / 1,000,000` |
+| `+0x44` | raw word | observed values 4 or 5; semantic meaning remains unconfirmed |
+| `+0x48` | raw word | unit and semantic meaning remain unconfirmed; no conversion is applied |
+
+The `+0x20` word is not a frame-rate code. In record 0, bytes at `+0x1c..+0x23`
+are `03 00 0f 00 1e 00 00 08`, which decode as M=3, N=15, candidate 2N=30,
+class=8. The same `2*N` relation holds in 37 records. The later 29 records contain
+other values at `+0x20`; those bytes are preserved as raw evidence, not assigned a
+meaning.
+
+The old fixed multiplier `raw(+0x40) * 8192` was only correct when `cpb1=7`. Using
+the exponent stored at `+0x3c` changes the displayed peak for 56 of 66 records.
+The pinned decoder reports 61 records with a decoded peak/target ratio from 1.0×
+through 2.0×, versus 10 under the old multiplier. The raw fields and unrounded
+calculations are preserved in the JSON artifact.
+
+## Corrected grouped mode map
+
+Values below are rounded to one decimal Mbps. Rows group records by resolution,
+profile, level, target, and decoded peak; the JSON artifact is the exact per-record
+reference.
+
+| Resolution | Profile ID | Level ID | Target Mbps | Peak Mbps | Records |
+|---|---:|---:|---:|---:|---:|
+| 3840×2160 | 100 | 5.1 | 97.0 | 100.0 | 6 |
+| 3840×2160 | 100 | 5.1 | 57.0 | 60.0 | 6 |
+| 1920×1080 | 100 | 5.1 | 97.0 | 100.0 | 2 |
+| 1920×1080 | 100 | 5.1 | 57.0 | 60.0 | 2 |
+| 1920×1080 | 100 | 4.2 | 50.0 | 60.0 | 4 |
+| 1920×1080 | 100 | 4.1 | 50.0 | 60.0 | 3 |
+| 1920×1080 | 122 | 4.2 | 47.0 | 50.0 | 4 |
+| 1920×1080 | 122 | 4.1 | 47.0 | 50.0 | 3 |
+| 1920×1080 | 100 | 4.1 | 39.5 | 40.0 | 1 |
+| 1920×1080 | 122 | 4.2 | 33.0 | 35.0 | 2 |
+| 1920×1080 | 122 | 4.1 | 33.0 | 35.0 | 3 |
+| 1920×1080 | 100 | 4.1 | 24.5 | 26.0 | 5 |
+| 1920×1080 | 100 | 4.2 | 24.5 | 26.0 | 2 |
+| 1920×1080 | 100 | 4.1 | 20.5 | 26.0 | 1 |
+| 1920×1080 | 100 | 4.0 | 15.5 | 16.0 | 4 |
+| 1920×1080 | 100 | 4.0 | 12.0 | 12.8 | 1 |
+| 1920×1080 | 122 | 4.1 | 3.0 | 25.0 | 3 |
+| 1920×540 | 122 | 4.1 | 47.0 | 50.0 | 2 |
+| 1920×540 | 122 | 4.1 | 33.0 | 35.0 | 2 |
+| 1920×540 | 122 | 4.1 | 3.0 | 25.0 | 2 |
+| 1280×720 | 100 | 5.1 | 97.0 | 100.0 | 2 |
+| 1280×720 | 100 | 5.1 | 57.0 | 60.0 | 2 |
+| 1280×720 | 100 | 4.2 | 50.0 | 60.0 | 2 |
+| 1280×720 | 122 | 4.1 | 47.0 | 50.0 | 2 |
+
+Example: record VA `0x63e34054` has target raw `0x00172068` (96.999936 Mbps),
+peak raw `0x00002fae`, `cpb1=7` (99.991552 Mbps), and raw `+0x48 = 0x00031974`.
+Record VA `0x63e3411c` has target raw `0x000d9700` (57 Mbps), peak raw
+`0x00003937`, `cpb1=6` (59.994112 Mbps). These are the corrected values; the
+former 120 Mbps peak for the second row came from the stale fixed multiplier.
+
+## Pro 422 cross-check and limits
+
+The local `pack/src/pro_422_bitrate/pro_422_bitrate.c` writes fixed byte blocks
+that are covered by its FW 4.04 Unicorn test. This table correction does not prove
+those blocks wrong: the patch changes multiple fields, including `cpb1`, and the
+existing test checks exact stock and target bytes. Do not alter it based only on
+the stock decoder correction.
+
+There is a **real configuration discrepancy** with the private repository's
+experimental `Pro422Advanced.mod`. The local pack's Pro 422 Bitrate source targets
+150M for 4K 24p/30p (`46c32300`) while Pro422Advanced's default table selects 200M
+(`08af2f00`); the HD 24p/30p/60p 194M and HD120 200M byte choices match. The
+advanced source says its defaults reproduce production Pro 422 behavior, but that
+claim does not match the local pack source. Its 200M option has separate camera
+measurements recorded in the private repo. This is a build/default disagreement,
+not evidence of an arithmetic bug in either raw value. Keep the local camera-tested
+patch unchanged; never stage both modules because they write overlapping rows.
+The private artifact checked here is
+`ref_repos/a7iii-mods-private/components/experimental/Pro422Advanced.mod`, SHA-256
+`39aac775fcbbf110e140d17d847c618701a6f788ecfaac84419d8cec0fcab05b`.
+
+## Conclusions and open limit
+
+- The table contains native High 4:2:2 (`profile_idc=122`) rows. The profile byte
+  is independent of the bitrate scaling fields.
+- This table alone does not establish a safe new HD bitrate or a hardware limit.
+  The 50 Mbps rows decode to 60 Mbps peak at stock `cpb1=6`; changing target alone
+  would exceed that decoded peak. Any future HD boost needs an independently
+  justified target/peak/CPB combination and separate validation.
+- The raw word at `+0x48` remains unscaled and semantically unresolved.
